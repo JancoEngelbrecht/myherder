@@ -17,51 +17,55 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('sync', (event) => {
   if (event.tag === 'myherder-sync') {
-    event.waitUntil(pushPendingChanges())
+    event.waitUntil(runBackgroundSync())
   }
 })
 
+// ── Background push ──────────────────────────────────────────────
+// Mirrors pushChanges()/applyResult() in src/services/syncManager.ts — keep the
+// rules in step. If the app is open it does the push itself (one implementation,
+// no double push); this path only runs when every tab is closed.
+
+const MAX_ATTEMPTS = 5 // syncManager MAX_ATTEMPTS
+const IN_FLIGHT_STALE_MS = 2 * 60_000 // syncManager IN_FLIGHT_STALE_MS
+const MAX_BATCH = 100 // server limit per push
+const tableFor = (entityType) => (entityType === 'cows' ? 'animals' : entityType)
+const isInFlight = (e) =>
+  !!e.pushingSince && Date.now() - Date.parse(e.pushingSince) < IN_FLIGHT_STALE_MS
+
+async function runBackgroundSync() {
+  const windows = await clients.matchAll({ type: 'window' })
+  if (windows.length) {
+    windows[0].postMessage({ type: 'RUN_SYNC' })
+    return
+  }
+  await pushPendingChanges()
+}
+
 async function pushPendingChanges() {
   // Open IndexedDB directly (Dexie is not available in SW context)
-  const dbReq = indexedDB.open(currentDbName)
+  const db = await idbOpen(currentDbName)
 
-  const db = await new Promise((resolve, reject) => {
-    dbReq.onsuccess = () => resolve(dbReq.result)
-    dbReq.onerror = () => reject(dbReq.error)
-  })
+  const readTx = db.transaction(['syncMeta', 'auth'], 'readonly')
+  const deviceId = (await idbGet(readTx.objectStore('syncMeta'), 'deviceId'))?.value
+  const session = await idbGet(readTx.objectStore('auth'), 'session')
+  if (!deviceId || !session?.token) return
 
-  // Read syncQueue
-  const tx = db.transaction(['syncQueue', 'syncMeta'], 'readonly')
-  const queueStore = tx.objectStore('syncQueue')
-  const metaStore = tx.objectStore('syncMeta')
+  // Snapshot + mark in flight in one transaction so the app, if opened now,
+  // neither merges new edits into these entries nor pushes them twice.
+  const markTx = db.transaction('syncQueue', 'readwrite')
+  const queue = markTx.objectStore('syncQueue')
+  const batch = (await idbGetAll(queue))
+    .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e))
+    .sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0))
+    .slice(0, MAX_BATCH)
+  if (!batch.length) return
+  const stamp = new Date().toISOString()
+  for (const e of batch) queue.put({ ...e, pushingSince: stamp })
+  await idbDone(markTx)
 
-  const pending = await idbGetAll(queueStore)
-  if (!pending.length) return
-
-  // Get deviceId
-  const deviceIdEntry = await idbGet(metaStore, 'deviceId')
-  const deviceId = deviceIdEntry?.value
-  if (!deviceId) return
-
-  // Get auth token from localStorage (also available in SW)
-  // Note: localStorage is NOT available in SW — read from IndexedDB auth table
-  const authTx = db.transaction('auth', 'readonly')
-  const authStore = authTx.objectStore('auth')
-  const session = await idbGet(authStore, 'session')
-  if (!session?.token) return
-
-  const changes = pending
-    .filter((e) => e.attempts < 5)
-    .map((e) => ({
-      id: e.id,
-      entityType: e.entityType,
-      action: e.action,
-      data: e.data,
-      updatedAt: e.data?.updated_at || e.createdAt,
-    }))
-
-  if (!changes.length) return
-
+  let results = null
+  let failure = null
   try {
     const resp = await fetch('/api/sync/push', {
       method: 'POST',
@@ -69,34 +73,98 @@ async function pushPendingChanges() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${session.token}`,
       },
-      body: JSON.stringify({ deviceId, changes }),
+      body: JSON.stringify({
+        deviceId,
+        changes: batch.map((e) => ({
+          id: e.id,
+          entityType: e.entityType,
+          action: e.action,
+          data: e.data,
+          baseUpdatedAt: e.baseUpdatedAt ?? null,
+        })),
+      }),
     })
-
-    if (!resp.ok) return
-
-    const { results } = await resp.json()
-
-    // Remove successfully synced entries from queue
-    const removeTx = db.transaction('syncQueue', 'readwrite')
-    const removeStore = removeTx.objectStore('syncQueue')
-
-    for (const result of results) {
-      if (result.status === 'applied' || result.status === 'conflict') {
-        const entry = pending.find((e) => e.id === result.id && e.entityType === result.entityType)
-        if (entry) removeStore.delete(entry.autoId)
-      }
-    }
-
-    await new Promise((resolve, reject) => {
-      removeTx.oncomplete = resolve
-      removeTx.onerror = () => reject(removeTx.error)
-    })
+    if (resp.ok) results = (await resp.json()).results || []
+    else failure = `Push failed (${resp.status})`
   } catch {
-    // Network error — will retry on next sync event
+    // Network error — entries stay queued unchanged for the next sync
   }
+
+  const tables = [...new Set(batch.map((e) => tableFor(e.entityType)))].filter((t) =>
+    db.objectStoreNames.contains(t)
+  )
+  const hasConflicts = db.objectStoreNames.contains('syncConflicts')
+  const tx = db.transaction(
+    ['syncQueue', ...(hasConflicts ? ['syncConflicts'] : []), ...tables],
+    'readwrite'
+  )
+  const store = tx.objectStore('syncQueue')
+  batch.forEach((entry, i) => {
+    const base = { ...entry }
+    delete base.pushingSince
+    const result = results?.[i]
+    if (!result) {
+      // No answer for this entry: release it; count a server error as an attempt
+      store.put(failure ? { ...base, attempts: entry.attempts + 1, lastError: failure } : base)
+      return
+    }
+    const tableName = tableFor(entry.entityType)
+    const table = tables.includes(tableName) ? tx.objectStore(tableName) : null
+    if (result.status === 'applied') {
+      if (entry.action === 'delete') table?.delete(entry.id)
+      else if (result.serverData) table?.put(result.serverData)
+      store.delete(entry.autoId)
+    } else if (result.status === 'conflict') {
+      if (result.serverData) table?.put(result.serverData)
+      store.delete(entry.autoId)
+      if (hasConflicts && !alreadyApplied(entry.data, result.serverData)) {
+        tx.objectStore('syncConflicts').add({
+          entityType: entry.entityType,
+          entityId: entry.id,
+          action: entry.action,
+          data: entry.data,
+          serverData: result.serverData || null,
+          error: result.error || null,
+          at: new Date().toISOString(),
+        })
+      }
+    } else {
+      store.put({
+        ...base,
+        attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
+        lastError: result.error || 'Unknown error',
+      })
+    }
+  })
+  await idbDone(tx)
+}
+
+/** True when the server copy already holds every value this change sent. */
+function alreadyApplied(data, serverData) {
+  if (!serverData) return false
+  return Object.entries(data || {}).every(
+    ([key, value]) =>
+      !(key in serverData) || JSON.stringify(serverData[key]) === JSON.stringify(value)
+  )
 }
 
 // ── IDB helpers (Promise wrappers) ───────────────────────────────
+
+function idbOpen(name) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(name)
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+function idbDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
 
 function idbGetAll(store) {
   return new Promise((resolve, reject) => {

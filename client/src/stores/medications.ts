@@ -1,9 +1,8 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { offlineCrud } from '../services/offlineCrud'
 import { extractApiError } from '../utils/apiError'
 
 export const useMedicationsStore = defineStore('medications', () => {
@@ -30,87 +29,17 @@ export const useMedicationsStore = defineStore('medications', () => {
     }
   }
 
-  async function create(data: any) {
-    const now = new Date().toISOString()
-    const localMed = { id: uuidv4(), ...data, updated_at: now, created_at: now }
+  const { create, update, remove } = offlineCrud({
+    entityType: 'medications',
+    endpoint: '/medications',
+    list: medications,
+    localExtras: (payload) => ({ is_active: payload.is_active ?? true }),
+  })
 
-    await db.medications.put(localMed)
-    await enqueue('medications', 'create', localMed.id, localMed)
-
-    try {
-      const { data: created } = await api.post('/medications', data)
-      await db.medications.put(created)
-      await dequeueByEntityId('medications', localMed.id)
-      medications.value.push(created)
-      return created
-    } catch (err) {
-      if (isOfflineError(err)) {
-        medications.value.push(localMed)
-        return localMed
-      }
-      await dequeueByEntityId('medications', localMed.id)
-      await db.medications.delete(localMed.id)
-      throw err
-    }
-  }
-
-  async function update(id: string, data: any) {
-    const now = new Date().toISOString()
-    const existing = await db.medications.get(id)
-    const localMed = { ...existing, ...data, id, updated_at: now }
-
-    await db.medications.put(localMed)
-    await enqueue('medications', 'update', id, localMed)
-
-    try {
-      const { data: updated } = await api.put(`/medications/${id}`, data)
-      await db.medications.put(updated)
-      await dequeueByEntityId('medications', id)
-      const idx = medications.value.findIndex((m) => m.id === id)
-      if (idx !== -1) medications.value[idx] = updated
-      return updated
-    } catch (err) {
-      if (isOfflineError(err)) {
-        const idx = medications.value.findIndex((m) => m.id === id)
-        if (idx !== -1) medications.value[idx] = localMed
-        return localMed
-      }
-      await dequeueByEntityId('medications', id)
-      throw err
-    }
-  }
-
-  async function deactivate(id: string) {
-    const med = medications.value.find((m) => m.id === id)
-    if (!med) return
-    const payload = {
-      name: med.name,
-      active_ingredient: med.active_ingredient ?? null,
-      withdrawal_milk_hours: med.withdrawal_milk_hours,
-      withdrawal_meat_days: med.withdrawal_meat_days,
-      default_dosage: med.default_dosage ?? null,
-      unit: med.unit ?? null,
-      notes: med.notes ?? null,
-      is_active: false,
-    }
-    return update(id, payload)
-  }
-
-  async function remove(id: string) {
-    const backup = medications.value.find((m) => m.id === id)
-    medications.value = medications.value.filter((m) => m.id !== id)
-    await enqueue('medications', 'delete', id, { id })
-
-    try {
-      await api.delete(`/medications/${id}`)
-      await db.medications.delete(id)
-      await dequeueByEntityId('medications', id)
-    } catch (err) {
-      if (isOfflineError(err)) return
-      if (backup) medications.value.push(backup)
-      await dequeueByEntityId('medications', id)
-      throw err
-    }
+  /** Updates are patches — only the flag needs to travel. */
+  function deactivate(id: string) {
+    if (!medications.value.some((m) => m.id === id)) return
+    return update(id, { is_active: false })
   }
 
   return { medications, total, loading, error, fetchAll, create, update, deactivate, remove }

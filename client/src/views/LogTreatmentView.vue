@@ -191,6 +191,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
+import { maxWithdrawalDates } from '../utils/withdrawal'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useMedicationsStore } from '../stores/medications'
@@ -307,23 +308,16 @@ watch(
 const anyMedSelected = computed(() => form.value.medications.some((m) => m.medication_id !== ''))
 
 // Shared helper: latest withdrawal end-date across all selected medications for a given field
-function maxWithdrawalDate(field, multiplierMs) {
-  if (!form.value.treatment_date) return null
-  const base = new Date(form.value.treatment_date).getTime()
-  let max = null
-  for (const item of form.value.medications) {
-    const med = medications.value.find((m) => m.id === item.medication_id)
-    if (!med) continue
-    const amount = med[field] || 0
-    if (amount === 0) continue
-    const end = new Date(base + amount * multiplierMs)
-    if (!max || end > max) max = end
-  }
-  return max
-}
-
-const previewMilkEnd = computed(() => maxWithdrawalDate('withdrawal_milk_hours', 3_600_000))
-const previewMeatEnd = computed(() => maxWithdrawalDate('withdrawal_meat_days', 86_400_000))
+// Same rules as the server (hours + days for both milk and meat)
+const previewDates = computed(() => {
+  if (!form.value.treatment_date) return { milk: null, meat: null }
+  const meds = form.value.medications
+    .map((item) => medications.value.find((m) => m.id === item.medication_id))
+    .filter(Boolean)
+  return maxWithdrawalDates(form.value.treatment_date, meds)
+})
+const previewMilkEnd = computed(() => previewDates.value.milk)
+const previewMeatEnd = computed(() => previewDates.value.meat)
 const hasWithdrawal = computed(() => previewMilkEnd.value !== null || previewMeatEnd.value !== null)
 
 onMounted(() => {

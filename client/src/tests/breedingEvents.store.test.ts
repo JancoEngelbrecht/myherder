@@ -32,7 +32,7 @@ vi.mock('../db/indexedDB', () => ({
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 

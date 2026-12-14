@@ -1,9 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { offlineCrud, toCode } from '../services/offlineCrud'
 
 export const useIssueTypesStore = defineStore('issueTypes', () => {
   const issueTypes = ref<any[]>([])
@@ -33,72 +32,15 @@ export const useIssueTypesStore = defineStore('issueTypes', () => {
     }
   }
 
-  async function create(data: any) {
-    const now = new Date().toISOString()
-    const localType = { id: uuidv4(), ...data, updated_at: now, created_at: now }
-
-    await db.issueTypes.put(localType)
-    await enqueue('issueTypes', 'create', localType.id, localType)
-
-    try {
-      const res = await api.post('/issue-types', data)
-      await db.issueTypes.put(res.data)
-      await dequeueByEntityId('issueTypes', localType.id)
-      issueTypes.value.push(res.data)
-      return res.data
-    } catch (err) {
-      if (isOfflineError(err)) {
-        issueTypes.value.push(localType)
-        return localType
-      }
-      await dequeueByEntityId('issueTypes', localType.id)
-      await db.issueTypes.delete(localType.id)
-      throw err
-    }
-  }
-
-  async function update(id: string, data: any) {
-    const now = new Date().toISOString()
-    const existing = await db.issueTypes.get(id)
-    const localType = { ...existing, ...data, id, updated_at: now }
-
-    await db.issueTypes.put(localType)
-    await enqueue('issueTypes', 'update', id, localType)
-
-    try {
-      const res = await api.put(`/issue-types/${id}`, data)
-      await db.issueTypes.put(res.data)
-      await dequeueByEntityId('issueTypes', id)
-      const idx = issueTypes.value.findIndex((t) => t.id === id)
-      if (idx !== -1) issueTypes.value[idx] = res.data
-      return res.data
-    } catch (err) {
-      if (isOfflineError(err)) {
-        const idx = issueTypes.value.findIndex((t) => t.id === id)
-        if (idx !== -1) issueTypes.value[idx] = localType
-        return localType
-      }
-      await dequeueByEntityId('issueTypes', id)
-      throw err
-    }
-  }
-
-  async function remove(id: string) {
-    const backup = issueTypes.value.find((t) => t.id === id)
-    issueTypes.value = issueTypes.value.filter((t) => t.id !== id)
-    await enqueue('issueTypes', 'delete', id, { id })
-
-    try {
-      await api.delete(`/issue-types/${id}`)
-      await db.issueTypes.delete(id)
-      await dequeueByEntityId('issueTypes', id)
-    } catch (err) {
-      if (isOfflineError(err)) return
-      if (backup) issueTypes.value.push(backup)
-      await dequeueByEntityId('issueTypes', id)
-      throw err
-    }
-  }
+  const { create, update, remove } = offlineCrud({
+    entityType: 'issueTypes',
+    endpoint: '/issue-types',
+    list: issueTypes,
+    localExtras: (payload) => ({
+      code: toCode(payload.name),
+      is_active: payload.is_active ?? true,
+    }),
+  })
 
   return {
     issueTypes,

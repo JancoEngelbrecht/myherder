@@ -54,6 +54,30 @@
               </p>
             </div>
 
+            <!-- Changes the server did not keep (edited elsewhere first / rejected) -->
+            <div v-if="syncStore.conflicts.length" class="section section-warning">
+              <h4 class="section-title">{{ t('sync.conflictsTitle') }}</h4>
+              <p class="section-hint">{{ t('sync.conflictsHint') }}</p>
+              <div v-for="item in syncStore.conflicts" :key="item.autoId" class="conflict-row">
+                <div class="conflict-info">
+                  <span class="failed-type">{{
+                    t(`sync.entity.${item.entityType}`, item.entityType)
+                  }}</span>
+                  <span class="conflict-reason">{{
+                    item.error || t('sync.conflictEditedElsewhere')
+                  }}</span>
+                  <span class="conflict-time mono">{{ formatTime(item.at) }}</span>
+                </div>
+                <button
+                  class="btn-sm-text btn-dismiss"
+                  :aria-label="t('sync.dismiss')"
+                  @click="syncStore.dismissConflict(item.autoId)"
+                >
+                  {{ t('sync.dismiss') }}
+                </button>
+              </div>
+            </div>
+
             <!-- Stale data warning -->
             <div v-if="syncStore.isStaleData" class="warning-banner">
               {{ t('sync.staleWarning') }}
@@ -77,7 +101,7 @@
             <button
               v-if="syncStore.hasFailedItems"
               class="btn-danger btn-sm-text"
-              @click="handleClearFailed"
+              @click="showClearConfirm = true"
             >
               {{ t('sync.clearFailed') }}
             </button>
@@ -85,6 +109,15 @@
         </div>
       </div>
     </Transition>
+    <ConfirmDialog
+      :show="showClearConfirm"
+      :message="t('sync.clearFailedConfirm', { count: syncStore.failedItems.length })"
+      :confirm-label="t('sync.clearFailed')"
+      :cancel-label="t('common.cancel')"
+      :loading="clearing"
+      @confirm="handleClearFailed"
+      @cancel="showClearConfirm = false"
+    />
   </Teleport>
 </template>
 
@@ -92,6 +125,7 @@
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSyncStore } from '../../stores/sync'
+import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps({ show: { type: Boolean, default: false } })
 defineEmits(['close'])
@@ -100,6 +134,8 @@ const { t } = useI18n()
 const syncStore = useSyncStore()
 
 const pendingByType = ref<Record<string, number>>({})
+const showClearConfirm = ref(false)
+const clearing = ref(false)
 
 // Refresh pending breakdown whenever panel opens
 watch(
@@ -146,8 +182,14 @@ async function handleRetry() {
 }
 
 async function handleClearFailed() {
-  await syncStore.clearFailed()
-  pendingByType.value = await syncStore.getPendingByType()
+  clearing.value = true
+  try {
+    await syncStore.clearFailed()
+    pendingByType.value = await syncStore.getPendingByType()
+  } finally {
+    clearing.value = false
+    showClearConfirm.value = false
+  }
 }
 </script>
 
@@ -263,6 +305,49 @@ async function handleClearFailed() {
 
 .section-danger .section-title {
   color: var(--danger);
+}
+
+.section-warning .section-title {
+  color: var(--warning);
+}
+
+.section-hint {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.conflict-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.conflict-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.conflict-reason {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.conflict-time {
+  font-size: 0.6875rem;
+  color: var(--text-secondary);
+}
+
+.btn-dismiss {
+  flex-shrink: 0;
+  color: var(--primary);
+  padding: 8px;
 }
 
 .pending-row,

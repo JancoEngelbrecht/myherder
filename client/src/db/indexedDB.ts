@@ -14,6 +14,8 @@ const CURRENT_SCHEMA = {
   breedTypes: 'id, code, name, is_active, sort_order',
   issueTypes: 'id, code, is_active, sort_order',
   syncQueue: '++autoId, id, entityType, action, createdAt, attempts, [entityType+id]',
+  // Offline changes the server did not apply because someone else edited the record
+  syncConflicts: '++autoId, entityType, entityId, at',
   syncMeta: 'key',
   featureFlags: 'key',
   species: 'id, code, is_active',
@@ -42,6 +44,8 @@ function createDb(dbName: string): AppDb {
   instance.version(11).stores(CURRENT_SCHEMA)
   // v12: animals table (post cow-rename)
   instance.version(12).stores(CURRENT_SCHEMA)
+  // v13: syncConflicts table (visible clashes instead of silently dropped edits)
+  instance.version(13).stores(CURRENT_SCHEMA)
   return instance
 }
 
@@ -77,14 +81,22 @@ async function initDb(farmId) {
 
 /**
  * Close and delete the current farm-scoped database (call on logout).
- * Deletes farm-scoped DBs to prevent stale data on shared devices.
+ * Deletes farm-scoped DBs to prevent stale data on shared devices — unless the
+ * sync queue still holds unsynced work: deleting it would lose captured data,
+ * so the DB is kept and syncs on the next login to this farm.
  */
 async function closeDb() {
+  let unsynced = 0
+  try {
+    if (db.isOpen()) unsynced = await db.syncQueue.count()
+  } catch {
+    // Table unavailable — treat as nothing pending
+  }
   if (db.isOpen()) {
     db.close()
   }
   // Delete farm-scoped DB to prevent stale data exposure; keep default DB
-  if (currentDbName !== 'myherder_db') {
+  if (currentDbName !== 'myherder_db' && unsynced === 0) {
     try {
       await new Promise((resolve, reject) => {
         const req = indexedDB.deleteDatabase(currentDbName)

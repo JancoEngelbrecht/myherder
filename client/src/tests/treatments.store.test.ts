@@ -26,12 +26,24 @@ vi.mock('../db/indexedDB', () => ({
         above: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })),
       })),
     },
+    medications: {
+      bulkGet: vi.fn(async (ids: string[]) =>
+        ids.map((id) => ({
+          id,
+          name: 'Penicillin',
+          withdrawal_milk_hours: 72,
+          withdrawal_meat_days: 14,
+        }))
+      ),
+    },
+    animals: { get: vi.fn().mockResolvedValue({ id: 'cow-1', sex: 'female', tag_number: 'T1' }) },
+    breedTypes: { get: vi.fn().mockResolvedValue(null) },
   },
 }))
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 
@@ -121,10 +133,14 @@ describe('useTreatmentsStore', () => {
       const store = useTreatmentsStore()
       const result = await store.create({ animal_id: 'cow-1', medication_id: 'med-1' })
 
-      expect(api.post).toHaveBeenCalledWith('/treatments', {
-        animal_id: 'cow-1',
-        medication_id: 'med-1',
-      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/treatments',
+        expect.objectContaining({
+          animal_id: 'cow-1',
+          medication_id: 'med-1',
+          id: expect.any(String),
+        })
+      )
       expect(store.treatments).toContainEqual(created)
       expect(result).toEqual(created)
     })
@@ -135,9 +151,16 @@ describe('useTreatmentsStore', () => {
       api.post.mockRejectedValue(new Error('offline'))
 
       const store = useTreatmentsStore()
-      const result = await store.create({ animal_id: 'cow-1' })
+      const result = await store.create({
+        animal_id: 'cow-1',
+        treatment_date: '2026-02-20T08:00:00.000Z',
+        medications: [{ medication_id: 'med-1', dosage: '10ml' }],
+      })
 
-      expect(result).toBeDefined()
+      // Built locally with the same withdrawal rule as the server (72h milk, 14d meat)
+      expect(result.medication_name).toBe('Penicillin')
+      expect(result.withdrawal_end_milk).toBe('2026-02-23T08:00:00.000Z')
+      expect(result.withdrawal_end_meat).toBe('2026-03-06T08:00:00.000Z')
       expect(store.treatments.length).toBe(1)
     })
   })
@@ -168,7 +191,13 @@ describe('useTreatmentsStore', () => {
 
       await store.remove('treat-1')
 
-      expect(enqueue).toHaveBeenCalledWith('treatments', 'delete', 'treat-1', { id: 'treat-1' })
+      expect(enqueue).toHaveBeenCalledWith(
+        'treatments',
+        'delete',
+        'treat-1',
+        { id: 'treat-1' },
+        expect.anything()
+      )
       expect(store.treatments).toHaveLength(0)
     })
   })

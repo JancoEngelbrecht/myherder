@@ -17,6 +17,7 @@ vi.mock('../db/indexedDB', () => ({
   default: {
     milkRecords: {
       bulkPut: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
       where: vi.fn(() => ({
         equals: vi.fn(() => ({
@@ -30,7 +31,7 @@ vi.mock('../db/indexedDB', () => ({
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 

@@ -3,7 +3,8 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { writeThrough } from '../services/offlineWrite'
+import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
 import { computeLifePhase } from './animals'
 
@@ -107,8 +108,6 @@ export const useTreatmentsStore = defineStore('treatments', () => {
         }
       }
       // Mirror server logic: null out milk withdrawal for non-milking life phases
-      // Must match NON_MILKING_PHASES in server/helpers/lifePhase.js
-      const NON_MILKING_PHASES = new Set(['heifer', 'calf', 'lamb'])
       const nowMs = Date.now()
       for (const id of Object.keys(byCow)) {
         const entry = byCow[id]
@@ -130,28 +129,50 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     }
   }
 
-  async function create(data: any) {
+  /**
+   * Local stand-in for a treatment saved offline: same withdrawal rules as the
+   * server so offline screens (withdrawal list, milk discard) are right before sync.
+   */
+  async function buildLocalTreatment(payload: any) {
     const now = new Date().toISOString()
-    const localTreatment = { id: uuidv4(), ...data, updated_at: now, created_at: now }
-
-    await db.treatments.put(localTreatment)
-    await enqueue('treatments', 'create', localTreatment.id, localTreatment)
-
-    try {
-      const { data: created } = await api.post('/treatments', data)
-      await db.treatments.put(created)
-      await dequeueByEntityId('treatments', localTreatment.id)
-      treatments.value.unshift(created)
-      return created
-    } catch (err) {
-      if (isOfflineError(err)) {
-        treatments.value.unshift(localTreatment)
-        return localTreatment
-      }
-      await dequeueByEntityId('treatments', localTreatment.id)
-      await db.treatments.delete(localTreatment.id)
-      throw err
+    // Multi-med payloads send medications[]; older single-med ones medication_id
+    const medIds: string[] = payload.medications?.length
+      ? payload.medications.map((m: any) => m.medication_id)
+      : [payload.medication_id].filter(Boolean)
+    const meds = (await db.medications.bulkGet(medIds)).filter(Boolean)
+    const animal = await db.animals.get(payload.animal_id)
+    const breedType = animal?.breed_type_id ? await db.breedTypes.get(animal.breed_type_id) : null
+    const skipMilk =
+      !animal ||
+      animal.sex === 'male' ||
+      NON_MILKING_PHASES.has(computeLifePhase(animal, breedType))
+    const { milk, meat } = maxWithdrawalDates(payload.treatment_date, meds, { skipMilk })
+    return {
+      ...payload,
+      medication_id: medIds[0],
+      medication_name: meds.map((m: any) => m.name).join(', '),
+      tag_number: animal?.tag_number,
+      animal_name: animal?.name,
+      withdrawal_end_milk: milk?.toISOString() ?? null,
+      withdrawal_end_meat: meat?.toISOString() ?? null,
+      created_at: now,
+      updated_at: now,
     }
+  }
+
+  async function create(data: any) {
+    const payload = { ...JSON.parse(JSON.stringify(data)), id: uuidv4() }
+    const { result, queued } = await writeThrough({
+      entityType: 'treatments',
+      action: 'create',
+      id: payload.id,
+      data: payload,
+      request: async () => (await api.post('/treatments', payload)).data,
+    })
+    const treatment = queued ? await buildLocalTreatment(payload) : result
+    await db.treatments.put(treatment)
+    treatments.value.unshift(treatment)
+    return treatment
   }
 
   async function fetchOne(id: string) {
@@ -177,16 +198,17 @@ export const useTreatmentsStore = defineStore('treatments', () => {
   async function remove(id: string) {
     const backup = treatments.value.find((t) => t.id === id)
     treatments.value = treatments.value.filter((t) => t.id !== id)
-    await enqueue('treatments', 'delete', id, { id })
-
     try {
-      await api.delete(`/treatments/${id}`)
+      await writeThrough({
+        entityType: 'treatments',
+        action: 'delete',
+        id,
+        data: { id },
+        request: () => api.delete(`/treatments/${id}`),
+      })
       await db.treatments.delete(id)
-      await dequeueByEntityId('treatments', id)
     } catch (err) {
-      if (isOfflineError(err)) return
       if (backup) treatments.value.unshift(backup)
-      await dequeueByEntityId('treatments', id)
       throw err
     }
   }

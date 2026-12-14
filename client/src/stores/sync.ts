@@ -9,6 +9,10 @@ import {
   sync,
   initialSync,
   getPending,
+  conflicts,
+  dismissConflict,
+  clearConflicts,
+  MAX_ATTEMPTS,
 } from '../services/syncManager'
 import db from '../db/indexedDB'
 
@@ -45,7 +49,7 @@ export const useSyncStore = defineStore('sync', () => {
 
   async function retryFailed() {
     // Reset attempts on failed items so they get retried
-    const failed = await db.syncQueue.where('attempts').aboveOrEqual(5).toArray()
+    const failed = await db.syncQueue.where('attempts').aboveOrEqual(MAX_ATTEMPTS).toArray()
     for (const entry of failed) {
       await db.syncQueue.update(entry.autoId, { attempts: 0, lastError: null })
     }
@@ -53,8 +57,9 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   async function clearFailed() {
-    const failed = await db.syncQueue.where('attempts').aboveOrEqual(5).toArray()
+    const failed = await db.syncQueue.where('attempts').aboveOrEqual(MAX_ATTEMPTS).toArray()
     await db.syncQueue.bulkDelete(failed.map((e: any) => e.autoId))
+    await sync()
   }
 
   async function getPendingByType(): Promise<Record<string, number>> {
@@ -73,6 +78,7 @@ export const useSyncStore = defineStore('sync', () => {
     isSyncing,
     lastSyncTime,
     failedItems,
+    conflicts,
 
     // Computed
     syncStatus,
@@ -86,5 +92,7 @@ export const useSyncStore = defineStore('sync', () => {
     retryFailed,
     clearFailed,
     getPendingByType,
+    dismissConflict,
+    clearConflicts,
   }
 })

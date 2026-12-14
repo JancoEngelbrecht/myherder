@@ -1,0 +1,67 @@
+// ── Write-through for offline-capable stores ─────────────────────
+//
+// One place decides whether a write goes to the REST API now or into the sync
+// queue. Stores only describe the change; they never touch the queue directly.
+//
+//   • Record has unsent local changes → queue (they must reach the server first,
+//     in order — e.g. an edit of a record created offline).
+//   • Otherwise call the API. A network failure/timeout queues the same change
+//     with the same client id, so a request the server did receive converges on
+//     one record instead of a duplicate (creates are idempotent by id).
+//   • Any other API error (validation, permission, 409) is thrown to the caller.
+import { enqueue, hasPending, isOfflineError } from './syncManager'
+
+type Action = 'create' | 'update' | 'delete'
+
+interface WriteThroughOptions<T> {
+  entityType: string
+  action: Action
+  id: string
+  /** create: full payload incl. id · update: only the changed fields · delete: { id } */
+  data: Record<string, unknown>
+  /** update only: the server updated_at this edit is based on (clash detection) */
+  baseUpdatedAt?: string | null
+  request: () => Promise<T>
+}
+
+export async function writeThrough<T>(
+  options: WriteThroughOptions<T>
+): Promise<{ result: T | null; queued: boolean }> {
+  const { entityType, action, id, data, baseUpdatedAt, request } = options
+  if (!(await hasPending(entityType, id))) {
+    try {
+      return { result: await request(), queued: false }
+    } catch (err) {
+      if (!isOfflineError(err)) throw err
+    }
+  }
+  await enqueue(entityType, action, id, data, { baseUpdatedAt })
+  return { result: null, queued: true }
+}
+
+/**
+ * Batch form for one REST call covering several records (e.g. dismiss-batch).
+ * Offline — or when any record has unsent changes — each record is queued as
+ * its own update so sync applies them individually.
+ */
+export async function writeThroughBatch<T>(options: {
+  entityType: string
+  changes: Array<{ id: string; data: Record<string, unknown>; baseUpdatedAt?: string | null }>
+  request: () => Promise<T>
+}): Promise<{ result: T | null; queued: boolean }> {
+  const { entityType, changes, request } = options
+  const pending = await Promise.all(changes.map((c) => hasPending(entityType, c.id)))
+  if (!pending.some(Boolean)) {
+    try {
+      return { result: await request(), queued: false }
+    } catch (err) {
+      if (!isOfflineError(err)) throw err
+    }
+  }
+  for (const change of changes) {
+    await enqueue(entityType, 'update', change.id, change.data, {
+      baseUpdatedAt: change.baseUpdatedAt,
+    })
+  }
+  return { result: null, queued: true }
+}

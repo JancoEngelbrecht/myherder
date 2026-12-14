@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 
 /** Keep only the latest event per animal, sorted by the given date field */
@@ -106,122 +106,82 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
 
   async function createEvent(payload: any) {
     const now = new Date().toISOString()
-    const localEvent = { id: uuidv4(), ...payload, updated_at: now, created_at: now }
-
-    await db.breedingEvents.put(localEvent)
-    await enqueue('breedingEvents', 'create', localEvent.id, localEvent)
-
-    try {
-      const { data } = await api.post('/breeding-events', payload)
-      await db.breedingEvents.put(data)
-      await dequeueByEntityId('breedingEvents', localEvent.id)
-      events.value.unshift(data)
-      fetchUpcoming().catch(() => {})
-      return data
-    } catch (err) {
-      if (isOfflineError(err)) {
-        events.value.unshift(localEvent)
-        return localEvent
-      }
-      await dequeueByEntityId('breedingEvents', localEvent.id)
-      await db.breedingEvents.delete(localEvent.id)
-      throw err
-    }
+    const body = { ...JSON.parse(JSON.stringify(payload)), id: uuidv4() }
+    const { result, queued } = await writeThrough({
+      entityType: 'breedingEvents',
+      action: 'create',
+      id: body.id,
+      data: body,
+      request: async () => (await api.post('/breeding-events', body)).data,
+    })
+    const event = queued ? { ...body, created_at: now, updated_at: now } : result
+    await db.breedingEvents.put(event)
+    events.value.unshift(event)
+    if (!queued) fetchUpcoming().catch(() => {})
+    return event
   }
 
   // ── Update ───────────────────────────────────────────────────────────────────
 
+  /** Apply a server/queued result to IndexedDB + the reactive list. */
+  async function storeEvent(event: any) {
+    await db.breedingEvents.put(event)
+    const idx = events.value.findIndex((e) => e.id === event.id)
+    if (idx !== -1) events.value[idx] = event
+  }
+
   async function updateEvent(id: string, payload: any) {
-    const now = new Date().toISOString()
     const existing = await db.breedingEvents.get(id)
-    const localEvent = { ...existing, ...payload, id, updated_at: now }
-
-    await db.breedingEvents.put(localEvent)
-    await enqueue('breedingEvents', 'update', id, localEvent)
-
-    try {
-      const { data } = await api.patch(`/breeding-events/${id}`, payload)
-      await db.breedingEvents.put(data)
-      await dequeueByEntityId('breedingEvents', id)
-      const idx = events.value.findIndex((e) => e.id === id)
-      if (idx !== -1) events.value[idx] = data
-      fetchUpcoming().catch(() => {})
-      return data
-    } catch (err) {
-      if (isOfflineError(err)) {
-        const idx = events.value.findIndex((e) => e.id === id)
-        if (idx !== -1) events.value[idx] = localEvent
-        return localEvent
-      }
-      await dequeueByEntityId('breedingEvents', id)
-      throw err
-    }
+    const patch = JSON.parse(JSON.stringify(payload))
+    const { result, queued } = await writeThrough({
+      entityType: 'breedingEvents',
+      action: 'update',
+      id,
+      data: patch,
+      baseUpdatedAt: existing?.updated_at ?? null,
+      request: async () => (await api.patch(`/breeding-events/${id}`, patch)).data,
+    })
+    const event = queued ? { ...existing, ...patch, id } : result
+    await storeEvent(event)
+    if (!queued) fetchUpcoming().catch(() => {})
+    return event
   }
 
   // ── Dismiss ─────────────────────────────────────────────────────────────────
 
   async function dismissEvent(id: string, reason = '') {
-    const now = new Date().toISOString()
     const existing = await db.breedingEvents.get(id)
-    const localEvent = {
-      ...existing,
+    const patch = { dismissed_at: new Date().toISOString(), dismiss_reason: reason }
+    const { result, queued } = await writeThrough({
+      entityType: 'breedingEvents',
+      action: 'update',
       id,
-      dismissed_at: now,
-      dismiss_reason: reason,
-      updated_at: now,
-    }
-
-    await db.breedingEvents.put(localEvent)
-    await enqueue('breedingEvents', 'update', id, localEvent)
-
-    try {
-      const { data } = await api.patch(`/breeding-events/${id}/dismiss`, { reason })
-      await db.breedingEvents.put(data)
-      await dequeueByEntityId('breedingEvents', id)
-      const idx = events.value.findIndex((e) => e.id === id)
-      if (idx !== -1) events.value[idx] = data
-      fetchUpcoming().catch(() => {})
-      return data
-    } catch (err) {
-      if (isOfflineError(err)) {
-        const idx = events.value.findIndex((e) => e.id === id)
-        if (idx !== -1) events.value[idx] = localEvent
-        return localEvent
-      }
-      await dequeueByEntityId('breedingEvents', id)
-      throw err
-    }
+      data: patch,
+      baseUpdatedAt: existing?.updated_at ?? null,
+      request: async () => (await api.patch(`/breeding-events/${id}/dismiss`, { reason })).data,
+    })
+    const event = queued ? { ...existing, ...patch, id } : result
+    await storeEvent(event)
+    if (!queued) fetchUpcoming().catch(() => {})
+    return event
   }
 
   async function dismissBatch(ids: string[], reason = '') {
-    const now = new Date().toISOString()
-
-    // Snapshot for rollback (bulk read)
-    const existing = await db.breedingEvents.bulkGet(ids)
-    const snapshots = existing.filter(Boolean).map((e: any) => ({ ...e }))
-    const updated = snapshots.map((e: any) => ({
-      ...e,
-      dismissed_at: now,
-      dismiss_reason: reason,
-      updated_at: now,
-    }))
-    if (updated.length) await db.breedingEvents.bulkPut(updated)
-
-    try {
-      await api.patch('/breeding-events/dismiss-batch', { ids, reason })
-      fetchUpcoming().catch(() => {})
-    } catch (err) {
-      if (!isOfflineError(err)) {
-        // Rollback optimistic updates
-        if (snapshots.length) await db.breedingEvents.bulkPut(snapshots)
-        throw err
-      }
-      // Offline: enqueue individual dismiss updates
-      const locals = await db.breedingEvents.bulkGet(ids)
-      for (const local of locals) {
-        if (local) await enqueue('breedingEvents', 'update', local.id, local)
-      }
+    const existing = (await db.breedingEvents.bulkGet(ids)).filter(Boolean)
+    const patch = { dismissed_at: new Date().toISOString(), dismiss_reason: reason }
+    const { queued } = await writeThroughBatch({
+      entityType: 'breedingEvents',
+      changes: ids.map((id) => ({
+        id,
+        data: patch,
+        baseUpdatedAt: existing.find((e: any) => e.id === id)?.updated_at ?? null,
+      })),
+      request: () => api.patch('/breeding-events/dismiss-batch', { ids, reason }),
+    })
+    if (existing.length) {
+      await db.breedingEvents.bulkPut(existing.map((e: any) => ({ ...e, ...patch })))
     }
+    if (!queued) fetchUpcoming().catch(() => {})
   }
 
   // ── Delete ───────────────────────────────────────────────────────────────────
@@ -229,16 +189,17 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   async function deleteEvent(id: string) {
     const backup = events.value.find((e) => e.id === id)
     events.value = events.value.filter((e) => e.id !== id)
-    await enqueue('breedingEvents', 'delete', id, { id })
-
     try {
-      await api.delete(`/breeding-events/${id}`)
+      await writeThrough({
+        entityType: 'breedingEvents',
+        action: 'delete',
+        id,
+        data: { id },
+        request: () => api.delete(`/breeding-events/${id}`),
+      })
       await db.breedingEvents.delete(id)
-      await dequeueByEntityId('breedingEvents', id)
     } catch (err) {
-      if (isOfflineError(err)) return
       if (backup) events.value.unshift(backup)
-      await dequeueByEntityId('breedingEvents', id)
       throw err
     }
   }

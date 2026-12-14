@@ -28,7 +28,7 @@ vi.mock('../db/indexedDB', () => ({
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 
@@ -144,7 +144,10 @@ describe('useIssueTypesStore', () => {
       const store = useIssueTypesStore()
       const result = await store.create({ name: 'Pink Eye', emoji: '👁️' })
 
-      expect(api.post).toHaveBeenCalledWith('/issue-types', { name: 'Pink Eye', emoji: '👁️' })
+      expect(api.post).toHaveBeenCalledWith(
+        '/issue-types',
+        expect.objectContaining({ name: 'Pink Eye', id: expect.any(String) })
+      )
       expect(store.issueTypes).toContainEqual(newType)
       expect(result).toEqual(newType)
     })

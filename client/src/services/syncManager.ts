@@ -9,21 +9,87 @@ const pendingCount = ref(0)
 const isSyncing = ref(false)
 const lastSyncTime = ref(null)
 const failedItems = ref([])
+/** Offline changes the server kept its own version for (someone else edited the record). */
+const conflicts = ref([])
+
+/** Queue entries at or above this many attempts are "failed" and wait for the user. */
+const MAX_ATTEMPTS = 5
+
+/** Sync entity type → IndexedDB table (legacy 'cows' queue items). */
+const tableFor = (entityType: string) => (entityType === 'cows' ? 'animals' : entityType)
+
+// An entry marked in flight longer than this was abandoned (app closed mid-push,
+// service worker killed) and may be sent again. The service worker uses the same value.
+const IN_FLIGHT_STALE_MS = 2 * 60_000
+const isInFlight = (entry) =>
+  !!entry.pushingSince && Date.now() - Date.parse(entry.pushingSince) < IN_FLIGHT_STALE_MS
+
+/** Strip Vue proxies / Dates so IndexedDB and the API get plain JSON. */
+const plain = (value: unknown) => (value == null ? value : JSON.parse(JSON.stringify(value)))
 
 // ── Queue Operations ────────────────────────────────────────────
 
-async function enqueue(entityType, action, id, data) {
-  await db.syncQueue.add({
-    id,
-    entityType,
-    action,
-    data,
-    createdAt: new Date().toISOString(),
-    attempts: 0,
-    lastError: null,
+/**
+ * Queue a change for /api/sync/push, compacting with unsent entries for the
+ * same record so the server sees one coherent change:
+ *   create + update → create (merged data)   update + update → merged patch
+ *   create + delete → nothing (never reached the server)
+ *   update + delete → delete
+ * Entries already being pushed (pushingSince) are never merged into.
+ *
+ * `data` for an update is a patch (only changed fields); `baseUpdatedAt` is the
+ * server updated_at this edit was based on — the server reports a clash if the
+ * record changed since.
+ */
+async function enqueue(
+  entityType,
+  action,
+  id,
+  data,
+  options: { baseUpdatedAt?: string | null } = {}
+) {
+  const payload = plain(data) || {}
+  await db.transaction('rw', db.syncQueue, async () => {
+    const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
+      (e) => !isInFlight(e)
+    )
+    const pendingCreate = open.find((e) => e.action === 'create')
+    const pendingUpdate = open.find((e) => e.action === 'update')
+
+    if (action === 'update' && (pendingCreate || pendingUpdate)) {
+      const target = pendingCreate || pendingUpdate
+      await db.syncQueue.update(target.autoId, {
+        data: { ...target.data, ...payload },
+        attempts: 0,
+        lastError: null,
+      })
+      return
+    }
+    if (action === 'delete' && pendingCreate) {
+      await db.syncQueue.bulkDelete(open.map((e) => e.autoId))
+      return
+    }
+    if (action === 'delete' && pendingUpdate) {
+      await db.syncQueue.bulkDelete(open.filter((e) => e.action === 'update').map((e) => e.autoId))
+    }
+    await db.syncQueue.add({
+      id,
+      entityType,
+      action,
+      data: payload,
+      baseUpdatedAt: action === 'update' ? (options.baseUpdatedAt ?? null) : null,
+      createdAt: new Date().toISOString(),
+      attempts: 0,
+      lastError: null,
+    })
   })
   await refreshPendingCount()
   requestBackgroundSync()
+}
+
+/** Whether this record still has unsent local changes (they must reach the server first). */
+async function hasPending(entityType, id) {
+  return (await db.syncQueue.where({ entityType, id }).count()) > 0
 }
 
 // ── Background Sync ──────────────────────────────────────────────
@@ -44,15 +110,6 @@ function requestBackgroundSync() {
 
 async function dequeue(autoId) {
   await db.syncQueue.delete(autoId)
-  await refreshPendingCount()
-}
-
-async function dequeueByEntityId(entityType, id) {
-  const entries = await db.syncQueue.where({ entityType, id }).toArray()
-  if (entries.length) {
-    await db.syncQueue.bulkDelete(entries.map((e) => e.autoId))
-    await refreshPendingCount()
-  }
 }
 
 async function getPending() {
@@ -65,9 +122,18 @@ async function getPendingCount() {
 
 async function refreshPendingCount() {
   pendingCount.value = await getPendingCount()
-  // Update failed items list
-  const all = await db.syncQueue.where('attempts').aboveOrEqual(5).toArray()
-  failedItems.value = all
+  failedItems.value = await db.syncQueue.where('attempts').aboveOrEqual(MAX_ATTEMPTS).toArray()
+  conflicts.value = await db.syncConflicts.orderBy('at').reverse().toArray()
+}
+
+async function dismissConflict(autoId) {
+  await db.syncConflicts.delete(autoId)
+  await refreshPendingCount()
+}
+
+async function clearConflicts() {
+  await db.syncConflicts.clear()
+  await refreshPendingCount()
 }
 
 // ── Periodic Pull State ─────────────────────────────────────────
@@ -77,66 +143,139 @@ const PULL_INTERVAL_MS = 5 * 60_000 // Pull every 5 minutes even with no pending
 
 // ── Sync Operations ─────────────────────────────────────────────
 
+/** True when the server copy already holds every value this change sent. */
+function alreadyApplied(data, serverData) {
+  if (!serverData) return false
+  return Object.entries(data || {}).every(
+    ([key, value]) =>
+      !(key in serverData) || JSON.stringify(serverData[key]) === JSON.stringify(value)
+  )
+}
+
+async function applyResult(entry, result) {
+  const table = db.table(tableFor(entry.entityType))
+  if (result.status === 'applied') {
+    if (entry.action === 'delete') await table.delete(entry.id)
+    else if (result.serverData) await table.put(result.serverData)
+    await dequeue(entry.autoId)
+    return
+  }
+  if (result.status === 'conflict') {
+    if (result.serverData) await table.put(result.serverData)
+    await dequeue(entry.autoId)
+    // A retry of a change the server already applied (e.g. a timed-out request)
+    // is not a real clash — only record it when the farmer's values were not kept.
+    if (!alreadyApplied(entry.data, result.serverData)) {
+      await db.syncConflicts.add({
+        entityType: entry.entityType,
+        entityId: entry.id,
+        action: entry.action,
+        data: entry.data,
+        serverData: result.serverData || null,
+        error: result.error || null,
+        at: new Date().toISOString(),
+      })
+    }
+    return
+  }
+  // Permanent errors (validation, permission) go straight to the failed list
+  // with their reason; only transient ones are retried automatically.
+  await db.syncQueue.update(entry.autoId, {
+    attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
+    lastError: result.error || 'Unknown error',
+  })
+}
+
 async function pushChanges() {
-  const pending = await getPending()
-  if (!pending.length) return
-
-  const deviceId = await ensureDeviceId()
-  const changes = pending
-    .filter((entry) => entry.attempts < 5)
-    .map((entry) => ({
-      id: entry.id,
-      entityType: entry.entityType,
-      action: entry.action,
-      data: entry.data,
-      updatedAt: entry.data?.updated_at || entry.createdAt,
-    }))
-
-  if (!changes.length) return
+  // Snapshot + mark in one transaction so enqueue() never merges into an entry
+  // whose data is already on its way to the server.
+  const batch = await db.transaction('rw', db.syncQueue, async () => {
+    const entries = (await db.syncQueue.orderBy('createdAt').toArray())
+      // Skip entries another push (e.g. the service worker) is sending right now
+      .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e))
+      .slice(0, 100) // server limit per push
+    const stamp = new Date().toISOString()
+    for (const e of entries) await db.syncQueue.update(e.autoId, { pushingSince: stamp })
+    return entries
+  })
+  if (!batch.length) return
 
   try {
+    const deviceId = await ensureDeviceId()
     const { data: response } = await api.post('/sync/push', {
       deviceId,
-      changes,
+      changes: batch.map((entry) => ({
+        id: entry.id,
+        entityType: entry.entityType,
+        action: entry.action,
+        data: entry.data,
+        baseUpdatedAt: entry.baseUpdatedAt ?? null,
+      })),
     })
-
-    // Process results
-    for (const result of response.results) {
-      const queueEntry = pending.find(
-        (e) => e.id === result.id && e.entityType === result.entityType
-      )
-      if (!queueEntry) continue
-
-      if (result.status === 'applied' || result.status === 'conflict') {
-        // Update local IndexedDB with server version if provided
-        if (result.serverData) {
-          const table = db.table(result.entityType)
-          await table.put(result.serverData)
-        }
-        await dequeue(queueEntry.autoId)
-      } else if (result.status === 'error') {
-        // Increment attempts
-        await db.syncQueue.update(queueEntry.autoId, {
-          attempts: queueEntry.attempts + 1,
-          lastError: result.error || 'Unknown error',
-        })
-      }
+    // Results come back in the same order as the changes
+    for (let i = 0; i < batch.length; i++) {
+      const result = response.results?.[i]
+      if (result) await applyResult(batch[i], result)
     }
   } catch (err) {
     if (isOfflineError(err)) {
       isOnline.value = false
-      return
+    } else {
+      for (const entry of batch) {
+        await db.syncQueue.update(entry.autoId, {
+          attempts: entry.attempts + 1,
+          lastError: err.message || 'Push failed',
+        })
+      }
     }
-    // Increment attempts for all entries on network error
-    for (const entry of pending.filter((e) => e.attempts < 5)) {
-      await db.syncQueue.update(entry.autoId, {
-        attempts: entry.attempts + 1,
-        lastError: err.message || 'Push failed',
-      })
-    }
+  } finally {
+    await clearInFlight(batch.map((e) => e.autoId))
+    await refreshPendingCount()
   }
+}
 
-  await refreshPendingCount()
+/** Clear in-flight marks: of the given entries, or (no ids) every abandoned one. */
+async function clearInFlight(autoIds?: number[]) {
+  const query = autoIds
+    ? db.syncQueue.where('autoId').anyOf(autoIds)
+    : db.syncQueue.filter((e) => !!e.pushingSince && !isInFlight(e))
+  await query.modify((entry) => {
+    delete entry.pushingSince
+  })
+}
+
+const PULL_TABLES = [
+  'animals',
+  'medications',
+  'treatments',
+  'healthIssues',
+  'milkRecords',
+  'breedingEvents',
+  'breedTypes',
+  'issueTypes',
+]
+
+/** Ids per table that still have unsent local changes (their local copy wins until pushed). */
+async function pendingIdsByTable(): Promise<Map<string, Set<string>>> {
+  const byTable = new Map<string, Set<string>>()
+  for (const entry of await db.syncQueue.toArray()) {
+    const table = tableFor(entry.entityType)
+    if (!byTable.has(table)) byTable.set(table, new Set())
+    byTable.get(table).add(entry.id)
+  }
+  return byTable
+}
+
+/**
+ * After a full pull, remove local rows the server no longer has (deleted
+ * elsewhere while this phone was away) — except rows with unsent local changes.
+ */
+async function reconcileTable(tableName, records, pendingIds: Set<string>) {
+  const table = db.table(tableName)
+  const serverIds = new Set(records.map((r) => r.id))
+  const localIds = (await table.toCollection().primaryKeys()) as string[]
+  const stale = localIds.filter((id) => !serverIds.has(id) && !pendingIds.has(id))
+  if (stale.length) await table.bulkDelete(stale)
 }
 
 async function pullChanges(fullPull = false) {
@@ -154,39 +293,28 @@ async function pullChanges(fullPull = false) {
     }
 
     const { data } = await api.get('/sync/pull', { params })
+    const isFull = !!params.full || data.fullPull === true
 
-    // Bulk upsert into IndexedDB tables
-    const tables = {
-      animals: data.animals,
-      medications: data.medications,
-      treatments: data.treatments,
-      healthIssues: data.healthIssues,
-      milkRecords: data.milkRecords,
-      breedingEvents: data.breedingEvents,
-      breedTypes: data.breedTypes,
-      issueTypes: data.issueTypes,
+    const pending = await pendingIdsByTable()
+    for (const tableName of PULL_TABLES) {
+      const records = data[tableName]
+      // Entities the user may not read are omitted entirely — leave those tables alone
+      if (!Array.isArray(records)) continue
+      const pendingIds = pending.get(tableName) || new Set<string>()
+      if (isFull) await reconcileTable(tableName, records, pendingIds)
+      const fresh = records.filter((r) => !pendingIds.has(r.id))
+      if (fresh.length) await db.table(tableName).bulkPut(fresh)
     }
 
-    for (const [tableName, records] of Object.entries(tables)) {
-      if (records?.length) {
-        const table = db.table(tableName)
-        await table.bulkPut(records)
+    // Deletions made elsewhere since the last pull
+    for (const { entityType, id } of data.deleted || []) {
+      try {
+        await db.table(tableFor(entityType)).delete(id)
+      } catch {
+        // Table may not exist locally — ignore
       }
     }
 
-    // Handle soft-deleted records (remove from local)
-    if (data.deleted) {
-      for (const { entityType, id } of data.deleted) {
-        try {
-          const table = db.table(entityType)
-          await table.delete(id)
-        } catch {
-          // Table may not exist locally — ignore
-        }
-      }
-    }
-
-    // Update timestamp
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
     lastSyncTime.value = syncedAt
@@ -273,7 +401,14 @@ function handleVisibilityChange() {
   }
 }
 
+// The service worker asks an open page to sync instead of pushing itself,
+// so there is one push implementation and no double push.
+function handleSwMessage(event) {
+  if (event.data?.type === 'RUN_SYNC') sync()
+}
+
 function initListeners() {
+  navigator.serviceWorker?.addEventListener('message', handleSwMessage)
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
   document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -281,6 +416,7 @@ function initListeners() {
 }
 
 function destroyListeners() {
+  navigator.serviceWorker?.removeEventListener('message', handleSwMessage)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
@@ -323,6 +459,8 @@ async function initialSync(forceFull = false) {
 
 async function init() {
   await openDb()
+  // A push interrupted by closing the app leaves in-flight marks behind
+  await clearInFlight()
   await refreshPendingCount()
   const meta = await db.syncMeta.get('lastPullTimestamp')
   if (meta?.value) {
@@ -340,14 +478,17 @@ export {
   isSyncing,
   lastSyncTime,
   failedItems,
+  conflicts,
   initialSyncProgress,
 
   // Queue operations
   enqueue,
-  dequeue,
-  dequeueByEntityId,
+  hasPending,
   getPending,
   getPendingCount,
+  dismissConflict,
+  clearConflicts,
+  MAX_ATTEMPTS,
 
   // Sync operations
   pushChanges,

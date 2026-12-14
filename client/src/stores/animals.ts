@@ -3,7 +3,8 @@ import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { isOfflineError } from '../services/syncManager'
+import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 
 /**
@@ -160,68 +161,54 @@ export const useAnimalsStore = defineStore('animals', () => {
 
   async function create(data: any) {
     const now = new Date().toISOString()
-    const localAnimal = { id: uuidv4(), ...data, updated_at: now, created_at: now }
-
-    await db.animals.put(localAnimal)
-    await enqueue('animals', 'create', localAnimal.id, localAnimal)
-
-    try {
-      const { data: serverAnimal } = await api.post('/animals', data)
-      await db.animals.delete(localAnimal.id)
-      await db.animals.put(serverAnimal)
-      await dequeueByEntityId('animals', localAnimal.id)
-      animals.value.unshift(serverAnimal)
-      return serverAnimal
-    } catch (err) {
-      if (isOfflineError(err)) {
-        animals.value.unshift(localAnimal)
-        return localAnimal
-      }
-      await dequeueByEntityId('animals', localAnimal.id)
-      await db.animals.delete(localAnimal.id)
-      throw err
-    }
+    const payload = { ...JSON.parse(JSON.stringify(data)), id: uuidv4() }
+    const { result, queued } = await writeThrough({
+      entityType: 'animals',
+      action: 'create',
+      id: payload.id,
+      data: payload,
+      request: async () => (await api.post('/animals', payload)).data,
+    })
+    const animal = queued ? { ...payload, created_at: now, updated_at: now } : result
+    await db.animals.put(animal)
+    animals.value.unshift(animal)
+    return animal
   }
 
   async function update(id: string, data: any) {
-    const now = new Date().toISOString()
     const existing = await db.animals.get(id)
-    const localAnimal = { ...existing, ...data, id, updated_at: now }
-
-    await db.animals.put(localAnimal)
-    await enqueue('animals', 'update', id, localAnimal)
-
-    try {
-      const { data: serverAnimal } = await api.put(`/animals/${id}`, data)
-      await db.animals.put(serverAnimal)
-      await dequeueByEntityId('animals', id)
-      const idx = animals.value.findIndex((a) => a.id === String(id))
-      if (idx !== -1) animals.value[idx] = serverAnimal
-      return serverAnimal
-    } catch (err) {
-      if (isOfflineError(err)) {
-        const idx = animals.value.findIndex((a) => a.id === String(id))
-        if (idx !== -1) animals.value[idx] = localAnimal
-        return localAnimal
-      }
-      await dequeueByEntityId('animals', id)
-      throw err
-    }
+    const patch = JSON.parse(JSON.stringify(data))
+    const { result, queued } = await writeThrough({
+      entityType: 'animals',
+      action: 'update',
+      id,
+      data: patch,
+      // Cached server version — the server reports a clash if it changed since
+      baseUpdatedAt: existing?.updated_at ?? null,
+      request: async () => (await api.put(`/animals/${id}`, patch)).data,
+    })
+    // Offline: local copy keeps the server updated_at (still the clash base)
+    const animal = queued ? { ...existing, ...patch, id } : result
+    await db.animals.put(animal)
+    const idx = animals.value.findIndex((a) => a.id === String(id))
+    if (idx !== -1) animals.value[idx] = animal
+    return animal
   }
 
   async function remove(id: string) {
     const backup = animals.value.find((a) => a.id === id)
     animals.value = animals.value.filter((a) => a.id !== id)
-    await enqueue('animals', 'delete', id, { id })
-
     try {
-      await api.delete(`/animals/${id}`)
+      await writeThrough({
+        entityType: 'animals',
+        action: 'delete',
+        id,
+        data: { id },
+        request: () => api.delete(`/animals/${id}`),
+      })
       await db.animals.delete(id)
-      await dequeueByEntityId('animals', id)
     } catch (err) {
-      if (isOfflineError(err)) return
       if (backup) animals.value.unshift(backup)
-      await dequeueByEntityId('animals', id)
       throw err
     }
   }

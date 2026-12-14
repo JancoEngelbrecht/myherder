@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { enqueue, dequeueByEntityId, isOfflineError } from '../services/syncManager'
+import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -17,6 +17,11 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   const debounceTimers: Record<string, ReturnType<typeof setTimeout>> = {}
   // Non-reactive pending write args: animal_id → latest autoSave args (kept in sync with debounceTimers)
   const pendingData: Record<string, any> = {}
+  // Record ids the server has (or that are queued for it) — later saves are updates
+  const savedIds = new Set<string>()
+  // Per-cow promise chain: saves for one cow run strictly in order, so an edit
+  // never overtakes the create of the same record
+  const persistChains: Record<string, Promise<void>> = {}
 
   const loading = ref(false)
   const error = ref<string | null>(null)
@@ -54,6 +59,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       const { data } = await api.get('/milk-records', { params: { date, session } })
       for (const row of data) {
         records[row.animal_id] = row
+        savedIds.add(row.id)
       }
       await db.milkRecords.bulkPut(data)
     } catch (err) {
@@ -65,6 +71,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         .toArray()
       for (const row of local) {
         records[row.animal_id] = row
+        savedIds.add(row.id)
       }
       error.value = extractApiError(err)
     } finally {
@@ -96,10 +103,11 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   ) {
     syncStatus[cowId] = 'saving'
 
-    // Capture the existing record ID NOW while the context is still correct.
-    // By the time the debounce fires the user may have switched date/session,
-    // making records[cowId] belong to a different context.
-    const existingId: string | null = records[cowId]?.id ?? null
+    // Capture the record ID NOW while the context is still correct. By the time
+    // the debounce fires the user may have switched date/session, making
+    // records[cowId] belong to a different context. A new record gets its id
+    // here (client-generated, so retries and offline sync converge on it).
+    const recordId: string = records[cowId]?.id ?? uuidv4()
 
     // Optimistically update the local record so the input reflects the user's
     // typing immediately instead of waiting for the debounce + API round-trip.
@@ -112,6 +120,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       }
     } else {
       records[cowId] = {
+        id: recordId,
         animal_id: cowId,
         litres,
         session,
@@ -130,7 +139,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       discarded,
       discardReason,
       sessionTime,
-      existingId,
+      recordId,
     }
 
     if (debounceTimers[cowId]) {
@@ -140,7 +149,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     debounceTimers[cowId] = setTimeout(() => {
       delete debounceTimers[cowId]
       delete pendingData[cowId]
-      _persist(cowId, litres, session, date, discarded, discardReason, sessionTime, existingId)
+      _persist(cowId, litres, session, date, discarded, discardReason, sessionTime, recordId)
     }, DEBOUNCE_MS)
   }
 
@@ -167,14 +176,14 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
           d.discarded,
           d.discardReason,
           d.sessionTime,
-          d.existingId
+          d.recordId
         )
       )
     }
     await Promise.all(promises)
   }
 
-  async function _persist(
+  function _persist(
     cowId: string,
     litres: number,
     session: string,
@@ -182,75 +191,74 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     discarded: boolean,
     discardReason: string | null,
     sessionTime: string | null,
-    existingId: string | null = null
+    recordId: string
+  ): Promise<void> {
+    const run = (persistChains[cowId] || Promise.resolve()).then(() =>
+      _write(cowId, litres, session, date, discarded, discardReason, sessionTime, recordId)
+    )
+    persistChains[cowId] = run.catch(() => {})
+    return run
+  }
+
+  async function _write(
+    cowId: string,
+    litres: number,
+    session: string,
+    date: string,
+    discarded: boolean,
+    discardReason: string | null,
+    sessionTime: string | null,
+    recordId: string
   ) {
-    const effectiveTime = sessionTime || new Date().toTimeString().slice(0, 5)
-    const now = new Date().toISOString()
+    const isUpdate = savedIds.has(recordId)
     const payload = {
       litres: Math.round(Number(litres) * 100) / 100,
       milk_discarded: discarded,
       discard_reason: discardReason || null,
     }
-
-    // Build local record for IndexedDB + queue
-    const localRecord = {
-      id: existingId || uuidv4(),
+    const createData = {
+      id: recordId,
       animal_id: cowId,
       session,
       recording_date: date,
-      session_time: effectiveTime,
+      session_time: sessionTime || new Date().toTimeString().slice(0, 5),
       ...payload,
-      updated_at: now,
     }
+    const cached = isUpdate ? await db.milkRecords.get(recordId) : null
+    const isCurrent = () => session === currentSession.value && date === currentDate.value
 
     try {
-      let result: any
-      if (existingId) {
-        const { data } = await api.put(`/milk-records/${existingId}`, payload)
-        result = data
-      } else {
-        const { data } = await api.post('/milk-records', {
-          animal_id: cowId,
-          session,
-          recording_date: date,
-          session_time: effectiveTime,
-          ...payload,
-        })
-        result = data
-      }
-
-      // Only update the reactive UI state if we're still viewing this session/date
-      if (session === currentSession.value && date === currentDate.value) {
-        records[cowId] = result
+      const { result, queued } = await writeThrough({
+        entityType: 'milkRecords',
+        action: isUpdate ? 'update' : 'create',
+        id: recordId,
+        data: isUpdate ? payload : createData,
+        // Keep the cached server updated_at — it is the base for clash detection
+        baseUpdatedAt: cached?.updated_at ?? null,
+        request: async () =>
+          isUpdate
+            ? (await api.put(`/milk-records/${recordId}`, payload)).data
+            : (await api.post('/milk-records', createData)).data,
+      })
+      savedIds.add(recordId)
+      const saved = queued ? { ...(cached || createData), ...payload } : result
+      await db.milkRecords.put(saved)
+      if (isCurrent()) {
+        records[cowId] = saved
         syncStatus[cowId] = 'saved'
       } else {
         syncStatus[cowId] = 'idle'
       }
-      await db.milkRecords.put(result)
-      await dequeueByEntityId('milkRecords', localRecord.id)
     } catch (err: any) {
-      // Handle 409 Conflict — record already exists for this cow/session/date/time
+      syncStatus[cowId] = 'error'
+      // 409 — someone already recorded this cow/session/day
       if (err.response?.status === 409) {
         const recorder = err.response.data?.recorded_by_name
-        syncStatus[cowId] = 'error'
         error.value = recorder
           ? `Record already exists (recorded by ${recorder})`
           : err.response.data?.error || 'Record already exists'
         return
       }
-
-      // Offline: save locally and enqueue for later sync
-      if (isOfflineError(err)) {
-        await db.milkRecords.put(localRecord)
-        await enqueue('milkRecords', existingId ? 'update' : 'create', localRecord.id, localRecord)
-        if (session === currentSession.value && date === currentDate.value) {
-          records[cowId] = localRecord
-          syncStatus[cowId] = 'saved'
-        }
-        return
-      }
-
-      syncStatus[cowId] = 'error'
       error.value = extractApiError(err)
     }
   }

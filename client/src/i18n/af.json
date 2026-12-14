@@ -591,10 +591,16 @@
       "milkRecords": "Melkrekords",
       "breedingEvents": "Teelgebeurtenisse",
       "breedTypes": "Rastipes",
-      "issueTypes": "Probleemtipes"
+      "issueTypes": "Probleemtipes",
+      "animals": "Diere"
     },
     "pendingSwitchWarning": "Jy het {count} ongestoorde verandering(e) wat nog nie gesinkroniseer het nie. As jy nou van plaas wissel, sal hierdie veranderinge verlore gaan.",
-    "switchAnyway": "Wissel in elk geval"
+    "switchAnyway": "Wissel in elk geval",
+    "conflictsTitle": "Veranderinge nie gestoor nie",
+    "conflictsHint": "Iemand het hierdie rekords eers op 'n ander toestel verander, of die bediener het die verandering geweier. Die toep wys nou die gestoorde weergawe — kontroleer dit en voer jou verandering weer in indien nodig.",
+    "conflictEditedElsewhere": "Eers op 'n ander toestel verander",
+    "dismiss": "Maak toe",
+    "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Dit kan nie ontdoen word nie."
   },
   "treatmentDetail": {
     "title": "Behandeling",

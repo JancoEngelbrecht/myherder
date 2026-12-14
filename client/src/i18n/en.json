@@ -591,10 +591,16 @@
       "milkRecords": "Milk Records",
       "breedingEvents": "Breeding Events",
       "breedTypes": "Breed Types",
-      "issueTypes": "Issue Types"
+      "issueTypes": "Issue Types",
+      "animals": "Animals"
     },
     "pendingSwitchWarning": "You have {count} unsaved change(s) that haven't synced yet. Switching farms now will lose these changes.",
-    "switchAnyway": "Switch Anyway"
+    "switchAnyway": "Switch Anyway",
+    "conflictsTitle": "Changes not saved",
+    "conflictsHint": "Someone changed these records on another device first, or the server rejected the change. The app now shows the saved version — check it and enter your change again if needed.",
+    "conflictEditedElsewhere": "Changed on another device first",
+    "dismiss": "Dismiss",
+    "clearFailedConfirm": "Discard {count} change(s) that could not be saved? This cannot be undone."
   },
   "treatmentDetail": {
     "title": "Treatment",

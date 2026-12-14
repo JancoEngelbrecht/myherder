@@ -27,12 +27,14 @@ import type { MockedApi } from './helpers/mockedApi'
 import db, { ensureDeviceId } from '../db/indexedDB'
 import {
   enqueue,
-  dequeue,
-  dequeueByEntityId,
+  hasPending,
   getPending,
   getPendingCount,
   pendingCount,
   failedItems,
+  conflicts,
+  dismissConflict,
+  MAX_ATTEMPTS,
   isOnline,
   isSyncing,
   lastSyncTime,
@@ -63,6 +65,7 @@ function resetState() {
   pendingCount.value = 0
   lastSyncTime.value = null
   failedItems.value = []
+  conflicts.value = []
   initialSyncProgress.value = null
   _onLine = true
 }
@@ -111,56 +114,81 @@ describe('syncManager — queue operations', () => {
       await enqueue('animals', 'update', 'cow-2', { id: 'cow-2' })
       expect(pendingCount.value).toBe(2)
     })
+  })
 
-    it('stores multiple entries for the same entity', async () => {
-      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
-      await enqueue('animals', 'update', 'cow-1', { id: 'cow-1', name: 'Updated' })
+  // One queue entry per record keeps the server's view simple and ordered:
+  // later offline edits fold into what is already waiting.
+  describe('enqueue compaction', () => {
+    it('folds an update into a pending create (one create with the latest values)', async () => {
+      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', name: 'A', sex: 'female' })
+      await enqueue('animals', 'update', 'cow-1', { name: 'B' })
 
       const entries = await db.syncQueue.toArray()
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({
+        action: 'create',
+        data: { id: 'cow-1', name: 'B', sex: 'female' },
+      })
+    })
+
+    it('merges two updates and keeps the first clash base', async () => {
+      await enqueue('animals', 'update', 'cow-1', { name: 'B' }, { baseUpdatedAt: 'T1' })
+      await enqueue('animals', 'update', 'cow-1', { notes: 'x' }, { baseUpdatedAt: 'T2' })
+
+      const entries = await db.syncQueue.toArray()
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({
+        action: 'update',
+        data: { name: 'B', notes: 'x' },
+        baseUpdatedAt: 'T1',
+      })
+    })
+
+    it('drops a create and its updates when the record is deleted before syncing', async () => {
+      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+      await enqueue('animals', 'update', 'cow-1', { name: 'B' })
+      await enqueue('animals', 'delete', 'cow-1', { id: 'cow-1' })
+
+      expect(await db.syncQueue.count()).toBe(0)
+      expect(pendingCount.value).toBe(0)
+    })
+
+    it('replaces pending updates with the delete', async () => {
+      await enqueue('animals', 'update', 'cow-1', { name: 'B' }, { baseUpdatedAt: 'T1' })
+      await enqueue('animals', 'delete', 'cow-1', { id: 'cow-1' })
+
+      const entries = await db.syncQueue.toArray()
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({ action: 'delete', baseUpdatedAt: null })
+    })
+
+    it('never merges into an entry that is already being pushed', async () => {
+      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', name: 'A' })
+      const [entry] = await db.syncQueue.toArray()
+      await db.syncQueue.update(entry.autoId, { pushingSince: new Date().toISOString() })
+
+      await enqueue('animals', 'update', 'cow-1', { name: 'B' })
+
+      const entries = await db.syncQueue.orderBy('autoId').toArray()
       expect(entries).toHaveLength(2)
-    })
-  })
-
-  describe('dequeue', () => {
-    it('removes a specific entry by autoId', async () => {
-      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
-      await enqueue('animals', 'create', 'cow-2', { id: 'cow-2' })
-
-      const entries = await db.syncQueue.toArray()
-      await dequeue(entries[0].autoId)
-
-      const remaining = await db.syncQueue.toArray()
-      expect(remaining).toHaveLength(1)
-      expect(remaining[0].id).toBe('cow-2')
-    })
-  })
-
-  describe('dequeueByEntityId', () => {
-    it('removes all entries matching entityType and id', async () => {
-      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
-      await enqueue('animals', 'update', 'cow-1', { id: 'cow-1', name: 'Updated' })
-      await enqueue('animals', 'create', 'cow-2', { id: 'cow-2' })
-
-      await dequeueByEntityId('animals', 'cow-1')
-
-      const remaining = await db.syncQueue.toArray()
-      expect(remaining).toHaveLength(1)
-      expect(remaining[0].id).toBe('cow-2')
+      expect(entries[0].data.name).toBe('A')
+      expect(entries[1]).toMatchObject({ action: 'update', data: { name: 'B' } })
     })
 
-    it('is idempotent — no error when nothing matches', async () => {
-      await expect(dequeueByEntityId('animals', 'nonexistent')).resolves.not.toThrow()
-    })
-
-    it('does not remove entries for different entity types', async () => {
+    it('keeps different entity types apart', async () => {
       await enqueue('animals', 'create', 'id-1', { id: 'id-1' })
-      await enqueue('treatments', 'create', 'id-1', { id: 'id-1' })
+      await enqueue('treatments', 'update', 'id-1', { notes: 'x' })
 
-      await dequeueByEntityId('animals', 'id-1')
+      expect(await db.syncQueue.count()).toBe(2)
+    })
+  })
 
-      const remaining = await db.syncQueue.toArray()
-      expect(remaining).toHaveLength(1)
-      expect(remaining[0].entityType).toBe('treatments')
+  describe('hasPending', () => {
+    it('reports whether a record has unsent changes', async () => {
+      expect(await hasPending('animals', 'cow-1')).toBe(false)
+      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+      expect(await hasPending('animals', 'cow-1')).toBe(true)
+      expect(await hasPending('treatments', 'cow-1')).toBe(false)
     })
   })
 
@@ -210,28 +238,63 @@ describe('syncManager — queue operations', () => {
 
 describe('syncManager — pushChanges', () => {
   it('sends pending items to POST /sync/push with correct payload', async () => {
-    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', updated_at: '2026-01-01T00:00:00Z' })
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', name: 'A' })
+    await enqueue('animals', 'update', 'cow-2', { name: 'B' }, { baseUpdatedAt: 'T1' })
 
     api.post.mockResolvedValue({
-      data: { results: [{ id: 'cow-1', entityType: 'animals', status: 'applied' }] },
+      data: {
+        results: [
+          { id: 'cow-1', entityType: 'animals', status: 'applied' },
+          { id: 'cow-2', entityType: 'animals', status: 'applied' },
+        ],
+      },
     })
 
     await pushChanges()
 
-    expect(api.post).toHaveBeenCalledWith(
-      '/sync/push',
-      expect.objectContaining({
-        deviceId: expect.any(String),
-        changes: [
-          expect.objectContaining({
-            id: 'cow-1',
-            entityType: 'animals',
-            action: 'create',
-            updatedAt: '2026-01-01T00:00:00Z',
-          }),
-        ],
-      })
-    )
+    expect(api.post).toHaveBeenCalledWith('/sync/push', {
+      deviceId: expect.any(String),
+      changes: [
+        {
+          id: 'cow-1',
+          entityType: 'animals',
+          action: 'create',
+          data: { id: 'cow-1', name: 'A' },
+          baseUpdatedAt: null,
+        },
+        {
+          id: 'cow-2',
+          entityType: 'animals',
+          action: 'update',
+          data: { name: 'B' },
+          baseUpdatedAt: 'T1',
+        },
+      ],
+    })
+    expect(await getPendingCount()).toBe(0)
+    // In-flight marks are cleared afterwards
+    expect((await db.syncQueue.toArray()).every((e) => !e.pushingSince)).toBe(true)
+  })
+
+  it('skips entries another push is sending, but re-sends abandoned ones', async () => {
+    await enqueue('animals', 'create', 'cow-busy', { id: 'cow-busy' })
+    await enqueue('animals', 'create', 'cow-stale', { id: 'cow-stale' })
+    const [busy, stale] = await db.syncQueue.orderBy('autoId').toArray()
+    await db.syncQueue.update(busy.autoId, { pushingSince: new Date().toISOString() })
+    await db.syncQueue.update(stale.autoId, {
+      pushingSince: new Date(Date.now() - 10 * 60_000).toISOString(),
+    })
+    api.post.mockResolvedValue({
+      data: { results: [{ id: 'cow-stale', entityType: 'animals', status: 'applied' }] },
+    })
+
+    await pushChanges()
+
+    const sent = api.post.mock.calls[0][1].changes.map((c) => c.id)
+    expect(sent).toEqual(['cow-stale'])
+    const remaining = await db.syncQueue.toArray()
+    expect(remaining.map((e) => e.id)).toEqual(['cow-busy'])
+    expect(remaining[0].pushingSince).toBeTruthy()
   })
 
   it('does not call API when queue is empty', async () => {
@@ -276,6 +339,81 @@ describe('syncManager — pushChanges', () => {
     // IndexedDB should have the server version
     const animal = await db.animals.get('cow-1')
     expect(animal.name).toBe('Server Version')
+    // …and the farmer can see their change was not kept
+    expect(conflicts.value).toHaveLength(1)
+    expect(conflicts.value[0]).toMatchObject({
+      entityType: 'animals',
+      entityId: 'cow-1',
+      data: { id: 'cow-1', name: 'Local' },
+    })
+    await dismissConflict(conflicts.value[0].autoId)
+    expect(conflicts.value).toHaveLength(0)
+  })
+
+  it('does not record a conflict when the server already holds the same values', async () => {
+    // e.g. a create whose first request timed out but did reach the server
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', name: 'Same' })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 'cow-1',
+            entityType: 'animals',
+            status: 'conflict',
+            serverData: { id: 'cow-1', name: 'Same', updated_at: 'T9' },
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    expect(await getPendingCount()).toBe(0)
+    expect(await db.syncConflicts.count()).toBe(0)
+  })
+
+  it('stores serverData of applied changes (server-computed fields reach the phone)', async () => {
+    await enqueue('treatments', 'create', 't-1', { id: 't-1', animal_id: 'cow-1' })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 't-1',
+            entityType: 'treatments',
+            status: 'applied',
+            serverData: { id: 't-1', animal_id: 'cow-1', withdrawal_end_milk: 'W' },
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    expect((await db.treatments.get('t-1')).withdrawal_end_milk).toBe('W')
+  })
+
+  it('moves a non-retryable error straight to failed items', async () => {
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 'cow-1',
+            entityType: 'animals',
+            status: 'error',
+            error: 'Admin access required',
+            retryable: false,
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry.attempts).toBe(MAX_ATTEMPTS)
+    expect(failedItems.value).toHaveLength(1)
+    expect(failedItems.value[0].lastError).toBe('Admin access required')
   })
 
   it('increments attempts on per-item error', async () => {
@@ -434,6 +572,60 @@ describe('syncManager — pullChanges', () => {
     await pullChanges()
 
     expect(await db.animals.get('cow-del')).toBeUndefined()
+  })
+
+  it('full pull removes local rows the server no longer has, except unsent ones', async () => {
+    await db.animals.bulkPut([
+      { id: 'cow-keep', name: 'Keep' },
+      { id: 'cow-gone', name: 'Deleted elsewhere' },
+      { id: 'cow-new', name: 'Created offline' },
+    ])
+    await enqueue('animals', 'create', 'cow-new', { id: 'cow-new', name: 'Created offline' })
+    api.get.mockResolvedValue({
+      data: { animals: [{ id: 'cow-keep', name: 'Keep' }], syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    await pullChanges(true)
+
+    expect(await db.animals.get('cow-keep')).toBeTruthy()
+    expect(await db.animals.get('cow-gone')).toBeUndefined()
+    expect(await db.animals.get('cow-new')).toBeTruthy()
+  })
+
+  it('reconciles when the server answers an old incremental pull with fullPull', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2020-01-01T00:00:00Z' })
+    await db.animals.put({ id: 'cow-gone', name: 'Deleted long ago' })
+    api.get.mockResolvedValue({
+      data: { animals: [], fullPull: true, syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    await pullChanges()
+
+    expect(await db.animals.get('cow-gone')).toBeUndefined()
+  })
+
+  it('does not overwrite a record that has unsent local changes', async () => {
+    await db.animals.put({ id: 'cow-1', name: 'Local edit' })
+    await enqueue('animals', 'update', 'cow-1', { name: 'Local edit' }, { baseUpdatedAt: 'T1' })
+    api.get.mockResolvedValue({
+      data: {
+        animals: [{ id: 'cow-1', name: 'Old server copy' }],
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges()
+
+    expect((await db.animals.get('cow-1')).name).toBe('Local edit')
+  })
+
+  it('leaves tables alone when the entity is omitted (no permission)', async () => {
+    await db.milkRecords.put({ id: 'm-1', litres: 10 })
+    api.get.mockResolvedValue({ data: { animals: [], syncedAt: '2026-01-01T12:00:00Z' } })
+
+    await pullChanges(true)
+
+    expect(await db.milkRecords.get('m-1')).toBeTruthy()
   })
 
   it('updates lastPullTimestamp and lastSyncTime', async () => {

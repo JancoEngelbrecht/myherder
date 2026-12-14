@@ -29,7 +29,7 @@ vi.mock('../db/indexedDB', () => ({
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 
@@ -120,7 +120,10 @@ describe('useMedicationsStore', () => {
       const store = useMedicationsStore()
       const result = await store.create({ name: 'Penicillin' })
 
-      expect(api.post).toHaveBeenCalledWith('/medications', { name: 'Penicillin' })
+      expect(api.post).toHaveBeenCalledWith(
+        '/medications',
+        expect.objectContaining({ name: 'Penicillin', id: expect.any(String) })
+      )
       expect(store.medications).toContainEqual(created)
       expect(result).toEqual(created)
     })

@@ -433,6 +433,13 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
+    // Last chance to save offline changes while the token is still valid.
+    // closeDb() keeps the farm DB if anything is still queued.
+    try {
+      if (token.value) await pushChanges()
+    } catch {
+      // Offline or server error — the queue stays on the device
+    }
     token.value = null
     user.value = null
     isOfflineMode.value = false

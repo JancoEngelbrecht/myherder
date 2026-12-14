@@ -29,7 +29,7 @@ vi.mock('../db/indexedDB', () => ({
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
-  dequeueByEntityId: vi.fn().mockResolvedValue(undefined),
+  hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
 }))
 
@@ -120,7 +120,10 @@ describe('useBreedTypesStore', () => {
       const store = useBreedTypesStore()
       const result = await store.create({ name: 'Holstein' })
 
-      expect(api.post).toHaveBeenCalledWith('/breed-types', { name: 'Holstein' })
+      expect(api.post).toHaveBeenCalledWith(
+        '/breed-types',
+        expect.objectContaining({ name: 'Holstein', id: expect.any(String) })
+      )
       expect(store.types).toContainEqual(created)
       expect(result).toEqual(created)
     })
