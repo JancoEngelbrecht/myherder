@@ -66,6 +66,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-14 — main session — 4 — gate green; reload renders in 1.0 s (worker) / 2.1 s (admin), was 148 s / 138 s
 - 2026-12-14 — main session — 5 — review round 1 (2 important, 1 pre-existing, 3 nits): per-chunk queue check, window on every pull + prune every pull, paged reconcile, midnight-safe tests, docs — 611600c
 - 2026-12-14 — main session — 5 — review round 2 (3 important, 1 pre-existing, 1 nit): dropped newer-local guard (ms precision), milk store falls back to loaded record for clash base (`client/src/stores/milkRecords.ts`, outside Owns: needed by the prune), reconcile delete re-checks updated_at, server deletions chunked per table (semantics unchanged), comments
+- 2026-12-14 — main session — 5 — review round 3 (2 important, 2 nits, 2 pre-existing): rows screens cache (`markCached`) are spared by prune for 24h (old session opened then offline), prune skips unindexed window columns, tombstone write errors fail the pull (no silent skip), PLAN.md Phase 22 link committed alone. Not changed (pre-existing, by decision): putChunk does not keep newer local rows (self-heals next pull; guard caused the round-2 bug); tombstones still win over queued edits (as before)
 
 ---
 

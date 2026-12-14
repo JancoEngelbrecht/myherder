@@ -1085,6 +1085,16 @@ The sync hard-delete gap is being fixed in a separate session. Before that fix, 
 
 ---
 
+### Phase 22: Fix Blank App on Reload During First Sync — IN PROGRESS
+
+**Goal:** A reload during the first-login full sync no longer leaves the app blank (measured 148 s with 114k milk records). Write pulled rows in chunks of 2000 and limit full pulls to the last 90 days of milk records. **Build before Phase 20A.**
+
+> Sub-plan: [plans/sync-blank-reload-fix.md](plans/sync-blank-reload-fix.md)
+
+**Deliverable:** Reload during sync renders within 5 s; phone holds only recent milk history; older history stays available online.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |

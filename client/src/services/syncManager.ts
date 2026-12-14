@@ -359,33 +359,45 @@ async function putChunk(tableName: string, rows: any[]) {
 
 /**
  * Delete one chunk of local rows, keeping any that have unsent changes by now.
- * With `keepSavedFrom`, rows saved at or after that time (online, mid-pull) stay too.
+ * `keep` (checked in the same transaction) spares rows that changed since they were picked.
  */
-async function deleteChunk(tableName: string, ids: string[], keepSavedFrom?: number) {
+async function deleteChunk(tableName: string, ids: string[], keep?: (row: any) => boolean) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
     const pending = await pendingAmong(tableName, ids)
     let gone = pending.size ? ids.filter((id) => !pending.has(id)) : ids
-    if (keepSavedFrom !== undefined && gone.length) {
+    if (keep && gone.length) {
       const rows = await table.bulkGet(gone)
-      gone = gone.filter((_, i) => !(Date.parse(rows[i]?.updated_at) >= keepSavedFrom))
+      gone = gone.filter((_, i) => !(rows[i] && keep(rows[i])))
     }
     if (gone.length) await table.bulkDelete(gone)
   })
 }
 
+/** Rows a screen cached from the server within this time are not pruned (offline use of that screen). */
+const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000
+
+/** Mark rows cached by a screen from a REST read, so pruning leaves them for a day. */
+function markCached<T extends object>(rows: T[]): T[] {
+  const cachedAt = new Date().toISOString()
+  return rows.map((row) => ({ ...row, _cachedAt: cachedAt }))
+}
+
 /**
  * Remove local rows older than the pull window (milk history): the server only
  * sends recent rows, older history stays online-only. Runs on every pull, so
- * rows cached by history screens do not pile up again.
+ * rows cached by history screens do not pile up again — except rows a screen
+ * cached in the last day (e.g. an old milk session opened before going offline).
  */
 async function pruneOutsideWindow(tableName: string, window: PullWindow) {
-  const ids = (await db
-    .table(tableName)
-    .where(window.column)
-    .below(window.from)
-    .primaryKeys()) as string[]
-  await inChunks(ids, (chunk) => deleteChunk(tableName, chunk))
+  const table = db.table(tableName)
+  // Only an indexed column can be range-queried; anything else would fail every pull
+  if (!table.schema.indexes.some((idx) => idx.name === window.column)) return
+  const ids = (await table.where(window.column).below(window.from).primaryKeys()) as string[]
+  const graceFrom = Date.now() - PRUNE_GRACE_MS
+  await inChunks(ids, (chunk) =>
+    deleteChunk(tableName, chunk, (row) => Date.parse(row._cachedAt) >= graceFrom)
+  )
 }
 
 /**
@@ -412,7 +424,9 @@ async function reconcileTable(tableName: string, records: any[], snapshotAt: str
       if (!serverIds.has(row.id) && !(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
     }
   }
-  await inChunks(stale, (chunk) => deleteChunk(tableName, chunk, snapshotMs))
+  await inChunks(stale, (chunk) =>
+    deleteChunk(tableName, chunk, (row) => Date.parse(row.updated_at) >= snapshotMs)
+  )
 }
 
 async function pullChanges(fullPull = false) {
@@ -451,12 +465,12 @@ async function pullChanges(fullPull = false) {
       if (!deletedByTable.has(table)) deletedByTable.set(table, [])
       deletedByTable.get(table).push(id)
     }
+    const localTables = new Set(db.tables.map((t) => t.name))
     for (const [tableName, ids] of deletedByTable) {
-      try {
-        await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
-      } catch {
-        // Table may not exist locally — ignore
-      }
+      // Unknown entity types have no local table — skip them. Real write errors
+      // propagate, so lastPullTimestamp is not advanced past unapplied deletions.
+      if (!localTables.has(tableName)) continue
+      await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()
@@ -648,6 +662,9 @@ export {
 
   // Helpers
   isOfflineError,
+
+  // Helpers for stores
+  markCached,
 
   // Constants (for testing)
   PULL_INTERVAL_MS,

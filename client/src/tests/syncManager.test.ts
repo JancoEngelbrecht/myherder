@@ -49,6 +49,7 @@ import {
   destroyListeners,
   PULL_INTERVAL_MS,
   PULL_CHUNK_SIZE,
+  markCached,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -825,6 +826,79 @@ describe('syncManager — pullChanges', () => {
     expect(await db.milkRecords.get('milk-old')).toBeUndefined()
     expect(await db.milkRecords.get('milk-old-unsent')).toBeTruthy()
     expect(await db.milkRecords.get('milk-recent')).toBeTruthy()
+  })
+
+  it('prune spares old rows a screen cached in the last day', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    const [opened] = markCached([{ id: 'milk-opened', recording_date: '2020-01-01' }])
+    await db.milkRecords.bulkPut([
+      opened,
+      { id: 'milk-stale-cache', recording_date: '2020-01-01', _cachedAt: '2020-02-01T00:00:00Z' },
+    ])
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges()
+
+    expect(await db.milkRecords.get('milk-opened')).toBeTruthy()
+    expect(await db.milkRecords.get('milk-stale-cache')).toBeUndefined()
+  })
+
+  it('ignores a window on a column the phone has no index for', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    await db.milkRecords.put({
+      id: 'milk-old',
+      recording_date: '2020-01-01',
+      session_time: '05:00',
+    })
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [],
+        windows: { milkRecords: { column: 'session_time', from: '06:00' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges()
+
+    expect(await db.milkRecords.get('milk-old')).toBeTruthy()
+    expect((await db.syncMeta.get('lastPullTimestamp'))?.value).toBe('2026-01-01T12:00:00Z')
+  })
+
+  it('a failed tombstone delete fails the pull so it is retried', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    api.get.mockResolvedValue({
+      data: {
+        deleted: [
+          { entityType: 'animals', id: 'cow-1' },
+          { entityType: 'notATable', id: 'x-1' },
+        ],
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+    const proto = Object.getPrototypeOf(db.animals)
+    const spy = vi.spyOn(proto, 'bulkDelete').mockRejectedValueOnce(new Error('IDB write failed'))
+
+    await expect(pullChanges()).rejects.toThrow('IDB write failed')
+    spy.mockRestore()
+
+    expect((await db.syncMeta.get('lastPullTimestamp'))?.value).toBe('2026-01-01T00:00:00Z')
+  })
+
+  it('skips tombstones for entity types with no local table', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    api.get.mockResolvedValue({
+      data: { deleted: [{ entityType: 'notATable', id: 'x-1' }], syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    await pullChanges()
+
+    expect((await db.syncMeta.get('lastPullTimestamp'))?.value).toBe('2026-01-01T12:00:00Z')
   })
 
   it('incremental pull without a window never prunes', async () => {

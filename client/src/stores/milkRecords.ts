@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
+import { markCached } from '../services/syncManager'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -61,7 +62,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      await db.milkRecords.bulkPut(data)
+      await db.milkRecords.bulkPut(markCached(data))
     } catch (err) {
       // Offline fallback — use compound filter on indexed fields
       const local = await db.milkRecords
@@ -82,7 +83,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      await db.milkRecords.bulkPut(data)
+      await db.milkRecords.bulkPut(markCached(data))
       return data
     } catch (err) {
       error.value = extractApiError(err)

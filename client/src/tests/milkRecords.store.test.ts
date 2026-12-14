@@ -33,6 +33,7 @@ vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
+  markCached: (rows: unknown[]) => rows,
 }))
 
 const RECORD = {
