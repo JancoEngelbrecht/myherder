@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import { markCached } from '../services/syncManager'
+import { markCached, cacheServerRows, offlineWindowFrom } from '../services/syncManager'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -26,6 +26,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
   const loading = ref(false)
   const error = ref<string | null>(null)
+  // Offline and the session is older than the history kept on this phone:
+  // its records are unknown here, so entries are refused (they would duplicate)
+  const offlineUnavailable = ref(false)
 
   // Track the active session/date so _persist can guard against stale UI updates
   const currentSession = ref<string | null>(null)
@@ -37,6 +40,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // Show loading immediately so the animal list is hidden during flush + fetch
     loading.value = true
     error.value = null
+    offlineUnavailable.value = false
 
     // Cancel all outstanding debounce timers before switching context so no
     // stale writes fire after the session clears.
@@ -62,7 +66,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      await db.milkRecords.bulkPut(markCached(data))
+      await cacheServerRows('milkRecords', data)
     } catch (err) {
       // Offline fallback — use compound filter on indexed fields
       const local = await db.milkRecords
@@ -74,7 +78,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      error.value = extractApiError(err)
+      const keptFrom = local.length ? null : await offlineWindowFrom('milkRecords')
+      if (keptFrom && date < keptFrom) {
+        offlineUnavailable.value = true
+        error.value = 'errors.milkOfflineTooOld'
+      } else {
+        error.value = extractApiError(err)
+      }
     } finally {
       loading.value = false
     }
@@ -83,7 +93,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      await db.milkRecords.bulkPut(markCached(data))
+      await cacheServerRows('milkRecords', data)
       return data
     } catch (err) {
       error.value = extractApiError(err)
@@ -102,6 +112,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     discardReason: string | null = null,
     sessionTime: string | null = null
   ) {
+    if (offlineUnavailable.value) {
+      syncStatus[cowId] = 'error'
+      return
+    }
     syncStatus[cowId] = 'saving'
 
     // Capture the record ID NOW while the context is still correct. By the time
@@ -285,6 +299,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     syncStatus,
     loading,
     error,
+    offlineUnavailable,
     currentSession,
     currentDate,
     fetchSession,

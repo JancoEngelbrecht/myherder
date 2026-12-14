@@ -890,7 +890,8 @@
     "permissionDenied": "You don't have permission to do this",
     "notFound": "Record not found",
     "server": "Server error — please try again",
-    "generic": "Something went wrong"
+    "generic": "Something went wrong",
+    "milkOfflineTooOld": "This date is older than the history kept on this phone. Connect to the internet to view or record it."
   },
   "featureFlags": {
     "sectionTitle": "Modules",

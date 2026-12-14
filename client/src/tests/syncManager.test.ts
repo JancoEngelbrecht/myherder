@@ -50,6 +50,8 @@ import {
   PULL_INTERVAL_MS,
   PULL_CHUNK_SIZE,
   markCached,
+  cacheServerRows,
+  offlineWindowFrom,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -864,6 +866,52 @@ describe('syncManager — pullChanges', () => {
 
     expect(await db.milkRecords.get('milk-opened')).toBeTruthy()
     expect(await db.milkRecords.get('milk-old')).toBeUndefined()
+  })
+
+  it('remembers the reported window for screens', async () => {
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges(true)
+
+    expect(await offlineWindowFrom('milkRecords')).toBe('2025-10-03')
+    expect(await offlineWindowFrom('animals')).toBeNull()
+  })
+
+  it('a pulled row keeps the screen-cached mark of the local copy', async () => {
+    const [opened] = markCached([{ id: 'milk-1', recording_date: '2025-12-01', litres: 1 }])
+    await db.milkRecords.put(opened)
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [{ id: 'milk-1', recording_date: '2025-12-01', litres: 2 }],
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges(true)
+
+    expect(await db.milkRecords.get('milk-1')).toMatchObject({
+      litres: 2,
+      _cachedAt: opened._cachedAt,
+    })
+  })
+
+  it('cacheServerRows marks rows and never replaces a row with unsent changes', async () => {
+    await db.milkRecords.put({ id: 'milk-edited', litres: 15 })
+    await enqueue('milkRecords', 'update', 'milk-edited', { litres: 15 })
+
+    await cacheServerRows('milkRecords', [
+      { id: 'milk-edited', litres: 10 },
+      { id: 'milk-new', litres: 7 },
+    ])
+
+    expect(await db.milkRecords.get('milk-edited')).toMatchObject({ litres: 15 })
+    expect((await db.milkRecords.get('milk-new'))?._cachedAt).toBeTruthy()
   })
 
   it('ignores a window on a column the phone has no index for', async () => {

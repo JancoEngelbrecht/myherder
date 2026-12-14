@@ -890,7 +890,8 @@
     "permissionDenied": "Jy het nie toestemming om dit te doen nie",
     "notFound": "Rekord nie gevind nie",
     "server": "Bedienerfout — probeer asseblief weer",
-    "generic": "Iets het verkeerd geloop"
+    "generic": "Iets het verkeerd geloop",
+    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie foon gehou word. Koppel aan die internet om dit te sien of op te teken."
   },
   "featureFlags": {
     "sectionTitle": "Modules",

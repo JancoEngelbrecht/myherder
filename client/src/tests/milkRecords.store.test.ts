@@ -34,6 +34,8 @@ vi.mock('../services/syncManager', () => ({
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
   markCached: (rows: object[]) => rows.map((r) => ({ ...r, _cachedAt: 'marked' })),
+  cacheServerRows: vi.fn().mockResolvedValue(undefined),
+  offlineWindowFrom: vi.fn().mockResolvedValue(null),
 }))
 
 const RECORD = {
@@ -220,6 +222,39 @@ describe('useMilkRecordsStore', () => {
       expect(db.milkRecords.put).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: 'rec-1', litres: 15, _cachedAt: 'marked' })
       )
+    })
+
+    it('offline, a session older than the kept history refuses entries', async () => {
+      const { offlineWindowFrom, isOfflineError } = await import('../services/syncManager')
+      const db = (await import('../db/indexedDB')).default
+      // Nothing for this date on the phone (pruned)
+      vi.mocked(db.milkRecords.where).mockReturnValueOnce({
+        equals: () => ({ and: () => ({ toArray: async () => [] }) }),
+      } as any)
+      vi.mocked(offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
+      vi.mocked(isOfflineError).mockReturnValue(true)
+      api.get.mockRejectedValue(new Error('Network Error'))
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2025-08-01', 'morning')
+
+      expect(store.offlineUnavailable).toBe(true)
+      expect(store.error).toBe('errors.milkOfflineTooOld')
+      store.autoSave('cow-1', 12, 'morning', '2025-08-01')
+      await vi.runAllTimersAsync()
+      expect(store.getStatus('cow-1')).toBe('error')
+      expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('offline, a session inside the kept history still records', async () => {
+      const { offlineWindowFrom } = await import('../services/syncManager')
+      vi.mocked(offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
+      api.get.mockRejectedValue(new Error('Network Error'))
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      expect(store.offlineUnavailable).toBe(false)
     })
 
     it('debounces — only one API call when typed rapidly', async () => {

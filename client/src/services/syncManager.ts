@@ -342,17 +342,21 @@ async function pendingAmong(tableName: string, ids: string[]): Promise<Set<strin
 }
 
 /**
- * Store one chunk of pulled rows. The queue is checked in the same transaction,
- * so an edit made while the pull is being written is never overwritten.
+ * Store one chunk of server rows. The queue is checked in the same transaction,
+ * so an edit made while the pull is being written is never overwritten. A
+ * screen's cached mark (`_cachedAt`) on the local copy is kept.
  */
 async function putChunk(tableName: string, rows: any[]) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
-    const pending = await pendingAmong(
-      tableName,
-      rows.map((r) => r.id)
-    )
-    const fresh = pending.size ? rows.filter((row) => !pending.has(row.id)) : rows
+    const ids = rows.map((r) => r.id)
+    const pending = await pendingAmong(tableName, ids)
+    const local = await table.bulkGet(ids)
+    const fresh = rows
+      .map((row, i) =>
+        local[i]?._cachedAt && !row._cachedAt ? { ...row, _cachedAt: local[i]._cachedAt } : row
+      )
+      .filter((row) => !pending.has(row.id))
     if (fresh.length) await table.bulkPut(fresh)
   })
 }
@@ -378,9 +382,22 @@ async function deleteChunk(tableName: string, ids: string[], keep?: (row: any) =
 const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000
 
 /** Mark rows cached by a screen from a REST read, so pruning leaves them for a day. */
-function markCached<T extends object>(rows: T[]): T[] {
+function markCached<T extends object>(rows: T[]): Array<T & { _cachedAt: string }> {
   const cachedAt = new Date().toISOString()
   return rows.map((row) => ({ ...row, _cachedAt: cachedAt }))
+}
+
+/**
+ * Cache rows a screen read from the server: marked (spared by the prune for a
+ * day) and written in queue-safe chunks, so unsent local edits are not replaced.
+ */
+async function cacheServerRows(tableName: string, rows: any[]) {
+  await inChunks(markCached(rows), (chunk) => putChunk(tableName, chunk))
+}
+
+/** Start date (YYYY-MM-DD) of the history this phone keeps for a table, or null if unlimited. */
+async function offlineWindowFrom(tableName: string): Promise<string | null> {
+  return (await db.syncMeta.get('pullWindows'))?.value?.[tableName]?.from ?? null
 }
 
 /**
@@ -427,7 +444,8 @@ async function reconcileTable(
     for (const row of page) {
       if (serverIds.has(row.id)) continue
       // Older than the window: the server did not send it on purpose (pruneOutsideWindow decides)
-      if (window && String(row[window.column] ?? '') < window.from) continue
+      const windowValue = window && row[window.column]
+      if (windowValue && String(windowValue) < window.from) continue
       // Saved online after the server took its snapshot — not deleted, just newer
       if (!(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
     }
@@ -480,6 +498,9 @@ async function pullChanges(fullPull = false) {
       if (!localTables.has(tableName)) continue
       await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
     }
+
+    // Remembered so screens can tell a date is older than the history kept offline
+    if (data.windows) await db.syncMeta.put({ key: 'pullWindows', value: data.windows })
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
@@ -673,6 +694,8 @@ export {
 
   // Helpers for stores
   markCached,
+  cacheServerRows,
+  offlineWindowFrom,
 
   // Constants (for testing)
   PULL_INTERVAL_MS,
