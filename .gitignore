@@ -53,3 +53,8 @@ videos/
 demos/
 argo.config.mjs
 test-results/
+
+# Codex mirrors (local only)
+.agents/
+.codex/
+AGENTS.md
