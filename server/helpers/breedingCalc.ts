@@ -72,11 +72,12 @@ export function calcDates(
 // defense in depth.
 export async function getBreedTimings(
   breedTypeId: string | null | undefined,
-  farmId: string
+  farmId: string,
+  qb: any = db
 ): Promise<BreedTimings> {
   if (!breedTypeId) return {}
 
-  const query = db('breed_types').where({ id: breedTypeId }).where('farm_id', farmId)
+  const query = qb('breed_types').where({ id: breedTypeId }).where('farm_id', farmId)
   const breed = await query.first()
   return breed || {}
 }

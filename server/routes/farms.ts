@@ -528,6 +528,7 @@ router.delete('/:id', async (req, res, next) => {
         await trx('audit_log').where('farm_id', farm.id).del()
         // Two-pass sync_log: first by farm_id (post-032 rows), then by user_id (pre-032 NULL farm_id rows)
         await trx('sync_log').where('farm_id', farm.id).del()
+        await trx('sync_tombstones').where('farm_id', farm.id).del()
         if (farmUserIds.length > 0) {
           await trx('sync_log').whereIn('user_id', farmUserIds).del()
           // announcement_dismissals must come before users (MySQL FK: user_id → users.id)

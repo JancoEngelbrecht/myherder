@@ -5,11 +5,13 @@ import db from '../config/database'
 interface LogAuditOptions {
   farmId: string
   userId: string
-  action: 'create' | 'update' | 'delete'
+  action: string
   entityType: string
   entityId: string
   oldValues?: Record<string, unknown> | null
   newValues?: Record<string, unknown> | null
+  /** Optional query builder / transaction — keeps the audit row in the caller's transaction. */
+  qb?: any
 }
 
 /**
@@ -23,9 +25,10 @@ async function logAudit({
   entityId,
   oldValues = null,
   newValues = null,
+  qb = db,
 }: LogAuditOptions): Promise<void> {
   try {
-    await db('audit_log').insert({
+    await qb('audit_log').insert({
       id: uuidv4(),
       farm_id: farmId,
       user_id: userId,

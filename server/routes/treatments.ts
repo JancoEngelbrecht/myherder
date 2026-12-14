@@ -1,41 +1,21 @@
 // @ts-nocheck
 const express = require('express')
-const { randomUUID: uuidv4 } = require('crypto')
 const Joi = require('joi')
 const db = require('../config/database')
 const authenticate = require('../middleware/auth')
 const tenantScope = require('../middleware/tenantScope')
 const authorize = require('../middleware/authorize')
 const { requireAdmin } = authorize
-const { calcWithdrawalDates } = require('../services/withdrawalService')
 const { computeLifePhase, NON_MILKING_PHASES } = require('../helpers/lifePhase')
-const { joiMsg, MAX_PAGE_SIZE, validateBody, validateQuery } = require('../helpers/constants')
-const { logAudit } = require('../services/auditService')
+const { joiMsg, MAX_PAGE_SIZE, validateQuery } = require('../helpers/constants')
+const treatmentWrites = require('../services/writes/treatments')
+const { withWrite } = require('../services/writes/context')
 
 const INACTIVE_STATUSES = new Set(['sold', 'dead'])
 
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
-
-const schema = Joi.object({
-  animal_id: Joi.string().uuid().required(),
-  health_issue_id: Joi.string().uuid().allow(null),
-  medications: Joi.array()
-    .items(
-      Joi.object({
-        medication_id: Joi.string().uuid().required(),
-        dosage: Joi.string().max(50).allow('', null),
-      })
-    )
-    .min(1)
-    .required(),
-  cost: Joi.number().precision(2).min(0).allow(null),
-  treatment_date: Joi.string().isoDate().required(),
-  is_vet_visit: Joi.boolean(),
-  vet_name: Joi.string().max(100).allow('', null),
-  notes: Joi.string().max(2000).allow('', null),
-})
 
 // Base query with all standard joins — used by every GET endpoint
 function treatmentQuery(farmId) {
@@ -256,120 +236,13 @@ router.get('/:id', authorize('can_log_treatments'), async (req, res, next) => {
   }
 })
 
-// POST /api/treatments
+// POST /api/treatments — client may supply `id` (idempotent retry)
 router.post('/', authorize('can_log_treatments'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(schema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const animal = await db('animals')
-      .where({ id: value.animal_id })
-      .where('farm_id', req.farmId)
-      .whereNull('deleted_at')
-      .first()
-    if (!animal) return res.status(404).json({ error: 'Animal not found' })
-
-    const isMale = animal.sex === 'male'
-    // Fetch breed type for life phase computation
-    const breedType = animal.breed_type_id
-      ? await db('breed_types')
-          .where('id', animal.breed_type_id)
-          .where('farm_id', req.farmId)
-          .first()
-      : null
-    const species = animal.species_id
-      ? await db('species').where('id', animal.species_id).select('code').first()
-      : null
-    const lifePhase = computeLifePhase(animal, breedType, species?.code)
-    const skipMilkWithdrawal = isMale || NON_MILKING_PHASES.has(lifePhase)
-
-    // Batch-fetch all medications in a single query and build a lookup map
-    const medIds = value.medications.map((item) => item.medication_id)
-    const medRows = await db('medications')
-      .where('farm_id', req.farmId)
-      .whereIn('id', medIds)
-      .where('is_active', true)
-    const medMap = new Map(medRows.map((m) => [m.id, m]))
-
-    // Validate all IDs exist before inserting anything
-    for (const item of value.medications) {
-      if (!medMap.has(item.medication_id)) {
-        return res
-          .status(404)
-          .json({ error: `Medication not found or inactive: ${item.medication_id}` })
-      }
-    }
-
-    // Compute max withdrawal dates across all medications
-    let maxMilk = null
-    let maxMeat = null
-    const medRecords = []
-
-    for (const item of value.medications) {
-      const med = medMap.get(item.medication_id)
-
-      const { withdrawalEndMilk, withdrawalEndMeat } = calcWithdrawalDates(
-        value.treatment_date,
-        med.withdrawal_milk_hours,
-        med.withdrawal_milk_days,
-        med.withdrawal_meat_hours,
-        med.withdrawal_meat_days
-      )
-      if (!skipMilkWithdrawal && withdrawalEndMilk && (!maxMilk || withdrawalEndMilk > maxMilk))
-        maxMilk = withdrawalEndMilk
-      if (withdrawalEndMeat && (!maxMeat || withdrawalEndMeat > maxMeat))
-        maxMeat = withdrawalEndMeat
-
-      medRecords.push({ med, dosage: item.dosage || null })
-    }
-
-    const id = uuidv4()
-    const now = new Date().toISOString()
-    const primary = medRecords[0]
-
-    // Wrap both inserts in a transaction so we never get a treatment without its medications
-    await db.transaction(async (trx) => {
-      await trx('treatments').insert({
-        id,
-        farm_id: req.user.farm_id,
-        animal_id: value.animal_id,
-        health_issue_id: value.health_issue_id ?? null,
-        // Keep medication_id pointing to the first medication — required by treatmentQuery JOIN
-        medication_id: primary.med.id,
-        administered_by: req.user.id,
-        dosage: primary.dosage,
-        cost: value.cost ?? null,
-        treatment_date: value.treatment_date,
-        withdrawal_end_milk: maxMilk?.toISOString() ?? null,
-        withdrawal_end_meat: maxMeat?.toISOString() ?? null,
-        is_vet_visit: value.is_vet_visit ?? false,
-        vet_name: value.vet_name || null,
-        notes: value.notes || null,
-        created_at: now,
-        updated_at: now,
-      })
-
-      for (const { med, dosage } of medRecords) {
-        await trx('treatment_medications').insert({
-          id: uuidv4(),
-          treatment_id: id,
-          medication_id: med.id,
-          dosage,
-        })
-      }
-    })
-
-    const created = await treatmentQuery(req.farmId).where('t.id', id).first()
-    const [enriched] = await enrichWithMedications([created], req.farmId)
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'create',
-      entityType: 'treatment',
-      entityId: id,
-      newValues: created,
-    })
-    res.status(201).json(enriched)
+    const { created, row } = await withWrite(req, (ctx) => treatmentWrites.create(ctx, req.body))
+    const result = await treatmentQuery(req.farmId).where('t.id', row.id).first()
+    const [enriched] = await enrichWithMedications([result], req.farmId)
+    res.status(created ? 201 : 200).json(enriched)
   } catch (err) {
     next(err)
   }
@@ -378,24 +251,7 @@ router.post('/', authorize('can_log_treatments'), async (req, res, next) => {
 // DELETE /api/treatments/:id — admin only
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('treatments')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Treatment not found' })
-
-    await db.transaction(async (trx) => {
-      await trx('treatment_medications').where({ treatment_id: req.params.id }).delete()
-      await trx('treatments').where({ id: req.params.id }).where('farm_id', req.farmId).delete()
-    })
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'delete',
-      entityType: 'treatment',
-      entityId: req.params.id,
-      oldValues: existing,
-    })
+    await withWrite(req, (ctx) => treatmentWrites.remove(ctx, req.params.id))
     res.json({ message: 'Treatment deleted' })
   } catch (err) {
     next(err)

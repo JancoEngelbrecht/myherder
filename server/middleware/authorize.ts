@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express'
+const { isAdmin, hasPermission } = require('../services/writes/policy')
 
 function authorize(permission: string): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -7,13 +8,7 @@ function authorize(permission: string): RequestHandler {
       return
     }
 
-    if (req.user.role === 'admin' || req.user.role === 'super_admin') {
-      next()
-      return
-    }
-
-    const permissions = req.user.permissions || []
-    if (permissions.includes(permission)) {
+    if (hasPermission(req.user, permission)) {
       next()
       return
     }
@@ -23,7 +18,7 @@ function authorize(permission: string): RequestHandler {
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (req.user && (req.user.role === 'admin' || req.user.role === 'super_admin')) {
+  if (isAdmin(req.user)) {
     next()
     return
   }

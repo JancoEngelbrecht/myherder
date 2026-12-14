@@ -1,31 +1,17 @@
 // @ts-nocheck
 const express = require('express')
-const { randomUUID: uuidv4 } = require('crypto')
-const Joi = require('joi')
 const db = require('../config/database')
 const authenticate = require('../middleware/auth')
 const authorize = require('../middleware/authorize')
 const { requireAdmin } = authorize
-const { calcDates, getBreedTimings } = require('../helpers/breedingCalc')
-const { joiMsg, MS_PER_DAY, validateBody, validateQuery } = require('../helpers/constants')
-const { logAudit } = require('../services/auditService')
+const { joiMsg, MS_PER_DAY, validateQuery } = require('../helpers/constants')
+const breedingWrites = require('../services/writes/breedingEvents')
+const { withWrite } = require('../services/writes/context')
 const {
-  STATUS_TRANSITIONS,
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
-  createSchema,
-  updateSchema,
   breedingQuerySchema,
 } = require('../helpers/breedingSchemas')
-
-const dismissBatchSchema = Joi.object({
-  ids: Joi.array().items(Joi.string().uuid()).min(1).max(100).required(),
-  reason: Joi.string().max(500).allow(null, '').optional(),
-})
-
-const dismissSchema = Joi.object({
-  reason: Joi.string().max(500).allow(null, '').optional(),
-})
 
 const tenantScope = require('../middleware/tenantScope')
 
@@ -59,24 +45,7 @@ function breedingQuery(farmId) {
     )
 }
 
-function parseJsonFields(row) {
-  if (!row) return row
-  if (row.heat_signs && typeof row.heat_signs === 'string') {
-    try {
-      row.heat_signs = JSON.parse(row.heat_signs)
-    } catch {
-      row.heat_signs = null
-    }
-  }
-  if (row.calving_details && typeof row.calving_details === 'string') {
-    try {
-      row.calving_details = JSON.parse(row.calving_details)
-    } catch {
-      row.calving_details = null
-    }
-  }
-  return row
-}
+const parseJsonFields = breedingWrites.parseRow
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
@@ -284,100 +253,12 @@ router.get('/:id', authorize('can_log_breeding'), async (req, res, next) => {
   }
 })
 
-// POST /api/breeding-events
+// POST /api/breeding-events — client may supply `id` (idempotent retry)
 router.post('/', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(createSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const animal = await db('animals')
-      .where({ id: value.animal_id })
-      .where('farm_id', req.farmId)
-      .whereNull('deleted_at')
-      .first()
-    if (!animal) return res.status(404).json({ error: 'Animal not found' })
-    if (animal.sex === 'male')
-      return res.status(400).json({ error: 'Cannot log breeding events for a male animal' })
-
-    if (value.sire_id) {
-      const sire = await db('animals')
-        .where({ id: value.sire_id })
-        .where('farm_id', req.farmId)
-        .whereNull('deleted_at')
-        .first()
-      if (!sire) return res.status(404).json({ error: 'Sire not found' })
-      if (sire.sex !== 'male') return res.status(400).json({ error: 'Sire must be a male animal' })
-    }
-
-    // Use animal's breed type for breed-specific date calculations
-    const breedTimings = await getBreedTimings(animal.breed_type_id, req.farmId)
-    const autoDates = calcDates(value.event_type, value.event_date, breedTimings)
-
-    // Client-provided expected_calving/expected_dry_off override auto-calculated values
-    // (used by preg_check_positive form where farmer can enter/override the calving date)
-    if (value.expected_calving) {
-      autoDates.expected_calving = value.expected_calving
-      autoDates.expected_dry_off = value.expected_dry_off || null
-    } else if (value.event_type === 'preg_check_positive' && !autoDates.expected_calving) {
-      // Fallback: carry forward from the animal's latest insemination event
-      const latestInsem = await db('breeding_events')
-        .where('farm_id', req.farmId)
-        .where({ animal_id: value.animal_id })
-        .whereIn('event_type', ['ai_insemination', 'bull_service', 'ram_service'])
-        .whereNotNull('expected_calving')
-        .orderBy('event_date', 'desc')
-        .first()
-      if (latestInsem) {
-        autoDates.expected_calving = latestInsem.expected_calving
-        autoDates.expected_dry_off = latestInsem.expected_dry_off
-      }
-    }
-    const id = uuidv4()
-    const now = new Date().toISOString()
-
-    await db('breeding_events').insert({
-      id,
-      farm_id: req.user.farm_id,
-      animal_id: value.animal_id,
-      event_type: value.event_type,
-      event_date: value.event_date,
-      sire_id: value.sire_id || null,
-      semen_id: value.semen_id || null,
-      inseminator: value.inseminator || null,
-      heat_signs: value.heat_signs ? JSON.stringify(value.heat_signs) : null,
-      preg_check_method: value.preg_check_method || null,
-      calving_details: value.calving_details ? JSON.stringify(value.calving_details) : null,
-      offspring_count: value.offspring_count ?? 1,
-      cost: value.cost ?? null,
-      notes: value.notes || null,
-      ...autoDates,
-      recorded_by: req.user.id,
-      created_at: now,
-      updated_at: now,
-    })
-
-    // Build animal updates: status transition in one write
-    const animalUpdates = { updated_at: now }
-    const newStatus = STATUS_TRANSITIONS[value.event_type]
-    if (newStatus) animalUpdates.status = newStatus
-
-    if (Object.keys(animalUpdates).length > 1) {
-      await db('animals')
-        .where({ id: value.animal_id })
-        .where('farm_id', req.farmId)
-        .update(animalUpdates)
-    }
-
-    const created = await breedingQuery(req.farmId).where('be.id', id).first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'create',
-      entityType: 'breeding_event',
-      entityId: id,
-      newValues: created,
-    })
-    res.status(201).json(parseJsonFields(created))
+    const { created, row } = await withWrite(req, (ctx) => breedingWrites.create(ctx, req.body))
+    const result = await breedingQuery(req.farmId).where('be.id', row.id).first()
+    res.status(created ? 201 : 200).json(parseJsonFields(result))
   } catch (err) {
     next(err)
   }
@@ -387,30 +268,7 @@ router.post('/', authorize('can_log_breeding'), async (req, res, next) => {
 // Must be defined before /:id to avoid Express matching "dismiss-batch" as :id
 router.patch('/dismiss-batch', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    const { error: batchError, value: batchValue } = validateBody(dismissBatchSchema, req.body)
-    if (batchError) return res.status(400).json({ error: joiMsg(batchError) })
-
-    const { ids, reason } = batchValue
-    const now = new Date().toISOString()
-    const dismissed = await db('breeding_events')
-      .where('farm_id', req.farmId)
-      .whereIn('id', ids)
-      .whereNull('dismissed_at')
-      .update({
-        dismissed_at: now,
-        dismissed_by: req.user.id,
-        dismiss_reason: reason || null,
-        updated_at: now,
-      })
-
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'dismiss',
-      entityType: 'breeding_event',
-      entityId: ids[0],
-      newValues: { ids, reason: reason || null, dismissed_count: dismissed },
-    })
+    const dismissed = await withWrite(req, (ctx) => breedingWrites.dismissBatch(ctx, req.body))
     res.json({ dismissed })
   } catch (err) {
     next(err)
@@ -420,68 +278,8 @@ router.patch('/dismiss-batch', authorize('can_log_breeding'), async (req, res, n
 // PATCH /api/breeding-events/:id — admin only
 router.patch('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('breeding_events')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Breeding event not found' })
-
-    const { error, value } = validateBody(updateSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const eventType = value.event_type ?? existing.event_type
-    const eventDate = value.event_date ?? existing.event_date
-    const animal = await db('animals')
-      .where({ id: existing.animal_id })
-      .where('farm_id', req.farmId)
-      .first()
-    const breedTimings = await getBreedTimings(animal?.breed_type_id, req.farmId)
-    const autoDates = calcDates(eventType, eventDate, breedTimings)
-
-    const now = new Date().toISOString()
-    const updates = { updated_at: now, ...autoDates }
-
-    if (value.event_type !== undefined) updates.event_type = value.event_type
-    if (value.event_date !== undefined) updates.event_date = value.event_date
-    if ('sire_id' in value) updates.sire_id = value.sire_id || null
-    if ('semen_id' in value) updates.semen_id = value.semen_id || null
-    if ('inseminator' in value) updates.inseminator = value.inseminator || null
-    if ('preg_check_method' in value) updates.preg_check_method = value.preg_check_method || null
-    if ('calving_details' in value)
-      updates.calving_details = value.calving_details ? JSON.stringify(value.calving_details) : null
-    if ('cost' in value) updates.cost = value.cost ?? null
-    if ('notes' in value) updates.notes = value.notes || null
-    if ('expected_calving' in value) updates.expected_calving = value.expected_calving || null
-    if ('expected_dry_off' in value) updates.expected_dry_off = value.expected_dry_off || null
-    if ('offspring_count' in value) updates.offspring_count = value.offspring_count
-
-    await db('breeding_events')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update(updates)
-
-    // Re-apply status transition if event_type changed
-    if (value.event_type) {
-      const newStatus = STATUS_TRANSITIONS[value.event_type]
-      if (newStatus) {
-        await db('animals')
-          .where({ id: existing.animal_id })
-          .where('farm_id', req.farmId)
-          .update({ status: newStatus, updated_at: now })
-      }
-    }
-
-    const updated = await breedingQuery(req.farmId).where('be.id', req.params.id).first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'update',
-      entityType: 'breeding_event',
-      entityId: req.params.id,
-      oldValues: existing,
-      newValues: updated,
-    })
-    res.json(parseJsonFields(updated))
+    await withWrite(req, (ctx) => breedingWrites.update(ctx, req.params.id, req.body))
+    res.json(parseJsonFields(await breedingQuery(req.farmId).where('be.id', req.params.id).first()))
   } catch (err) {
     next(err)
   }
@@ -490,37 +288,8 @@ router.patch('/:id', requireAdmin, async (req, res, next) => {
 // PATCH /api/breeding-events/:id/dismiss
 router.patch('/:id/dismiss', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    const { error: dError, value: dValue } = validateBody(dismissSchema, req.body)
-    if (dError) return res.status(400).json({ error: joiMsg(dError) })
-
-    const existing = await db('breeding_events')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Breeding event not found' })
-
-    const now = new Date().toISOString()
-    await db('breeding_events')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({
-        dismissed_at: now,
-        dismissed_by: req.user.id,
-        dismiss_reason: dValue.reason || null,
-        updated_at: now,
-      })
-
-    const updated = await breedingQuery(req.farmId).where('be.id', req.params.id).first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'dismiss',
-      entityType: 'breeding_event',
-      entityId: req.params.id,
-      oldValues: { dismissed_at: existing.dismissed_at },
-      newValues: { dismissed_at: now, reason: dValue.reason || null },
-    })
-    res.json(parseJsonFields(updated))
+    await withWrite(req, (ctx) => breedingWrites.dismiss(ctx, req.params.id, req.body))
+    res.json(parseJsonFields(await breedingQuery(req.farmId).where('be.id', req.params.id).first()))
   } catch (err) {
     next(err)
   }
@@ -529,21 +298,7 @@ router.patch('/:id/dismiss', authorize('can_log_breeding'), async (req, res, nex
 // DELETE /api/breeding-events/:id — admin only
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('breeding_events')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Breeding event not found' })
-
-    await db('breeding_events').where({ id: req.params.id }).where('farm_id', req.farmId).delete()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'delete',
-      entityType: 'breeding_event',
-      entityId: req.params.id,
-      oldValues: existing,
-    })
+    await withWrite(req, (ctx) => breedingWrites.remove(ctx, req.params.id))
     res.json({ message: 'Breeding event deleted' })
   } catch (err) {
     next(err)

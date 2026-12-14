@@ -1,32 +1,23 @@
 const express = require('express')
-const { randomUUID: uuidv4 } = require('crypto')
 const Joi = require('joi')
 const db = require('../config/database')
 const authenticate = require('../middleware/auth')
 const { requireAdmin } = require('../middleware/authorize')
 const tenantScope = require('../middleware/tenantScope')
+const issueTypeWrites = require('../services/writes/issueTypes')
+const { withWrite } = require('../services/writes/context')
 const {
-  toCode,
   MAX_SEARCH_LENGTH,
   MAX_PAGE_SIZE,
   DEFAULT_PAGE_SIZE,
   parsePagination,
   joiMsg,
-  validateBody,
   validateQuery,
 } = require('../helpers/constants')
 
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
-
-const schema = Joi.object({
-  name: Joi.string().max(100).required(),
-  emoji: Joi.string().max(10).required(),
-  requires_teat_selection: Joi.boolean().truthy(1).falsy(0).default(false),
-  is_active: Joi.boolean().truthy(1).falsy(0).default(true),
-  sort_order: Joi.number().integer().min(0).default(0),
-})
 
 const issueTypeQuerySchema = Joi.object({
   all: Joi.string().valid('0', '1'),
@@ -72,99 +63,34 @@ router.get('/', async (req, res, next) => {
   }
 })
 
-// POST /api/issue-types — admin only
+// POST — admin only; client may supply `id` (idempotent retry)
 router.post('/', requireAdmin, async (req, res, next) => {
   try {
-    const { error, value } = validateBody(schema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const code = toCode(value.name)
-    if (!code) return res.status(400).json({ error: 'Name produces an empty code' })
-
-    const existing = await db('issue_type_definitions')
-      .where({ code })
-      .where('farm_id', req.farmId)
-      .first()
-    if (existing) {
-      return res.status(409).json({ error: `Issue type with code "${code}" already exists` })
-    }
-
-    const id = uuidv4()
-    const now = new Date().toISOString()
-    const record = {
-      id,
-      farm_id: req.user.farm_id,
-      code,
-      ...value,
-      created_at: now,
-      updated_at: now,
-    }
-    await db('issue_type_definitions').insert(record)
+    const { created, row } = await withWrite(req, (ctx) => issueTypeWrites.create(ctx, req.body))
     // Coerce booleans to 0/1 to match SQLite's stored representation
-    res.status(201).json({
-      ...record,
-      is_active: record.is_active ? 1 : 0,
-      requires_teat_selection: record.requires_teat_selection ? 1 : 0,
+    res.status(created ? 201 : 200).json({
+      ...row,
+      is_active: row.is_active ? 1 : 0,
+      requires_teat_selection: row.requires_teat_selection ? 1 : 0,
     })
   } catch (err) {
     next(err)
   }
 })
 
-// PUT /api/issue-types/:id — admin only (code is immutable after creation)
+// PUT /:id — admin only (code is immutable)
 router.put('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('issue_type_definitions')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Issue type not found' })
-
-    const { error, value } = validateBody(schema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const now = new Date().toISOString()
-    await db('issue_type_definitions')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({ ...value, updated_at: now })
-    const updated = await db('issue_type_definitions')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    res.json(updated)
+    res.json(await withWrite(req, (ctx) => issueTypeWrites.update(ctx, req.params.id, req.body)))
   } catch (err) {
     next(err)
   }
 })
 
-// DELETE /api/issue-types/:id — admin only; blocked if any health issues reference this code
+// DELETE /:id — admin only; blocked while records use this type
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('issue_type_definitions')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Issue type not found' })
-
-    const escapedCode = existing.code.replace(/[_%]/g, '\\$&')
-    const usageResult = await db('health_issues')
-      .where('farm_id', req.farmId)
-      .whereRaw('issue_types LIKE ? ESCAPE ?', [`%"${escapedCode}"%`, '\\'])
-      .count('* as count')
-      .first()
-
-    const count = Number(usageResult?.count ?? 0)
-    if (count > 0) {
-      return res.status(409).json({
-        error: `Cannot delete: this type is used in ${count} health issue(s). Deactivate it instead.`,
-      })
-    }
-
-    await db('issue_type_definitions')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .delete()
+    await withWrite(req, (ctx) => issueTypeWrites.remove(ctx, req.params.id))
     res.json({ message: 'Issue type deleted' })
   } catch (err) {
     next(err)

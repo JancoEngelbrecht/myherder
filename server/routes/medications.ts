@@ -1,5 +1,4 @@
 const express = require('express')
-const { randomUUID: uuidv4 } = require('crypto')
 const Joi = require('joi')
 const db = require('../config/database')
 const authenticate = require('../middleware/auth')
@@ -11,27 +10,14 @@ const {
   DEFAULT_PAGE_SIZE,
   parsePagination,
   joiMsg,
-  validateBody,
   validateQuery,
 } = require('../helpers/constants')
-const { logAudit } = require('../services/auditService')
+const medicationWrites = require('../services/writes/medications')
+const { withWrite } = require('../services/writes/context')
 
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
-
-const schema = Joi.object({
-  name: Joi.string().max(100).required(),
-  active_ingredient: Joi.string().max(100).allow('', null),
-  withdrawal_milk_hours: Joi.number().integer().min(0).required(),
-  withdrawal_milk_days: Joi.number().integer().min(0).default(0),
-  withdrawal_meat_hours: Joi.number().integer().min(0).default(0),
-  withdrawal_meat_days: Joi.number().integer().min(0).required(),
-  default_dosage: Joi.number().precision(4).min(0).allow(null),
-  unit: Joi.string().max(20).allow('', null),
-  notes: Joi.string().max(2000).allow('', null),
-  is_active: Joi.boolean().truthy(1).falsy(0).default(true),
-})
 
 const medicationQuerySchema = Joi.object({
   all: Joi.string().valid('0', '1'),
@@ -92,97 +78,32 @@ router.get('/:id', authorize('can_log_treatments'), async (req, res, next) => {
   }
 })
 
-// POST /api/medications — admin only
+// POST /api/medications — client may supply `id` (idempotent retry)
 router.post('/', authorize('can_manage_medications'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(schema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const id = uuidv4()
-    const now = new Date().toISOString()
-    const record = { id, farm_id: req.user.farm_id, ...value, created_at: now, updated_at: now }
-    await db('medications').insert(record)
+    const { created, row } = await withWrite(req, (ctx) => medicationWrites.create(ctx, req.body))
     // Coerce booleans to 0/1 to match SQLite's stored representation
-    const response = { ...record }
+    const response = { ...row }
     if (response.is_active !== undefined) response.is_active = response.is_active ? 1 : 0
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'create',
-      entityType: 'medication',
-      entityId: id,
-      newValues: response,
-    })
-    res.status(201).json(response)
+    res.status(created ? 201 : 200).json(response)
   } catch (err) {
     next(err)
   }
 })
 
-// PUT /api/medications/:id — admin only
+// PUT /api/medications/:id
 router.put('/:id', authorize('can_manage_medications'), async (req, res, next) => {
   try {
-    const existing = await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Medication not found' })
-
-    const { error, value } = validateBody(schema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const now = new Date().toISOString()
-    await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({ ...value, updated_at: now })
-    const updated = await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'update',
-      entityType: 'medication',
-      entityId: req.params.id,
-      oldValues: existing,
-      newValues: updated,
-    })
-    res.json(updated)
+    res.json(await withWrite(req, (ctx) => medicationWrites.update(ctx, req.params.id, req.body)))
   } catch (err) {
     next(err)
   }
 })
 
-// DELETE /api/medications/:id — soft-delete (deactivate), admin only
+// DELETE /api/medications/:id — deactivate (treatments reference medications)
 router.delete('/:id', authorize('can_manage_medications'), async (req, res, next) => {
   try {
-    const existing = await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Medication not found' })
-
-    const now = new Date().toISOString()
-    await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({ is_active: false, updated_at: now })
-    const updated = await db('medications')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'deactivate',
-      entityType: 'medication',
-      entityId: req.params.id,
-      oldValues: existing,
-      newValues: updated,
-    })
-    res.json(updated)
+    res.json(await withWrite(req, (ctx) => medicationWrites.remove(ctx, req.params.id)))
   } catch (err) {
     next(err)
   }

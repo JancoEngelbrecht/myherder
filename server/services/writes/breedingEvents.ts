@@ -1,0 +1,261 @@
+// ── Breeding events: the only write path (REST + sync) ───────────
+import { randomUUID } from 'crypto'
+const { DomainError, validate } = require('./context')
+const { assertAllowed, isAdmin } = require('./policy')
+const {
+  findAnimal,
+  findInFarm,
+  findExistingForCreate,
+  assertNotStale,
+  changedFields,
+} = require('./lookups')
+const { decodeJson, encodeJson } = require('./jsonColumns')
+const { recordTombstone } = require('./tombstones')
+const { audit } = require('./audit')
+const { calcDates, getBreedTimings } = require('../../helpers/breedingCalc')
+const {
+  STATUS_TRANSITIONS,
+  createSchema: baseCreateSchema,
+  updateSchema,
+} = require('../../helpers/breedingSchemas')
+const Joi = require('joi')
+import type { WriteContext } from './context'
+
+export const entityType = 'breedingEvents'
+export const table = 'breeding_events'
+export const softDelete = false
+export const jsonColumns = ['heat_signs', 'calving_details'] as const
+export const readPermission = 'can_log_breeding'
+
+const PERMISSION = 'can_log_breeding'
+const AUDIT_TYPE = 'breeding_event'
+const INSEMINATION_TYPES = ['ai_insemination', 'bull_service', 'ram_service']
+
+export const createSchema = baseCreateSchema.keys({
+  id: Joi.string().uuid(),
+  // An event logged and dismissed while offline arrives as one create
+  dismissed_at: Joi.string().isoDate().allow(null),
+  dismiss_reason: Joi.string().max(500).allow(null, ''),
+})
+
+const dismissSchema = Joi.object({
+  reason: Joi.string().max(500).allow(null, '').optional(),
+})
+
+export const dismissBatchSchema = Joi.object({
+  ids: Joi.array().items(Joi.string().uuid()).min(1).max(100).required(),
+  reason: Joi.string().max(500).allow(null, '').optional(),
+})
+
+export function parseRow<T>(row: T): T {
+  return decodeJson(row, jsonColumns)
+}
+
+async function assertValidSire(ctx: WriteContext, sireId: string | null | undefined) {
+  if (!sireId) return
+  const sire = await findAnimal(ctx, sireId, { notFoundMessage: 'Sire not found' })
+  if (sire.sex !== 'male') throw new DomainError(400, 'Sire must be a male animal')
+}
+
+async function applyStatusTransition(
+  ctx: WriteContext,
+  animalId: string,
+  eventType: string,
+  now: string
+) {
+  const status = STATUS_TRANSITIONS[eventType]
+  if (!status) return
+  await ctx
+    .trx('animals')
+    .where({ id: animalId })
+    .where('farm_id', ctx.farmId)
+    .update({ status, updated_at: now })
+}
+
+export async function create(ctx: WriteContext, input: Record<string, unknown>) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const value = validate(createSchema, decodeJson({ ...input }, jsonColumns))
+
+  const existing = await findExistingForCreate(ctx, table, value.id, 'recorded_by')
+  if (existing) return { created: false, row: parseRow(existing) }
+
+  const animal = await findAnimal(ctx, value.animal_id, {
+    femaleOnlyMessage: 'Cannot log breeding events for a male animal',
+  })
+  await assertValidSire(ctx, value.sire_id)
+
+  const timings = await getBreedTimings(animal.breed_type_id, ctx.farmId, ctx.trx)
+  const autoDates = calcDates(value.event_type, value.event_date, timings)
+
+  // Farmer-entered calving date (preg check form) overrides the calculation
+  if (value.expected_calving) {
+    autoDates.expected_calving = value.expected_calving
+    autoDates.expected_dry_off = value.expected_dry_off || null
+  } else if (value.event_type === 'preg_check_positive' && !autoDates.expected_calving) {
+    const latestInsem = await ctx
+      .trx(table)
+      .where('farm_id', ctx.farmId)
+      .where({ animal_id: value.animal_id })
+      .whereIn('event_type', INSEMINATION_TYPES)
+      .whereNotNull('expected_calving')
+      .orderBy('event_date', 'desc')
+      .first()
+    if (latestInsem) {
+      autoDates.expected_calving = latestInsem.expected_calving
+      autoDates.expected_dry_off = latestInsem.expected_dry_off
+    }
+  }
+
+  const now = new Date().toISOString()
+  const row = {
+    id: value.id || randomUUID(),
+    farm_id: ctx.farmId,
+    animal_id: value.animal_id,
+    event_type: value.event_type,
+    event_date: value.event_date,
+    sire_id: value.sire_id || null,
+    semen_id: value.semen_id || null,
+    inseminator: value.inseminator || null,
+    heat_signs: value.heat_signs ? encodeJson(value.heat_signs) : null,
+    preg_check_method: value.preg_check_method || null,
+    calving_details: value.calving_details ? encodeJson(value.calving_details) : null,
+    offspring_count: value.offspring_count ?? 1,
+    cost: value.cost ?? null,
+    notes: value.notes || null,
+    ...autoDates,
+    dismissed_at: value.dismissed_at ? now : null,
+    dismissed_by: value.dismissed_at ? ctx.user.id : null,
+    dismiss_reason: value.dismissed_at ? value.dismiss_reason || null : null,
+    recorded_by: ctx.user.id,
+    created_at: now,
+    updated_at: now,
+  }
+  await ctx.trx(table).insert(row)
+  await applyStatusTransition(ctx, value.animal_id, value.event_type, now)
+  await audit(ctx, 'create', AUDIT_TYPE, row.id, { newValues: row })
+  return { created: true, row: parseRow({ ...row }) }
+}
+
+/**
+ * Diff-based update. Dismissing is open to anyone who can log breeding;
+ * every other field change is admin-only (same as the REST routes).
+ */
+export async function update(
+  ctx: WriteContext,
+  id: string,
+  patch: Record<string, unknown>,
+  options: { baseUpdatedAt?: string | null } = {}
+) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const existing = await findInFarm(ctx, table, id, 'Breeding event not found')
+  assertNotStale(existing, options.baseUpdatedAt)
+
+  const decoded = decodeJson({ ...patch }, jsonColumns)
+  const value = validate(updateSchema, decoded, { partial: true })
+  const changes = changedFields(decodeJson({ ...existing }, jsonColumns), value)
+  const wantsDismiss = !!decoded.dismissed_at && !existing.dismissed_at
+
+  if (!Object.keys(changes).length && !wantsDismiss) return parseRow({ ...existing })
+  if (Object.keys(changes).length && !isAdmin(ctx.user)) {
+    throw new DomainError(403, 'Admin access required')
+  }
+
+  const now = new Date().toISOString()
+  const updates: Record<string, unknown> = { updated_at: now }
+
+  if (Object.keys(changes).length) {
+    const eventType = changes.event_type ?? existing.event_type
+    if ('event_type' in changes || 'event_date' in changes) {
+      const animal = await ctx
+        .trx('animals')
+        .where({ id: existing.animal_id })
+        .where('farm_id', ctx.farmId)
+        .first()
+      const timings = await getBreedTimings(animal?.breed_type_id, ctx.farmId, ctx.trx)
+      Object.assign(
+        updates,
+        calcDates(eventType, changes.event_date ?? existing.event_date, timings)
+      )
+    }
+    if ('sire_id' in changes) await assertValidSire(ctx, changes.sire_id)
+    for (const [key, val] of Object.entries(changes)) {
+      if (key === 'calving_details') updates.calving_details = val ? encodeJson(val) : null
+      else if (key === 'offspring_count') updates.offspring_count = val
+      else if (key === 'cost') updates.cost = val ?? null
+      else updates[key] = val || null
+    }
+  }
+
+  if (wantsDismiss) {
+    updates.dismissed_at = now
+    updates.dismissed_by = ctx.user.id
+    updates.dismiss_reason = (decoded.dismiss_reason as string) || null
+  }
+
+  await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
+  if (changes.event_type) {
+    await applyStatusTransition(ctx, existing.animal_id, changes.event_type, now)
+  }
+  const updated = { ...existing, ...updates }
+  await audit(
+    ctx,
+    wantsDismiss && !Object.keys(changes).length ? 'dismiss' : 'update',
+    AUDIT_TYPE,
+    id,
+    {
+      oldValues: existing,
+      newValues: updated,
+    }
+  )
+  return parseRow(updated)
+}
+
+export async function dismiss(ctx: WriteContext, id: string, input: unknown) {
+  const { reason } = validate(dismissSchema, input || {})
+  return update(ctx, id, { dismissed_at: new Date().toISOString(), dismiss_reason: reason })
+}
+
+export async function dismissBatch(ctx: WriteContext, input: unknown) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const { ids, reason } = validate(dismissBatchSchema, input)
+  const now = new Date().toISOString()
+  const dismissed = await ctx
+    .trx(table)
+    .where('farm_id', ctx.farmId)
+    .whereIn('id', ids)
+    .whereNull('dismissed_at')
+    .update({
+      dismissed_at: now,
+      dismissed_by: ctx.user.id,
+      dismiss_reason: reason || null,
+      updated_at: now,
+    })
+  await audit(ctx, 'dismiss', AUDIT_TYPE, ids[0], {
+    newValues: { ids, reason: reason || null, dismissed_count: dismissed },
+  })
+  return dismissed
+}
+
+export async function remove(ctx: WriteContext, id: string) {
+  assertAllowed(ctx, { adminOnly: true })
+  const existing = await findInFarm(ctx, table, id, 'Breeding event not found')
+  await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
+  await recordTombstone(ctx, entityType, id)
+  await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
+}
+
+module.exports = {
+  entityType,
+  table,
+  softDelete,
+  jsonColumns,
+  readPermission,
+  createSchema,
+  dismissBatchSchema,
+  parseRow,
+  create,
+  update,
+  dismiss,
+  dismissBatch,
+  remove,
+}

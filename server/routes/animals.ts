@@ -1,13 +1,13 @@
 // @ts-nocheck
 const express = require('express')
 const Joi = require('joi')
-const { randomUUID: uuidv4 } = require('crypto')
 const db = require('../config/database')
 const auth = require('../middleware/auth')
 const tenantScope = require('../middleware/tenantScope')
 const authorize = require('../middleware/authorize')
 const { requireAdmin } = authorize
-const { logAudit } = require('../services/auditService')
+const animalWrites = require('../services/writes/animals')
+const { withWrite } = require('../services/writes/context')
 const {
   ISO_DATE_RE,
   MAX_SEARCH_LENGTH,
@@ -16,7 +16,6 @@ const {
   parsePagination,
   ANIMAL_STATUSES,
   joiMsg,
-  validateBody,
   validateQuery,
 } = require('../helpers/constants')
 const { isMySQL } = require('./analytics/helpers')
@@ -26,47 +25,6 @@ router.use(auth)
 router.use(tenantScope)
 
 // ── Validation schemas ──────────────────────────────────────────
-
-const batchSchema = Joi.object({
-  defaults: Joi.object({
-    sex: Joi.string().valid('female', 'male').required(),
-    status: Joi.string()
-      .valid(...ANIMAL_STATUSES)
-      .default('active'),
-    breed_type_id: Joi.string().max(36).allow(null, ''),
-    life_phase_override: Joi.string()
-      .valid('calf', 'heifer', 'cow', 'young_bull', 'bull', 'lamb', 'ewe', 'ram')
-      .allow(null, ''),
-  }).required(),
-  tags: Joi.array().items(Joi.string().max(50).required()).min(1).max(500).required(),
-})
-
-const batchDeleteSchema = Joi.object({
-  ids: Joi.array().items(Joi.string().uuid().required()).min(1).max(500).required(),
-})
-
-const animalSchema = Joi.object({
-  tag_number: Joi.string().max(50).required(),
-  name: Joi.string().max(100).allow('', null),
-  dob: Joi.string().pattern(ISO_DATE_RE).allow('', null),
-  breed: Joi.string().max(100).allow('', null),
-  breed_type_id: Joi.string().max(36).allow(null, ''),
-  sex: Joi.string().valid('female', 'male').default('female'),
-  status: Joi.string()
-    .valid(...ANIMAL_STATUSES)
-    .default('active'),
-  sire_id: Joi.string().uuid().allow(null),
-  dam_id: Joi.string().uuid().allow(null),
-  is_external: Joi.boolean().default(false),
-  purpose: Joi.string().valid('natural_service', 'ai_semen_donor', 'both').allow(null, ''),
-  life_phase_override: Joi.string()
-    .valid('calf', 'heifer', 'cow', 'young_bull', 'bull', 'lamb', 'ewe', 'ram')
-    .allow(null, ''),
-  birth_event_id: Joi.string().uuid().allow(null, ''),
-  notes: Joi.string().max(2000).allow('', null),
-})
-
-const animalUpdateSchema = animalSchema.fork('tag_number', (s) => s.optional())
 
 const animalQuerySchema = Joi.object({
   search: Joi.string().max(100).allow(''),
@@ -97,29 +55,6 @@ const animalQuerySchema = Joi.object({
   sort: Joi.string().valid('tag_number', 'name', 'dob', 'status'),
   order: Joi.string().valid('asc', 'desc'),
 })
-
-// ── Helpers ─────────────────────────────────────────────────────
-
-async function findAnimalOrFail(id, farmId) {
-  const animal = await db('animals')
-    .where({ id })
-    .where('farm_id', farmId)
-    .whereNull('deleted_at')
-    .first()
-  if (!animal) {
-    const err = new Error('Animal not found')
-    err.status = 404
-    throw err
-  }
-  return animal
-}
-
-// Build a tag suffix that frees the original slot while guaranteeing
-// uniqueness across concurrent batches and historical deletes.
-// 8 hex chars = ~4B combos, collision-proof even when Date.now() repeats.
-function deletedTag(originalTag) {
-  return `${originalTag}__del_${Date.now()}_${uuidv4().slice(0, 8)}`
-}
 
 // ── Routes ──────────────────────────────────────────────────────
 
@@ -348,52 +283,15 @@ router.get('/:id', authorize('can_manage_animals'), async (req, res, next) => {
   }
 })
 
-// POST /api/animals
+// POST /api/animals — client may supply `id` (idempotent retry)
 router.post('/', authorize('can_manage_animals'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(animalSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    // Auto-set species_id from breed_type if not already set
-    if (!value.species_id && value.breed_type_id) {
-      const bt = await db('breed_types')
-        .where('id', value.breed_type_id)
-        .where('farm_id', req.farmId)
-        .select('species_id')
-        .first()
-      if (bt && bt.species_id) value.species_id = bt.species_id
-    }
-    // Fallback: use farm's species
-    if (!value.species_id) {
-      const fs = await db('farm_species').where('farm_id', req.farmId).first()
-      if (fs) value.species_id = fs.species_id
-    }
-
-    const now = new Date().toISOString()
-    const animal = {
-      id: uuidv4(),
-      ...value,
-      farm_id: req.user.farm_id,
-      created_by: req.user.id,
-      created_at: now,
-      updated_at: now,
-    }
-    await db('animals').insert(animal)
-
+    const { created, row } = await withWrite(req, (ctx) => animalWrites.create(ctx, req.body))
     // Coerce booleans to 0/1 to match SQLite's stored representation
-    const response = { ...animal }
+    const response = { ...row }
     if (response.is_external !== undefined) response.is_external = response.is_external ? 1 : 0
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'create',
-      entityType: 'animal',
-      entityId: animal.id,
-      newValues: response,
-    })
-    res.status(201).json(response)
+    res.status(created ? 201 : 200).json(response)
   } catch (err) {
-    // Unique constraint errors are handled centrally by errorHandler
     next(err)
   }
 })
@@ -401,96 +299,7 @@ router.post('/', authorize('can_manage_animals'), async (req, res, next) => {
 // POST /api/animals/batch — create up to 500 animals in one transaction
 router.post('/batch', authorize('can_manage_animals'), async (req, res, next) => {
   try {
-    const { error, value } = batchSchema.validate(req.body, {
-      abortEarly: false,
-      stripUnknown: true,
-    })
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const { defaults, tags } = value
-
-    // Phase 1: dedupe within the submitted tags array
-    const unique = new Set(tags)
-    if (unique.size !== tags.length) {
-      const seen = new Set()
-      const duplicates = tags.filter((t) => {
-        if (seen.has(t)) return true
-        seen.add(t)
-        return false
-      })
-      return res.status(400).json({
-        error: {
-          code: 'DUPLICATE_TAGS',
-          message: 'Duplicate tag numbers within batch',
-          details: [...new Set(duplicates)],
-        },
-      })
-    }
-
-    // Phase 2: check for tags that already exist in this farm
-    const existingRows = await db('animals')
-      .where('farm_id', req.farmId)
-      .whereIn('tag_number', tags)
-      .whereNull('deleted_at')
-      .pluck('tag_number')
-
-    if (existingRows.length > 0) {
-      return res.status(409).json({
-        error: {
-          code: 'TAGS_EXIST',
-          message: 'Some tag numbers already exist in this farm',
-          details: existingRows,
-        },
-      })
-    }
-
-    // Phase 3: resolve species_id once from breed_type_id (scoped to farm)
-    let speciesId = null
-    if (defaults.breed_type_id) {
-      const bt = await db('breed_types')
-        .where('id', defaults.breed_type_id)
-        .where('farm_id', req.farmId)
-        .select('species_id')
-        .first()
-      if (bt && bt.species_id) speciesId = bt.species_id
-    }
-    if (!speciesId) {
-      const fs = await db('farm_species').where('farm_id', req.farmId).first()
-      if (fs) speciesId = fs.species_id
-    }
-
-    // Phase 4: build rows and insert in one transaction
-    const now = new Date().toISOString()
-    const rows = tags.map((tag) => ({
-      id: uuidv4(),
-      farm_id: req.farmId,
-      tag_number: tag,
-      sex: defaults.sex,
-      status: defaults.status,
-      breed_type_id: defaults.breed_type_id || null,
-      species_id: speciesId,
-      life_phase_override: defaults.life_phase_override || null,
-      created_by: req.user.id,
-      created_at: now,
-      updated_at: now,
-    }))
-
-    await db.transaction(async (trx) => {
-      await trx('animals').insert(rows)
-    })
-
-    // Phase 5: audit log — best-effort, post-commit (matches existing pattern)
-    for (const row of rows) {
-      await logAudit({
-        farmId: req.user.farm_id,
-        userId: req.user.id,
-        action: 'create',
-        entityType: 'animal',
-        entityId: row.id,
-        newValues: row,
-      })
-    }
-
+    const rows = await withWrite(req, (ctx) => animalWrites.createBatch(ctx, req.body))
     res.status(201).json({ created: rows.length, animals: rows })
   } catch (err) {
     next(err)
@@ -500,58 +309,8 @@ router.post('/batch', authorize('can_manage_animals'), async (req, res, next) =>
 // POST /api/animals/batch-delete — soft-delete multiple animals, admin only
 router.post('/batch-delete', requireAdmin, async (req, res, next) => {
   try {
-    const { error, value } = batchDeleteSchema.validate(req.body, {
-      abortEarly: false,
-      stripUnknown: true,
-    })
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const { ids } = value
-
-    // Verify all IDs belong to this farm and are not already deleted
-    const validRows = await db('animals')
-      .where('farm_id', req.farmId)
-      .whereIn('id', ids)
-      .whereNull('deleted_at')
-      .select('id', 'tag_number')
-
-    if (validRows.length !== ids.length) {
-      return res.status(404).json({
-        error: {
-          code: 'ANIMALS_NOT_FOUND',
-          message: 'One or more animal IDs were not found or already deleted',
-        },
-      })
-    }
-
-    const deletedAt = new Date().toISOString()
-
-    // Sort by id to acquire row locks in a deterministic order —
-    // prevents deadlocks under concurrent batch-deletes on MySQL.
-    const orderedRows = [...validRows].sort((a, b) => a.id.localeCompare(b.id))
-
-    await db.transaction(async (trx) => {
-      for (const row of orderedRows) {
-        await trx('animals')
-          .where({ id: row.id })
-          .where('farm_id', req.farmId)
-          .update({ deleted_at: deletedAt, tag_number: deletedTag(row.tag_number) })
-      }
-    })
-
-    // Audit log — best-effort, post-commit
-    for (const row of orderedRows) {
-      await logAudit({
-        farmId: req.user.farm_id,
-        userId: req.user.id,
-        action: 'delete',
-        entityType: 'animal',
-        entityId: row.id,
-        oldValues: row,
-      })
-    }
-
-    res.json({ deleted: ids.length })
+    const deleted = await withWrite(req, (ctx) => animalWrites.removeMany(ctx, req.body))
+    res.json({ deleted })
   } catch (err) {
     next(err)
   }
@@ -560,68 +319,17 @@ router.post('/batch-delete', requireAdmin, async (req, res, next) => {
 // PUT /api/animals/:id
 router.put('/:id', authorize('can_manage_animals'), async (req, res, next) => {
   try {
-    const oldAnimal = await findAnimalOrFail(req.params.id, req.farmId)
-
-    const { error, value } = validateBody(animalUpdateSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    // Sync species_id when breed_type_id changes
-    if (value.breed_type_id && value.breed_type_id !== oldAnimal.breed_type_id) {
-      const bt = await db('breed_types')
-        .where('id', value.breed_type_id)
-        .where('farm_id', req.farmId)
-        .select('species_id')
-        .first()
-      if (bt && bt.species_id) value.species_id = bt.species_id
-    }
-
-    const now = new Date().toISOString()
-    const updates = { ...value, updated_at: now }
-    if (value.status && value.status !== oldAnimal.status) {
-      updates.status_changed_at = now
-    }
-    await db('animals').where({ id: req.params.id }).where('farm_id', req.farmId).update(updates)
-
-    const updated = await db('animals')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'update',
-      entityType: 'animal',
-      entityId: req.params.id,
-      oldValues: oldAnimal,
-      newValues: updated,
-    })
+    const updated = await withWrite(req, (ctx) => animalWrites.update(ctx, req.params.id, req.body))
     res.json(updated)
   } catch (err) {
     next(err)
   }
 })
 
-// DELETE /api/animals/:id — soft delete, admin only
+// DELETE /api/animals/:id — soft delete (tag renamed to free it), admin only
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const animal = await findAnimalOrFail(req.params.id, req.farmId)
-
-    const deletedAt = new Date().toISOString()
-
-    await db('animals')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({ deleted_at: deletedAt, tag_number: deletedTag(animal.tag_number) })
-
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'delete',
-      entityType: 'animal',
-      entityId: req.params.id,
-      oldValues: animal,
-    })
-
+    await withWrite(req, (ctx) => animalWrites.remove(ctx, req.params.id))
     res.json({ message: 'Animal deleted' })
   } catch (err) {
     next(err)

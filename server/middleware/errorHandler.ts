@@ -4,6 +4,8 @@ import type { Request, Response, NextFunction } from 'express'
 interface AppError extends Error {
   status?: number
   code?: string
+  /** DomainError extras merged into the JSON body (e.g. 409 duplicate details). */
+  body?: Record<string, unknown>
 }
 
 module.exports = function errorHandler(
@@ -63,7 +65,7 @@ module.exports = function errorHandler(
     }
   }
 
-  const response: Record<string, unknown> = { error: message }
+  const response: Record<string, unknown> = { error: message, ...(err.body || {}) }
   if (status === 500 && err.code && process.env.NODE_ENV !== 'production') {
     response.code = err.code
   }

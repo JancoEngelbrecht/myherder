@@ -1,5 +1,4 @@
 const express = require('express')
-const { randomUUID: uuidv4 } = require('crypto')
 const Joi = require('joi')
 const db = require('../config/database')
 const authenticate = require('../middleware/auth')
@@ -11,16 +10,16 @@ const {
   MAX_SEARCH_LENGTH,
   MAX_PAGE_SIZE,
   joiMsg,
-  validateBody,
   validateQuery,
 } = require('../helpers/constants')
-const { logAudit } = require('../services/auditService')
+const milkWrites = require('../services/writes/milkRecords')
+const { withWrite } = require('../services/writes/context')
+const { VALID_SESSIONS } = milkWrites
 
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
 
-const VALID_SESSIONS = ['morning', 'afternoon', 'evening']
 const VALID_SORT_FIELDS = ['recording_date', 'litres', 'tag_number']
 const VALID_ORDERS = ['asc', 'desc']
 
@@ -39,29 +38,6 @@ const querySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(MAX_PAGE_SIZE),
   sort: Joi.string().valid(...VALID_SORT_FIELDS),
   order: Joi.string().valid(...VALID_ORDERS),
-})
-
-const createSchema = Joi.object({
-  animal_id: Joi.string().uuid().required(),
-  session: Joi.string()
-    .valid(...VALID_SESSIONS)
-    .required(),
-  litres: Joi.number().precision(2).min(0).max(999.99).required(),
-  recording_date: Joi.string().isoDate().required(),
-  session_time: Joi.string()
-    .pattern(/^\d{2}:\d{2}$/)
-    .allow(null, '')
-    .default(null),
-  milk_discarded: Joi.boolean().default(false),
-  discard_reason: Joi.string().max(255).allow('', null),
-  notes: Joi.string().max(2000).allow('', null),
-})
-
-const updateSchema = Joi.object({
-  litres: Joi.number().precision(2).min(0).max(999.99),
-  milk_discarded: Joi.boolean(),
-  discard_reason: Joi.string().max(255).allow('', null),
-  notes: Joi.string().max(2000).allow('', null),
 })
 
 function milkQuery(farmId) {
@@ -226,86 +202,12 @@ router.get('/:id', authorize('can_record_milk'), async (req, res, next) => {
   }
 })
 
-// POST /api/milk-records
+// POST /api/milk-records — client may supply `id` (idempotent retry)
 router.post('/', authorize('can_record_milk'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(createSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const animal = await db('animals')
-      .where({ id: value.animal_id })
-      .where('farm_id', req.farmId)
-      .whereNull('deleted_at')
-      .first()
-    if (!animal) return res.status(404).json({ error: 'Animal not found' })
-    if (animal.sex === 'male')
-      return res.status(400).json({ error: 'Cannot record milk for a male animal' })
-
-    // Check unique constraint before insert to return a clean 409
-    const existing = await db('milk_records')
-      .select('milk_records.*', 'u.full_name as recorded_by_name')
-      .leftJoin('users as u', 'milk_records.recorded_by', 'u.id')
-      .where('milk_records.farm_id', req.farmId)
-      .where({
-        'milk_records.animal_id': value.animal_id,
-        'milk_records.session': value.session,
-        'milk_records.recording_date': value.recording_date,
-        'milk_records.session_time': value.session_time,
-      })
-      .first()
-    if (existing) {
-      return res.status(409).json({
-        error: `Record already exists for this cow/session/date/time (recorded by ${existing.recorded_by_name || 'unknown'})`,
-        id: existing.id,
-        recorded_by_name: existing.recorded_by_name,
-      })
-    }
-
-    // Auto-flag withdrawal — compute once, reuse for discard reason
-    const now = new Date().toISOString()
-    if (!value.milk_discarded) {
-      const withdrawal = await db('treatments')
-        .where('farm_id', req.farmId)
-        .where('animal_id', value.animal_id)
-        .where('withdrawal_end_milk', '>', now)
-        .orderBy('withdrawal_end_milk', 'desc')
-        .first()
-      if (withdrawal) {
-        value.milk_discarded = true
-        value.discard_reason =
-          value.discard_reason ||
-          `Medication withdrawal until ${withdrawal.withdrawal_end_milk.slice(0, 10)}`
-      }
-    }
-
-    const id = uuidv4()
-
-    await db('milk_records').insert({
-      id,
-      farm_id: req.user.farm_id,
-      animal_id: value.animal_id,
-      recorded_by: req.user.id,
-      session: value.session,
-      litres: Math.round(Number(value.litres) * 100) / 100,
-      recording_date: value.recording_date,
-      session_time: value.session_time || null,
-      milk_discarded: value.milk_discarded,
-      discard_reason: value.discard_reason || null,
-      notes: value.notes || null,
-      created_at: now,
-      updated_at: now,
-    })
-
-    const created = await milkQuery(req.farmId).where('mr.id', id).first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'create',
-      entityType: 'milk_record',
-      entityId: id,
-      newValues: created,
-    })
-    res.status(201).json(created)
+    const { created, row } = await withWrite(req, (ctx) => milkWrites.create(ctx, req.body))
+    const result = await milkQuery(req.farmId).where('mr.id', row.id).first()
+    res.status(created ? 201 : 200).json(result)
   } catch (err) {
     next(err)
   }
@@ -314,58 +216,8 @@ router.post('/', authorize('can_record_milk'), async (req, res, next) => {
 // PUT /api/milk-records/:id
 router.put('/:id', authorize('can_record_milk'), async (req, res, next) => {
   try {
-    const { error, value } = validateBody(updateSchema, req.body)
-    if (error) return res.status(400).json({ error: joiMsg(error) })
-
-    const existing = await db('milk_records')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Milk record not found' })
-
-    if (req.user.role !== 'admin' && existing.recorded_by !== req.user.id) {
-      return res.status(403).json({ error: 'Not authorised to edit this record' })
-    }
-
-    // Re-check withdrawal: if animal is still on withdrawal, discard flag cannot be removed
-    if (value.milk_discarded === false) {
-      const now = new Date().toISOString()
-      const activeWithdrawal = await db('treatments')
-        .where('farm_id', req.farmId)
-        .where('animal_id', existing.animal_id)
-        .where('withdrawal_end_milk', '>', now)
-        .first()
-      if (activeWithdrawal) {
-        value.milk_discarded = true
-        value.discard_reason =
-          value.discard_reason ||
-          `Medication withdrawal until ${activeWithdrawal.withdrawal_end_milk.slice(0, 10)}`
-      }
-    }
-
-    if (value.litres !== undefined) {
-      value.litres = Math.round(Number(value.litres) * 100) / 100
-    }
-
-    await db('milk_records')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .update({
-        ...value,
-        updated_at: new Date().toISOString(),
-      })
-
-    const updated = await milkQuery(req.farmId).where('mr.id', req.params.id).first()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'update',
-      entityType: 'milk_record',
-      entityId: req.params.id,
-      oldValues: existing,
-      newValues: updated,
-    })
-    res.json(updated)
+    await withWrite(req, (ctx) => milkWrites.update(ctx, req.params.id, req.body))
+    res.json(await milkQuery(req.farmId).where('mr.id', req.params.id).first())
   } catch (err) {
     next(err)
   }
@@ -374,21 +226,7 @@ router.put('/:id', authorize('can_record_milk'), async (req, res, next) => {
 // DELETE /api/milk-records/:id — admin only
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await db('milk_records')
-      .where({ id: req.params.id })
-      .where('farm_id', req.farmId)
-      .first()
-    if (!existing) return res.status(404).json({ error: 'Milk record not found' })
-
-    await db('milk_records').where({ id: req.params.id }).where('farm_id', req.farmId).delete()
-    await logAudit({
-      farmId: req.user.farm_id,
-      userId: req.user.id,
-      action: 'delete',
-      entityType: 'milk_record',
-      entityId: req.params.id,
-      oldValues: existing,
-    })
+    await withWrite(req, (ctx) => milkWrites.remove(ctx, req.params.id))
     res.json({ message: 'Milk record deleted' })
   } catch (err) {
     next(err)

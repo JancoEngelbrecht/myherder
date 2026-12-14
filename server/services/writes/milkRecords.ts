@@ -1,0 +1,179 @@
+// ── Milk records: the only write path (REST + sync) ──────────────
+import { randomUUID } from 'crypto'
+const Joi = require('joi')
+const { DomainError, validate } = require('./context')
+const { assertAllowed, assertOwnerOrAdmin } = require('./policy')
+const {
+  findAnimal,
+  findInFarm,
+  findExistingForCreate,
+  assertNotStale,
+  changedFields,
+} = require('./lookups')
+const { recordTombstone } = require('./tombstones')
+const { audit } = require('./audit')
+import type { WriteContext } from './context'
+
+export const entityType = 'milkRecords'
+export const table = 'milk_records'
+export const softDelete = false
+export const jsonColumns: string[] = []
+export const readPermission = 'can_record_milk'
+
+const PERMISSION = 'can_record_milk'
+const AUDIT_TYPE = 'milk_record'
+export const VALID_SESSIONS = ['morning', 'afternoon', 'evening']
+
+export const createSchema = Joi.object({
+  id: Joi.string().uuid(),
+  animal_id: Joi.string().uuid().required(),
+  session: Joi.string()
+    .valid(...VALID_SESSIONS)
+    .required(),
+  litres: Joi.number().precision(2).min(0).max(999.99).required(),
+  recording_date: Joi.string().isoDate().required(),
+  session_time: Joi.string()
+    .pattern(/^\d{2}:\d{2}$/)
+    .allow(null, '')
+    .default(null),
+  milk_discarded: Joi.boolean().default(false),
+  discard_reason: Joi.string().max(255).allow('', null),
+  notes: Joi.string().max(2000).allow('', null),
+})
+
+export const updateSchema = Joi.object({
+  litres: Joi.number().precision(2).min(0).max(999.99),
+  milk_discarded: Joi.boolean(),
+  discard_reason: Joi.string().max(255).allow('', null),
+  notes: Joi.string().max(2000).allow('', null),
+})
+
+const roundLitres = (litres: unknown) => Math.round(Number(litres) * 100) / 100
+
+/**
+ * Milk from an animal on active milk withdrawal is always discarded.
+ * Mutates `value` (milk_discarded + discard_reason) when a withdrawal applies.
+ */
+async function applyWithdrawalFlag(
+  ctx: WriteContext,
+  animalId: string,
+  value: Record<string, any>
+): Promise<void> {
+  if (value.milk_discarded) return
+  const now = new Date().toISOString()
+  const withdrawal = await ctx
+    .trx('treatments')
+    .where('farm_id', ctx.farmId)
+    .where('animal_id', animalId)
+    .where('withdrawal_end_milk', '>', now)
+    .orderBy('withdrawal_end_milk', 'desc')
+    .first()
+  if (!withdrawal) return
+  const end = withdrawal.withdrawal_end_milk
+  const endDate = (end instanceof Date ? end.toISOString() : String(end)).slice(0, 10)
+  value.milk_discarded = true
+  value.discard_reason = value.discard_reason || `Medication withdrawal until ${endDate}`
+}
+
+export async function create(ctx: WriteContext, input: Record<string, unknown>) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const value = validate(createSchema, input)
+
+  const existing = await findExistingForCreate(ctx, table, value.id, 'recorded_by')
+  if (existing) return { created: false, row: existing }
+
+  await findAnimal(ctx, value.animal_id, {
+    femaleOnlyMessage: 'Cannot record milk for a male animal',
+  })
+
+  // One record per cow / session / day (matches the DB unique key)
+  const duplicate = await ctx
+    .trx('milk_records as mr')
+    .leftJoin('users as u', 'mr.recorded_by', 'u.id')
+    .where('mr.farm_id', ctx.farmId)
+    .where({
+      'mr.animal_id': value.animal_id,
+      'mr.session': value.session,
+      'mr.recording_date': value.recording_date,
+    })
+    .select('mr.*', 'u.full_name as recorded_by_name')
+    .first()
+  if (duplicate) {
+    const { recorded_by_name, ...serverRow } = duplicate
+    throw new DomainError(
+      409,
+      `Record already exists for this cow/session/date (recorded by ${recorded_by_name || 'unknown'})`,
+      { data: serverRow, body: { id: duplicate.id, recorded_by_name } }
+    )
+  }
+
+  await applyWithdrawalFlag(ctx, value.animal_id, value)
+
+  const now = new Date().toISOString()
+  const row = {
+    id: value.id || randomUUID(),
+    farm_id: ctx.farmId,
+    animal_id: value.animal_id,
+    recorded_by: ctx.user.id,
+    session: value.session,
+    litres: roundLitres(value.litres),
+    recording_date: value.recording_date,
+    session_time: value.session_time || null,
+    milk_discarded: value.milk_discarded,
+    discard_reason: value.discard_reason || null,
+    notes: value.notes || null,
+    created_at: now,
+    updated_at: now,
+  }
+  await ctx.trx(table).insert(row)
+  await audit(ctx, 'create', AUDIT_TYPE, row.id, { newValues: row })
+  return { created: true, row }
+}
+
+export async function update(
+  ctx: WriteContext,
+  id: string,
+  patch: Record<string, unknown>,
+  options: { baseUpdatedAt?: string | null } = {}
+) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const existing = await findInFarm(ctx, table, id, 'Milk record not found')
+  assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to edit this record')
+  assertNotStale(existing, options.baseUpdatedAt)
+
+  const value = validate(updateSchema, patch, { partial: true })
+  if (value.litres !== undefined) value.litres = roundLitres(value.litres)
+  // Discard flag cannot be removed while the animal is still on withdrawal
+  if (value.milk_discarded === false) await applyWithdrawalFlag(ctx, existing.animal_id, value)
+
+  const changes = changedFields(existing, value)
+  if (!Object.keys(changes).length) return existing
+
+  const updates = { ...changes, updated_at: new Date().toISOString() }
+  await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
+  const updated = { ...existing, ...updates }
+  await audit(ctx, 'update', AUDIT_TYPE, id, { oldValues: existing, newValues: updated })
+  return updated
+}
+
+export async function remove(ctx: WriteContext, id: string) {
+  assertAllowed(ctx, { adminOnly: true })
+  const existing = await findInFarm(ctx, table, id, 'Milk record not found')
+  await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
+  await recordTombstone(ctx, entityType, id)
+  await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
+}
+
+module.exports = {
+  entityType,
+  table,
+  softDelete,
+  jsonColumns,
+  readPermission,
+  VALID_SESSIONS,
+  createSchema,
+  updateSchema,
+  create,
+  update,
+  remove,
+}
