@@ -1,4 +1,7 @@
 <template>
+  <!-- New app version waiting — shown regardless of login -->
+  <UpdateBanner />
+
   <template v-if="authStore.hydrated">
     <!-- Offline mode banner -->
     <div
@@ -57,6 +60,7 @@ import { useSyncStore } from './stores/sync'
 import BottomNav from './components/organisms/BottomNav.vue'
 import ToastMessage from './components/molecules/ToastMessage.vue'
 import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
+import UpdateBanner from './components/molecules/UpdateBanner.vue'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
 

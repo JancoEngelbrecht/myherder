@@ -605,7 +605,10 @@
     "conflictDuplicate": "Already recorded on another device",
     "conflictDeleted": "This record was deleted on another device",
     "waitingTitle": "Waiting for another worker",
-    "waitingFor": "Sent when {name} logs in"
+    "waitingFor": "Sent when {name} logs in",
+    "updateAvailable": "New version available",
+    "updateBtn": "Update",
+    "updateAfterForm": "New version ready — it installs when you leave this screen"
   },
   "treatmentDetail": {
     "title": "Treatment",

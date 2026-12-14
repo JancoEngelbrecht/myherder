@@ -7,7 +7,9 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     vue(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt': a new version waits until the farmer taps Update or leaves a
+      // form screen (see src/composables/useAppUpdate.ts) — never mid-form
+      registerType: 'prompt',
       manifest: false, // we use our own public/manifest.json
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],

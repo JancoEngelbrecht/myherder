@@ -605,7 +605,10 @@
     "conflictDuplicate": "Reeds op 'n ander toestel aangeteken",
     "conflictDeleted": "Hierdie rekord is op 'n ander toestel uitgevee",
     "waitingTitle": "Wag vir 'n ander werker",
-    "waitingFor": "Gestuur wanneer {name} aanmeld"
+    "waitingFor": "Gestuur wanneer {name} aanmeld",
+    "updateAvailable": "Nuwe weergawe beskikbaar",
+    "updateBtn": "Werk by",
+    "updateAfterForm": "Nuwe weergawe gereed — dit word geïnstalleer wanneer jy hierdie skerm verlaat"
   },
   "treatmentDetail": {
     "title": "Behandeling",

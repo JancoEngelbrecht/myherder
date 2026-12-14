@@ -10,6 +10,8 @@ declare module 'vue-router' {
     requiresSuperAdmin?: boolean
     requiresPermission?: string
     requiresModule?: string
+    /** Screen where the farmer types data — a waiting app update never applies here */
+    form?: boolean
   }
 }
 
@@ -62,7 +64,7 @@ const routes: RouteRecordRaw[] = [
     path: '/animals/new',
     name: 'animal-new',
     component: () => import('../views/AnimalFormView.vue'),
-    meta: { requiresAuth: true, requiresPermission: 'can_manage_animals' },
+    meta: { form: true, requiresAuth: true, requiresPermission: 'can_manage_animals' },
   },
   {
     path: '/animals/:id',
@@ -84,7 +86,7 @@ const routes: RouteRecordRaw[] = [
     path: '/animals/:id/edit',
     name: 'animal-edit',
     component: () => import('../views/AnimalFormView.vue'),
-    meta: { requiresAuth: true, requiresPermission: 'can_manage_animals' },
+    meta: { form: true, requiresAuth: true, requiresPermission: 'can_manage_animals' },
   },
   {
     path: '/analytics',
@@ -141,6 +143,7 @@ const routes: RouteRecordRaw[] = [
     name: 'log-treatment',
     component: () => import('../views/LogTreatmentView.vue'),
     meta: {
+      form: true,
       requiresAuth: true,
       requiresModule: 'treatments',
       requiresPermission: 'can_log_treatments',
@@ -151,6 +154,7 @@ const routes: RouteRecordRaw[] = [
     name: 'log-issue',
     component: () => import('../views/LogIssueView.vue'),
     meta: {
+      form: true,
       requiresAuth: true,
       requiresModule: 'healthIssues',
       requiresPermission: 'can_log_issues',
@@ -210,25 +214,26 @@ const routes: RouteRecordRaw[] = [
     path: '/settings',
     name: 'settings',
     component: () => import('../views/admin/SettingsView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/admin/medications',
     name: 'medications',
     component: () => import('../views/admin/MedicationManagement.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, requiresModule: 'treatments' },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'treatments' },
   },
   {
     path: '/admin/issue-types',
     name: 'issue-types',
     component: () => import('../views/admin/IssueTypeManagement.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, requiresModule: 'healthIssues' },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'healthIssues' },
   },
   {
     path: '/milk',
     name: 'milk',
     component: () => import('../views/MilkRecordingView.vue'),
     meta: {
+      form: true,
       requiresAuth: true,
       requiresModule: 'milkRecording',
       requiresPermission: 'can_record_milk',
@@ -279,6 +284,7 @@ const routes: RouteRecordRaw[] = [
     name: 'breed-log',
     component: () => import('../views/LogBreedingView.vue'),
     meta: {
+      form: true,
       requiresAuth: true,
       requiresModule: 'breeding',
       requiresPermission: 'can_log_breeding',
@@ -288,13 +294,13 @@ const routes: RouteRecordRaw[] = [
     path: '/breed/edit/:id',
     name: 'breed-edit',
     component: () => import('../views/LogBreedingView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
   },
   {
     path: '/admin/users',
     name: 'user-management',
     component: () => import('../views/admin/UserManagement.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/admin/audit-log',
@@ -306,13 +312,13 @@ const routes: RouteRecordRaw[] = [
     path: '/admin/breed-types',
     name: 'breed-types',
     component: () => import('../views/admin/BreedTypeManagement.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
   },
   {
     path: '/admin/herd',
     name: 'herd-management',
     component: () => import('../views/admin/HerdManagement.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/admin/reports',

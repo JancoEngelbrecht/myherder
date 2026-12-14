@@ -10,7 +10,9 @@ self.addEventListener('message', (event) => {
   }
 })
 
-// Claim all open tabs immediately when this SW activates (enables seamless updates)
+// Take control of pages opened before the first install, so they work offline.
+// No skipWaiting here: an update waits until the app sends SKIP_WAITING (farmer
+// taps Update or leaves a form screen — see src/composables/useAppUpdate.ts).
 self.addEventListener('activate', (event) => {
   event.waitUntil(clients.claim())
 })
