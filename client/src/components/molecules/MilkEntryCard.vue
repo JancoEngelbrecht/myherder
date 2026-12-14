@@ -216,11 +216,22 @@ function handleInput(event) {
 }
 
 .litres-input {
-  width: 80px;
+  /* Fits "999.99" (max allowed) in mono + the "L" suffix without clipping */
+  width: 7.5rem;
   text-align: right;
+  padding-left: 0.6rem;
   padding-right: 1.6rem;
   font-family: var(--font-mono);
   font-size: 1.1rem;
+  margin: 0;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Hide number spinners — they steal width and are useless on touch screens */
+.litres-input::-webkit-outer-spin-button,
+.litres-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
   margin: 0;
 }
 
