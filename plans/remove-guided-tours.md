@@ -32,15 +32,15 @@ Default flow (project build process): a fresh session checks this plan against t
 
 ## Progress Board
 
-| Phase | Title                                 | Depends on      | Can run alongside | Status                               |
-| ----- | ------------------------------------- | --------------- | ----------------- | ------------------------------------ |
-| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | DONE (e0a1e8a)                       |
-| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | DONE (236b277)                       |
-| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | DONE (da31718)                       |
-| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | DONE (558351d)                       |
-| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | DONE (e881334)                       |
-| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | AUTOMATED DONE, manual check pending |
-| 6     | Independent audit + ship              | 5               | —                 | TODO                                 |
+| Phase | Title                                 | Depends on      | Can run alongside | Status         |
+| ----- | ------------------------------------- | --------------- | ----------------- | -------------- |
+| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | DONE (e0a1e8a) |
+| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | DONE (236b277) |
+| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | DONE (da31718) |
+| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | DONE (558351d) |
+| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | DONE (e881334) |
+| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | DONE           |
+| 6     | Independent audit + ship              | 5               | —                 | TODO           |
 
 ## Progress Log
 
@@ -52,6 +52,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-14 22:55 — main session — 3 — removed tour CSS (65 lines), tour i18n en+af (pure deletions), uninstalled driver.js — 558351d
 - 2026-12-14 23:00 — main session — 4 — demo tour helpers removed (demos/ is git-ignored: local-only edit), 2 save selectors → form submit; old plans marked REMOVED/OBSOLETE; Argo SKILL.md skipped (shared KB repo, see notes)
 - 2026-12-14 23:10 — main session — 5 — automated gate green (831 tests); manual browser check left to user
+- 2026-12-14 23:50 — main session — 5 — browser check 137/137 (admin + worker); found pre-existing worker+milk blank-on-reload bug (49 MB full sync), logged in notes, not fixed
 
 ---
 
@@ -191,11 +192,11 @@ grep -rn "tour" demos/   # → 0 hits
 - [x] `cd client && npm run test:run`: expect 831 passing (842 baseline − 11 tour tests); record in the log
 - [x] `npm run build`
 - [x] `grep -rni "tour\|driver" client/src`: only unrelated hits (e.g. words like "detour")
-- [ ] Manual (`npm run dev`, as admin **and** as worker): Dashboard, animal list, milk recording, milk history, log issue, log treatment, breeding hub, analytics, settings, every admin screen: no "?" button, no popup on first visit
-- [ ] FAB buttons (add animal, add user, log breeding, etc.) in the same place and working
-- [ ] Log issue and log treatment still save
+- [x] Manual (`npm run dev`, as admin **and** as worker): Dashboard, animal list, milk recording, milk history, log issue, log treatment, breeding hub, analytics, settings, every admin screen: no "?" button, no popup on first visit
+- [x] FAB buttons (add animal, add user, log breeding, etc.) in the same place and working
+- [x] Log issue and log treatment still save
 
-**Notes:** Automated gate green (2026-12-14 23:10): 831/831 tests (78 files), lint/typecheck clean, build OK; knip only lists 3 pre-existing server seed scripts. **Manual browser check still open: for the user to do.**
+**Notes:** Automated gate green (2026-12-14 23:10): 831/831 tests (78 files), lint/typecheck clean, build OK; knip only lists 3 pre-existing server seed scripts. Browser check done with Playwright on a throwaway SQLite DB (seed 001+002; seed 003 fails on its own: still uses `cow_id`). Admin 15 screens + worker 8 screens, 390×844, fresh browser (= first visit): no tour button, no tour popup, no JS/5xx errors, FABs bottom-right, log issue + log treatment saved (DB rows confirmed) as admin and worker: 137/137 checks. **Pre-existing bug found (not tour-related, same on 56e9c71):** worker with `can_record_milk` gets a blank app after reload while the 49 MB full sync (114k milk records) loads; not fixed here (out of scope).
 
 ### Phase 6 — Audit + ship
 
