@@ -227,7 +227,7 @@
   - Depends on: nothing
   - Verify: grep `.cow-` in CSS returns 0 hits
 
-- [ ] **5.7 Update data-tour attributes** — `cow-*` → `animal-*` in affected views
+- [ ] ~~**5.7 Update data-tour attributes**~~ OBSOLETE: tours removed (see [remove-guided-tours.md](remove-guided-tours.md)) — — `cow-*` → `animal-*` in affected views
   - Complexity: S
   - Files: ~3 files
   - Depends on: 5.3

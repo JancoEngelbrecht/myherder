@@ -1,6 +1,6 @@
 # Guided Feature Tours Plan
 
-> Status: COMPLETE
+> Status: REMOVED (2026-12-14) — see [remove-guided-tours.md](remove-guided-tours.md)
 > Library: driver.js (v1.4.0, MIT, ~5KB gzip, zero deps)
 > Sub-plan of: Help Library / Onboarding
 

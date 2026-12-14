@@ -1,6 +1,7 @@
 # Remove Guided Tours
 
-> Status: NOT STARTED — **blocked until Phase 19.5 (unified write path) ships**, then build before Phase 20A
+> Status: READY — Phase 19.5 complete (main `56e9c71`); build before Phase 20A
+> Rechecked against main `56e9c71` on 2026-12-14: inventory unchanged; baseline frontend tests **842 passing (80 files)** → expect **831** after phase 2
 > Replaces: [plans/guided-tours.md](guided-tours.md) (feature being removed)
 > Scope: frontend only — no server, API, migration or database changes
 
@@ -25,25 +26,31 @@ Default flow (project build process): a fresh session checks this plan against t
 7. **If you stop early or fail:** set status to `BLOCKED: <one-line reason>`, leave ticked boxes as they are, and log what is left.
 8. **A stale claim** (`IN PROGRESS` older than 2 hours with no new log line) may be taken over: note it in the log first.
 
-**Never touch** (other plans own them): `server/**`, `client/src/stores/**`, `client/src/services/syncManager.*`, `client/public/sw-custom.js`, `client/src/components/**/SyncPanel.vue`, `server/migrations/**`.
+**Never touch** (sync/write-path code from Phase 19.5, not part of this plan): `server/**`, `client/src/stores/**`, `client/src/services/syncManager.*`, `client/public/sw-custom.js`, `client/src/components/**/SyncPanel.vue`, `server/migrations/**`.
 
 ---
 
 ## Progress Board
 
-| Phase | Title                                 | Depends on      | Can run alongside | Status |
-| ----- | ------------------------------------- | --------------- | ----------------- | ------ |
-| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | TODO   |
-| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | TODO   |
-| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | TODO   |
-| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | TODO   |
-| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | TODO   |
-| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | TODO   |
-| 6     | Independent audit + ship              | 5               | —                 | TODO   |
+| Phase | Title                                 | Depends on      | Can run alongside | Status         |
+| ----- | ------------------------------------- | --------------- | ----------------- | -------------- |
+| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | DONE (e0a1e8a) |
+| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | DONE (236b277) |
+| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | DONE (da31718) |
+| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | DONE (558351d) |
+| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | DONE           |
+| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | TODO           |
+| 6     | Independent audit + ship              | 5               | —                 | TODO           |
 
 ## Progress Log
 
 <!-- Newest last. Format: YYYY-MM-DD HH:MM — <agent> — <phase> — <what happened / commit sha> -->
+
+- 2026-12-14 22:45 — main session — 1A — tours stripped from 8 main views; lint/typecheck/knip clean — e0a1e8a
+- 2026-12-14 22:45 — main session — 1B — tours stripped from 7 admin views; MedicationManagement `t` still used by resolveError, kept — 236b277
+- 2026-12-14 22:50 — main session — 2 — deleted useTour, TourButton + 11 tests; typecheck clean — da31718
+- 2026-12-14 22:55 — main session — 3 — removed tour CSS (65 lines), tour i18n en+af (pure deletions), uninstalled driver.js — 558351d
+- 2026-12-14 23:00 — main session — 4 — demo tour helpers removed (demos/ is git-ignored: local-only edit), 2 save selectors → form submit; old plans marked REMOVED/OBSOLETE; Argo SKILL.md skipped (shared KB repo, see notes)
 
 ---
 
@@ -67,14 +74,14 @@ Default flow (project build process): a fresh session checks this plan against t
 
 In each file remove: the `useTour` import, the `TourButton` import, the `const { startTour } = useTour(...)` block, the `<TourButton … />` tag, and every `data-tour="..."` attribute. Then remove any variable/import that was **only** used by the tour steps (e.g. `animalLabel`, `t`/`useI18n`, `hasFarmContext`, `offline`): check usages before deleting.
 
-- [ ] DashboardView (`dashboard`)
-- [ ] AnimalListView (`animal-list`)
-- [ ] MilkRecordingView (`milk-recording`)
-- [ ] MilkHistoryView (`milk-history`)
-- [ ] LogIssueView (`health-issues`)
-- [ ] LogTreatmentView (`treatments`)
-- [ ] BreedingHubView (`breeding-hub`)
-- [ ] AnalyticsView (`analytics`)
+- [x] DashboardView (`dashboard`)
+- [x] AnimalListView (`animal-list`)
+- [x] MilkRecordingView (`milk-recording`)
+- [x] MilkHistoryView (`milk-history`)
+- [x] LogIssueView (`health-issues`)
+- [x] LogTreatmentView (`treatments`)
+- [x] BreedingHubView (`breeding-hub`)
+- [x] AnalyticsView (`analytics`)
 
 **Verify:**
 
@@ -93,13 +100,13 @@ npx eslint client/src/views/*.vue
 
 Same removal steps as 1A.
 
-- [ ] SettingsView (`settings`)
-- [ ] UserManagement (`user-management`)
-- [ ] MedicationManagement (`medication-management`)
-- [ ] IssueTypeManagement (`issue-type-management`)
-- [ ] BreedTypeManagement (`breed-type-management`)
-- [ ] AuditLogView (`audit-log`)
-- [ ] ReportsView (`reports`)
+- [x] SettingsView (`settings`)
+- [x] UserManagement (`user-management`)
+- [x] MedicationManagement (`medication-management`)
+- [x] IssueTypeManagement (`issue-type-management`)
+- [x] BreedTypeManagement (`breed-type-management`)
+- [x] AuditLogView (`audit-log`)
+- [x] ReportsView (`reports`)
 
 **Verify:**
 
@@ -116,10 +123,10 @@ npx eslint client/src/views/admin/*.vue
 
 **Owns:** the 4 files below (deletions only)
 
-- [ ] Delete `client/src/composables/useTour.ts`
-- [ ] Delete `client/src/components/atoms/TourButton.vue`
-- [ ] Delete `client/src/tests/useTour.test.ts` (6 tests)
-- [ ] Delete `client/src/tests/TourButton.test.ts` (5 tests)
+- [x] Delete `client/src/composables/useTour.ts`
+- [x] Delete `client/src/components/atoms/TourButton.vue`
+- [x] Delete `client/src/tests/useTour.test.ts` (6 tests)
+- [x] Delete `client/src/tests/TourButton.test.ts` (5 tests)
 
 **Verify:**
 
@@ -136,10 +143,10 @@ npm --prefix client run typecheck
 
 **Owns:** `client/src/style.css`, `client/src/i18n/en.json`, `client/src/i18n/af.json`, `client/package.json`, `client/package-lock.json`
 
-- [ ] `style.css`: delete the `/* ===== Driver.js Tour Overrides ===== */` block (~line 853, ~65 lines; ends after the `.driver-popover-arrow` rules)
-- [ ] `en.json`: delete the whole top-level `tour` key (~line 1827)
-- [ ] `af.json`: delete the whole top-level `tour` key (~line 1827)
-- [ ] `cd client && npm uninstall driver.js`
+- [x] `style.css`: delete the `/* ===== Driver.js Tour Overrides ===== */` block (~line 853, ~65 lines; ends after the `.driver-popover-arrow` rules)
+- [x] `en.json`: delete the whole top-level `tour` key (~line 1839)
+- [x] `af.json`: delete the whole top-level `tour` key (~line 1839)
+- [x] `cd client && npm uninstall driver.js`
 
 **Verify:**
 
@@ -151,17 +158,17 @@ grep -rn "t('tour\.\|\$t('tour\." client/src     # → 0 hits
 
 **Commit:** `chore(tours): remove tour styles, i18n text and driver.js`
 
-**Notes:** If 19.5 added i18n keys next to `tour`, keep them: delete only the `tour` object.
+**Notes:** Delete only the `tour` object; keep neighbouring keys (19.5 added sync conflict keys elsewhere).
 
 ### Phase 4 — Demo tooling + docs
 
 **Owns:** `demos/helpers.ts`, `demos/lifecycle.demo.ts`, `.agents/skills/argo-demo-videos/SKILL.md`, `plans/guided-tours.md`, `plans/frontend-audit-fixes.md`, `plans/animal-rename.md`
 
-- [ ] `demos/helpers.ts`: delete `TOUR_IDS`, `suppressAllTours()`, `dismissTour()` and their 9 call sites; fix the header comment
-- [ ] `demos/lifecycle.demo.ts`: replace `[data-tour="issue-save"]` (~line 148) and `[data-tour="treat-save"]` (~line 181) with `page.locator('form button[type="submit"]')`
-- [ ] Argo `SKILL.md` (~lines 232–238): drop `data-tour` from the selector list; semantic class becomes first choice
-- [ ] `plans/guided-tours.md`: status → `REMOVED (see remove-guided-tours.md)`
-- [ ] `plans/frontend-audit-fixes.md` (useTour lazy-import item) and `plans/animal-rename.md` (step 5.7 data-tour rename): mark `OBSOLETE: tours removed`
+- [x] `demos/helpers.ts`: delete `TOUR_IDS`, `suppressAllTours()`, `dismissTour()` and their 9 call sites; fix the header comment
+- [x] `demos/lifecycle.demo.ts`: replace `[data-tour="issue-save"]` (~line 148) and `[data-tour="treat-save"]` (~line 181) with `page.locator('form button[type="submit"]')`
+- [ ] (skipped, see Notes) Argo `SKILL.md` (~lines 232–238): drop `data-tour` from the selector list; semantic class becomes first choice
+- [x] `plans/guided-tours.md`: status → `REMOVED (see remove-guided-tours.md)`
+- [x] `plans/frontend-audit-fixes.md` (useTour lazy-import item) and `plans/animal-rename.md` (step 5.7 data-tour rename): mark `OBSOLETE: tours removed`
 
 **Verify:**
 
@@ -171,7 +178,7 @@ grep -rn "tour" demos/   # → 0 hits
 
 **Commit:** `chore(tours): drop tour handling from demo tooling and docs`
 
-**Notes:**
+**Notes:** Argo `SKILL.md` not edited: the source is the shared `ai-knowledgebase` repo (`.agents/` here is a git-ignored mirror). Preferring `data-tour` there is harmless with none left in MyHerder; change it in the knowledge base if wanted. `demos/helpers.ts`: `extractIds()` and the module ID state existed only to feed tour suppression (which also re-set `farm_id`, already set by the app at login), so they went too; total waits kept the same so video timing is unchanged.
 
 ### Phase 5 — Verification gate
 
@@ -180,7 +187,7 @@ grep -rn "tour" demos/   # → 0 hits
 - [ ] `npm --prefix client run typecheck`
 - [ ] `npm run lint`
 - [ ] `npm run knip` (no new unused exports/files)
-- [ ] `cd client && npm run test:run`: record pass count in the log
+- [ ] `cd client && npm run test:run`: expect 831 passing (842 baseline − 11 tour tests); record in the log
 - [ ] `npm run build`
 - [ ] `grep -rni "tour\|driver" client/src`: only unrelated hits (e.g. words like "detour")
 - [ ] Manual (`npm run dev`, as admin **and** as worker): Dashboard, animal list, milk recording, milk history, log issue, log treatment, breeding hub, analytics, settings, every admin screen: no "?" button, no popup on first visit
@@ -195,7 +202,7 @@ grep -rn "tour" demos/   # → 0 hits
 
 - [ ] `/code-review` in a separate session, then fix. Up to 3 review→fix rounds, stop early when a round is clean. Log each round
 - [ ] Rebuild `client/dist` and commit it
-- [ ] `CLAUDE.md`: adjust frontend test count if needed (−11 tests)
+- [ ] `CLAUDE.md`: frontend count still reads `645+` (actual ~831), so no change needed unless you refresh it
 - [ ] `PLAN.md`: Phase 21 → `COMPLETE`, sub-plan link marked `(COMPLETE)`
 - [ ] This file: status → `COMPLETE`
 

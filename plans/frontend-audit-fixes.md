@@ -75,7 +75,7 @@
 
 > DROPPED: Plan audit verified this is a false positive. CowDetailView.load() only calls fetchAll() as a guard (`if cows.length === 0`), not post-edit. The cows.update() store method patches in-place. No fix needed.
 
-### 2C — Dynamic Import for driver.js
+### 2C — Dynamic Import for driver.js — OBSOLETE: tours removed (see [remove-guided-tours.md](remove-guided-tours.md))
 
 - [ ] Convert `useTour.js` to dynamically import `driver.js` and its CSS inside `startTour()`
 - [ ] Verify: tour still starts correctly, tests pass
