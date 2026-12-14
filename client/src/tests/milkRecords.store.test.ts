@@ -53,8 +53,10 @@ describe('useMilkRecordsStore', () => {
     vi.useFakeTimers()
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers()
+    const { isOfflineError } = await import('../services/syncManager')
+    vi.mocked(isOfflineError).mockReturnValue(false)
   })
 
   // ─── fetchSession ─────────────────────────────────────────────────────────
@@ -175,6 +177,33 @@ describe('useMilkRecordsStore', () => {
       )
       expect(store.getRecord('cow-1').litres).toBe(15)
       expect(store.getStatus('cow-1')).toBe('saved')
+    })
+
+    it('offline edit of a record pruned from IndexedDB keeps its clash base', async () => {
+      const { enqueue, isOfflineError } = await import('../services/syncManager')
+      const db = (await import('../db/indexedDB')).default
+      const loaded = { ...RECORD, updated_at: '2026-02-22T06:00:00.000Z' }
+      api.get.mockResolvedValue({ data: [loaded] })
+      // Local copy pruned (older than the sync window); the network is down
+      api.put.mockRejectedValue(new Error('Network Error'))
+      vi.mocked(isOfflineError).mockReturnValue(true)
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', 15, 'morning', '2026-02-22')
+      await vi.runAllTimersAsync()
+
+      expect(enqueue).toHaveBeenCalledWith(
+        'milkRecords',
+        'update',
+        'rec-1',
+        expect.objectContaining({ litres: 15 }),
+        { baseUpdatedAt: '2026-02-22T06:00:00.000Z' }
+      )
+      expect(db.milkRecords.put).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'rec-1', tag_number: 'T-001', litres: 15 })
+      )
     })
 
     it('debounces — only one API call when typed rapidly', async () => {

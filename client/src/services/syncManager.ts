@@ -343,29 +343,33 @@ async function pendingAmong(tableName: string, ids: string[]): Promise<Set<strin
 
 /**
  * Store one chunk of pulled rows. The queue is checked in the same transaction,
- * so an edit made while the pull is being written is never overwritten; a local
- * copy newer than the pulled row (saved online mid-pull) is kept too.
+ * so an edit made while the pull is being written is never overwritten.
  */
 async function putChunk(tableName: string, rows: any[]) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
-    const ids = rows.map((r) => r.id)
-    const pending = await pendingAmong(tableName, ids)
-    const local = await table.bulkGet(ids)
-    const fresh = rows.filter(
-      (row, i) =>
-        !pending.has(row.id) && !(Date.parse(local[i]?.updated_at) > Date.parse(row.updated_at))
+    const pending = await pendingAmong(
+      tableName,
+      rows.map((r) => r.id)
     )
+    const fresh = pending.size ? rows.filter((row) => !pending.has(row.id)) : rows
     if (fresh.length) await table.bulkPut(fresh)
   })
 }
 
-/** Delete one chunk of local rows, keeping any that have unsent changes by now. */
-async function deleteChunk(tableName: string, ids: string[]) {
+/**
+ * Delete one chunk of local rows, keeping any that have unsent changes by now.
+ * With `keepSavedFrom`, rows saved at or after that time (online, mid-pull) stay too.
+ */
+async function deleteChunk(tableName: string, ids: string[], keepSavedFrom?: number) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
     const pending = await pendingAmong(tableName, ids)
-    const gone = pending.size ? ids.filter((id) => !pending.has(id)) : ids
+    let gone = pending.size ? ids.filter((id) => !pending.has(id)) : ids
+    if (keepSavedFrom !== undefined && gone.length) {
+      const rows = await table.bulkGet(gone)
+      gone = gone.filter((_, i) => !(Date.parse(rows[i]?.updated_at) >= keepSavedFrom))
+    }
     if (gone.length) await table.bulkDelete(gone)
   })
 }
@@ -408,7 +412,7 @@ async function reconcileTable(tableName: string, records: any[], snapshotAt: str
       if (!serverIds.has(row.id) && !(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
     }
   }
-  await inChunks(stale, (chunk) => deleteChunk(tableName, chunk))
+  await inChunks(stale, (chunk) => deleteChunk(tableName, chunk, snapshotMs))
 }
 
 async function pullChanges(fullPull = false) {
@@ -440,10 +444,16 @@ async function pullChanges(fullPull = false) {
       await inChunks(records, (chunk) => putChunk(tableName, chunk))
     }
 
-    // Deletions made elsewhere since the last pull
+    // Deletions made elsewhere since the last pull, per table and in chunks
+    const deletedByTable = new Map<string, string[]>()
     for (const { entityType, id } of data.deleted || []) {
+      const table = tableFor(entityType)
+      if (!deletedByTable.has(table)) deletedByTable.set(table, [])
+      deletedByTable.get(table).push(id)
+    }
+    for (const [tableName, ids] of deletedByTable) {
       try {
-        await db.table(tableFor(entityType)).delete(id)
+        await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
       } catch {
         // Table may not exist locally — ignore
       }

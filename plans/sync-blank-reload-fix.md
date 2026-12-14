@@ -64,6 +64,8 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-14 — main session — 2 — chunked writes + window prune; failing chunk test confirmed first (1 call × 5000), then green; 64/64 — 416bc9a
 - 2026-12-14 — main session — 3 — CLAUDE.md pull + offline docs; PLAN.md entry left uncommitted (unrelated edits in that file)
 - 2026-12-14 — main session — 4 — gate green; reload renders in 1.0 s (worker) / 2.1 s (admin), was 148 s / 138 s
+- 2026-12-14 — main session — 5 — review round 1 (2 important, 1 pre-existing, 3 nits): per-chunk queue check, window on every pull + prune every pull, paged reconcile, midnight-safe tests, docs — 611600c
+- 2026-12-14 — main session — 5 — review round 2 (3 important, 1 pre-existing, 1 nit): dropped newer-local guard (ms precision), milk store falls back to loaded record for clash base (`client/src/stores/milkRecords.ts`, outside Owns: needed by the prune), reconcile delete re-checks updated_at, server deletions chunked per table (semantics unchanged), comments
 
 ---
 

@@ -18,7 +18,7 @@ export interface EntityService {
   jsonColumns: readonly string[]
   /** Permission needed to pull this entity (null = reference data for everyone). */
   readPermission: string | null
-  /** Full pulls send only rows with `column` in the last `days` days (keeps phone storage bounded). */
+  /** Every sync pull sends only rows with `column` in the last `days` days; the phone prunes older ones. */
   pullWindow?: { column: string; days: number }
   create: (ctx: any, input: Record<string, unknown>) => Promise<{ created: boolean; row: any }>
   update: (ctx: any, id: string, patch: Record<string, unknown>, options?: any) => Promise<any>

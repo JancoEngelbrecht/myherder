@@ -226,7 +226,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       captured_at: new Date().toISOString(),
       ...payload,
     }
-    const cached = isUpdate ? await db.milkRecords.get(recordId) : null
+    // The cached copy may have been pruned (older than the sync window) — fall back
+    // to the record this screen loaded from the server, so clash detection keeps its base
+    const loaded = records[cowId]?.id === recordId ? { ...records[cowId] } : null
+    const cached = isUpdate ? ((await db.milkRecords.get(recordId)) ?? loaded) : null
     const isCurrent = () => session === currentSession.value && date === currentDate.value
 
     try {

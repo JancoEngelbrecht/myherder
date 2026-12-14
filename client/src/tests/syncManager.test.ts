@@ -839,18 +839,23 @@ describe('syncManager — pullChanges', () => {
     expect(await db.milkRecords.get('milk-old')).toBeTruthy()
   })
 
-  it('keeps a local copy newer than the pulled row (saved online mid-pull)', async () => {
-    await db.animals.put({ id: 'cow-1', name: 'New name', updated_at: '2026-01-01T12:05:00Z' })
-    api.get.mockResolvedValue({
-      data: {
-        animals: [{ id: 'cow-1', name: 'Old name', updated_at: '2026-01-01T11:00:00Z' }],
-        syncedAt: '2026-01-01T12:00:00Z',
-      },
+  it('full pull keeps a stale row saved online while the table was being scanned', async () => {
+    await db.animals.put({ id: 'cow-gone', name: 'Old', updated_at: '2026-01-01T10:00:00Z' })
+    // Saved online after the scan picked the row as stale, before the delete ran
+    const proto = Object.getPrototypeOf(db.animals)
+    const realBulkGet = proto.bulkGet
+    const spy = vi.spyOn(proto, 'bulkGet').mockImplementation(async function (this: any, ...args) {
+      if (this.name === 'animals') {
+        await this.put({ id: 'cow-gone', name: 'Saved', updated_at: '2026-01-01T12:00:30Z' })
+      }
+      return realBulkGet.apply(this, args)
     })
+    api.get.mockResolvedValue({ data: { animals: [], syncedAt: '2026-01-01T12:00:00Z' } })
 
-    await pullChanges()
+    await pullChanges(true)
+    spy.mockRestore()
 
-    expect(await db.animals.get('cow-1')).toMatchObject({ name: 'New name' })
+    expect(await db.animals.get('cow-gone')).toMatchObject({ name: 'Saved' })
   })
 
   it('a change queued after the pull started is not overwritten by a later chunk', async () => {
