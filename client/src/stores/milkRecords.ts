@@ -248,7 +248,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       })
       savedIds.add(recordId)
       const saved = queued ? { ...(cached || createData), ...payload } : result
-      await db.milkRecords.put(saved)
+      // Marked as cached by this screen, so an edit to an old session survives pruning for a day
+      await db.milkRecords.put(markCached([saved])[0])
       if (isCurrent()) {
         records[cowId] = saved
         syncStatus[cowId] = 'saved'

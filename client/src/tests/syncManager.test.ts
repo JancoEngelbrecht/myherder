@@ -849,6 +849,23 @@ describe('syncManager — pullChanges', () => {
     expect(await db.milkRecords.get('milk-stale-cache')).toBeUndefined()
   })
 
+  it('full pull also spares old rows a screen cached in the last day', async () => {
+    const [opened] = markCached([{ id: 'milk-opened', recording_date: '2020-01-01' }])
+    await db.milkRecords.bulkPut([opened, { id: 'milk-old', recording_date: '2020-01-01' }])
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges(true)
+
+    expect(await db.milkRecords.get('milk-opened')).toBeTruthy()
+    expect(await db.milkRecords.get('milk-old')).toBeUndefined()
+  })
+
   it('ignores a window on a column the phone has no index for', async () => {
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
     await db.milkRecords.put({

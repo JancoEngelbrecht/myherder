@@ -405,7 +405,12 @@ async function pruneOutsideWindow(tableName: string, window: PullWindow) {
  * elsewhere while this phone was away) — except rows with unsent local changes.
  * Walks the table a page at a time so no read transaction stays open for long.
  */
-async function reconcileTable(tableName: string, records: any[], snapshotAt: string) {
+async function reconcileTable(
+  tableName: string,
+  records: any[],
+  snapshotAt: string,
+  window?: PullWindow
+) {
   const table = db.table(tableName)
   const serverIds = new Set(records.map((r) => r.id))
   const snapshotMs = Date.parse(snapshotAt)
@@ -420,8 +425,11 @@ async function reconcileTable(tableName: string, records: any[], snapshotAt: str
     if (!page.length) break
     lastId = page[page.length - 1].id
     for (const row of page) {
+      if (serverIds.has(row.id)) continue
+      // Older than the window: the server did not send it on purpose (pruneOutsideWindow decides)
+      if (window && String(row[window.column] ?? '') < window.from) continue
       // Saved online after the server took its snapshot — not deleted, just newer
-      if (!serverIds.has(row.id) && !(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
+      if (!(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
     }
   }
   await inChunks(stale, (chunk) =>
@@ -453,7 +461,7 @@ async function pullChanges(fullPull = false) {
       const window: PullWindow | undefined = data.windows?.[tableName]
       if (window) await pruneOutsideWindow(tableName, window)
       if (isFull) {
-        await reconcileTable(tableName, records, data.syncedAt || new Date().toISOString())
+        await reconcileTable(tableName, records, data.syncedAt || new Date().toISOString(), window)
       }
       await inChunks(records, (chunk) => putChunk(tableName, chunk))
     }

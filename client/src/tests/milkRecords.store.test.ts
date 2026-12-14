@@ -33,7 +33,7 @@ vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
-  markCached: (rows: unknown[]) => rows,
+  markCached: (rows: object[]) => rows.map((r) => ({ ...r, _cachedAt: 'marked' })),
 }))
 
 const RECORD = {
@@ -204,6 +204,21 @@ describe('useMilkRecordsStore', () => {
       )
       expect(db.milkRecords.put).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: 'rec-1', tag_number: 'T-001', litres: 15 })
+      )
+    })
+
+    it('a saved record is stored marked as cached by this screen', async () => {
+      const db = (await import('../db/indexedDB')).default
+      api.get.mockResolvedValue({ data: [RECORD] })
+      api.put.mockResolvedValue({ data: { ...RECORD, litres: 15 } })
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      store.autoSave('cow-1', 15, 'morning', '2026-02-22')
+      await vi.runAllTimersAsync()
+
+      expect(db.milkRecords.put).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'rec-1', litres: 15, _cachedAt: 'marked' })
       )
     })
 
