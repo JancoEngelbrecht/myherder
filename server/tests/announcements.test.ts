@@ -2,7 +2,7 @@ const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
 const bcrypt = require('bcryptjs')
-const { seedUsers, DEFAULT_FARM_ID } = require('./helpers/setup')
+const { seedUsers, DEFAULT_FARM_ID, setForeignKeys } = require('./helpers/setup')
 const { adminToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 
 beforeAll(async () => {
@@ -10,7 +10,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('announcement_dismissals').del()
   await db('system_announcements').del()
   await db('audit_log').del()
@@ -26,7 +26,7 @@ beforeEach(async () => {
   await db('animals').del()
   await db('users').del()
   await db('farms').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
 
   await seedUsers(db)
 
@@ -106,7 +106,7 @@ describe('GET /api/announcements/active', () => {
       type: 'info',
       title: 'Future',
       is_active: true,
-      starts_at: '2099-01-01T00:00:00.000Z',
+      starts_at: '2037-01-01T00:00:00.000Z', // TIMESTAMP max is 2038 on MySQL
       created_by: SUPER_ADMIN_ID,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),

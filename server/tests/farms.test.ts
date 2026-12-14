@@ -3,7 +3,14 @@ const app = require('../app')
 const db = require('../config/database')
 const bcrypt = require('bcryptjs')
 const { randomUUID } = require('crypto')
-const { seedUsers, seedFarm, seedFarmUser, seedCow, DEFAULT_FARM_ID } = require('./helpers/setup')
+const {
+  seedUsers,
+  seedFarm,
+  seedFarmUser,
+  seedCow,
+  DEFAULT_FARM_ID,
+  setForeignKeys,
+} = require('./helpers/setup')
 const { adminToken, workerToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 
 beforeAll(async () => {
@@ -12,7 +19,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   // Clean in dependency order
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('audit_log').del()
   await db('sync_log').del()
   await db('feature_flags').del()
@@ -29,7 +36,7 @@ beforeEach(async () => {
   await db('users').del()
   await db('farm_species').del()
   await db('farms').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
 
   await seedUsers(db)
 

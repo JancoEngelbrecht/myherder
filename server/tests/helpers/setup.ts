@@ -26,10 +26,10 @@ const ALL_PERMISSIONS = [
 async function seedUsers(db) {
   // Ensure default farm exists (idempotent for test re-runs)
   // Migration 030 may have already created this farm with code 'DEFAULT' — upsert to 'TEST'
-  await db.raw(
-    `INSERT OR IGNORE INTO farms (id, name, code, slug, is_active) VALUES (?, 'Test Farm', 'TEST', 'test', 1)`,
-    [DEFAULT_FARM_ID]
-  )
+  await db('farms')
+    .insert({ id: DEFAULT_FARM_ID, name: 'Test Farm', code: 'TEST', slug: 'test', is_active: 1 })
+    .onConflict('id')
+    .ignore()
   await db('farms').where({ id: DEFAULT_FARM_ID }).update({ code: 'TEST', name: 'Test Farm' })
 
   await db('users').insert([
@@ -133,7 +133,18 @@ async function seedCow(db, farmId, overrides = {}) {
   return id
 }
 
+/** Turn foreign-key checks off/on for bulk test cleanup (SQLite or MySQL). */
+async function setForeignKeys(db: any, enabled: boolean): Promise<void> {
+  const client = db.client.config.client
+  if (client === 'better-sqlite3' || client === 'sqlite3') {
+    await db.raw(`PRAGMA foreign_keys = ${enabled ? 'ON' : 'OFF'}`)
+  } else {
+    await db.raw(`SET FOREIGN_KEY_CHECKS = ${enabled ? 1 : 0}`)
+  }
+}
+
 module.exports = {
+  setForeignKeys,
   ADMIN_ID,
   WORKER_ID,
   DEFAULT_FARM_ID,

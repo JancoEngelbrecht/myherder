@@ -4,7 +4,7 @@ const app = require('../app')
 const db = require('../config/database')
 const { jwtSecret } = require('../config/env')
 const { resetStats, recordError, getRecentErrors } = require('../helpers/requestStats')
-const { seedUsers, DEFAULT_FARM_ID } = require('./helpers/setup')
+const { seedUsers, DEFAULT_FARM_ID, setForeignKeys } = require('./helpers/setup')
 const { adminToken, workerToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 const bcrypt = require('bcryptjs')
 
@@ -15,11 +15,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   resetStats()
 
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('audit_log').del()
   await db('users').del()
   await db('farms').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
 
   await seedUsers(db)
 

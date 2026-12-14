@@ -1,7 +1,23 @@
 require('dotenv').config(process.env.NODE_ENV === 'test' ? { quiet: true } : undefined)
 
+// `npm run test:mysql` runs the suite against a real MariaDB/MySQL (same engine
+// and sql_mode as production) instead of in-memory SQLite. See scripts/test-mysql.sh.
+const mysqlTest = process.env.TEST_DB_HOST && {
+  client: 'mysql2',
+  connection: {
+    host: process.env.TEST_DB_HOST,
+    port: Number(process.env.TEST_DB_PORT || 3306),
+    user: process.env.TEST_DB_USER || 'root',
+    password: process.env.TEST_DB_PASSWORD,
+    database: process.env.TEST_DB_NAME,
+    charset: 'utf8mb4',
+    dateStrings: ['DATE'], // same as production
+  },
+  migrations: { directory: './server/migrations' },
+}
+
 module.exports = {
-  test: {
+  test: mysqlTest || {
     client: 'better-sqlite3',
     connection: { filename: ':memory:' },
     useNullAsDefault: true,
@@ -43,6 +59,10 @@ module.exports = {
       password: process.env.DB_PASSWORD,
       database: process.env.DB_NAME,
       charset: 'utf8mb4',
+      // DATE columns (recording_date, dob, …) come back as 'YYYY-MM-DD' strings,
+      // as on SQLite — not JS Dates serialised to '…T00:00:00.000Z', which the
+      // phone's offline lookups (e.g. milk by recording_date) never match.
+      dateStrings: ['DATE'],
     },
     // Dashboard load fires 6 parallel analytics queries; with 10 concurrent users
     // across farms, max:5 causes queue-up. VitalHost MySQL allows >50 concurrent

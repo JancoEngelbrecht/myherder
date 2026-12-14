@@ -2,7 +2,7 @@ const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
 const bcrypt = require('bcryptjs')
-const { seedUsers, DEFAULT_FARM_ID, seedFarm } = require('./helpers/setup')
+const { seedUsers, DEFAULT_FARM_ID, seedFarm, setForeignKeys } = require('./helpers/setup')
 const { adminToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 
 beforeAll(async () => {
@@ -10,7 +10,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('announcement_dismissals').del()
   await db('system_announcements').del()
   await db('audit_log').del()
@@ -30,7 +30,7 @@ beforeEach(async () => {
   await db('default_medications').del()
   await db('default_issue_types').del()
   await db('default_breed_types').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
 
   // Re-seed default tables from migration data
   const { randomUUID } = require('crypto')

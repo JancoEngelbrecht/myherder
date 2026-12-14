@@ -1,6 +1,10 @@
 const errorHandler = require('../middleware/errorHandler')
 const { resetStats, getRecentErrors } = require('../helpers/requestStats')
 
+// 5xx errors are persisted to system_kv, which opens the DB pool. Close it, or a
+// MySQL pool keeps Jest from exiting (in-memory SQLite does not hold it open).
+afterAll(() => require('../config/database').destroy())
+
 function mockRes() {
   const res = {}
   res.status = jest.fn().mockReturnValue(res)

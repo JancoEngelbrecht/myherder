@@ -26,6 +26,7 @@ npm run build         # outputs client/dist/
 cd client && npm run test:run          # Frontend (Vitest, 645+ tests)
 npm test                                # Backend (Jest, 575+ tests)
 npm test -- --testPathPatterns=cows     # Single backend test file
+npm run test:mysql                      # Backend suite on real MariaDB (prod engine) — see scripts/test-mysql.js for the docker command + env vars; run with TZ=UTC like prod
 cd client && npx vitest run src/tests/AnimalCard.test.js  # Single frontend test
 
 # Lint & format

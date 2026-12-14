@@ -166,7 +166,7 @@ describe('POST /api/sync/push', () => {
   it('clash: server changed since the phone last saw it → conflict with server data', async () => {
     // Server copy was changed after the phone's base version
     const animalId = await createAnimal()
-    const futureDate = '2099-01-01T00:00:00.000Z'
+    const futureDate = '2037-01-01T00:00:00.000Z' // TIMESTAMP max is 2038 on MySQL/MariaDB
     await db('animals').where({ id: animalId }).update({ updated_at: futureDate })
 
     const phoneBase = '2020-01-01T00:00:00.000Z'
@@ -572,11 +572,11 @@ describe('GET /api/sync/pull', () => {
 
     // Create a cow with a recent date
     const recentId = await createAnimal({ name: 'Recent Cow' })
-    const recentDate = '2099-01-01T00:00:00.000Z'
+    const recentDate = '2037-01-01T00:00:00.000Z' // TIMESTAMP max is 2038
     await db('animals').where({ id: recentId }).update({ updated_at: recentDate })
 
     const res = await request(app)
-      .get('/api/sync/pull?since=2050-01-01T00:00:00.000Z')
+      .get('/api/sync/pull?since=2036-01-01T00:00:00.000Z')
       .set('Authorization', adminToken())
 
     expect(res.status).toBe(200)
@@ -723,7 +723,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
 
     // Verify DB was not changed
     const record = await db('milk_records').where('id', recordId).first()
-    expect(record.litres).toBe(5)
+    expect(Number(record.litres)).toBe(5)
 
     await db('milk_records').where('id', recordId).del()
   })

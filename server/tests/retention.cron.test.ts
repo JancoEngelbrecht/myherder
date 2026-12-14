@@ -4,7 +4,7 @@
 // same in-memory DB and we can verify row counts directly.
 
 const db = require('../config/database')
-const { seedUsers, DEFAULT_FARM_ID } = require('./helpers/setup')
+const { seedUsers, DEFAULT_FARM_ID, setForeignKeys } = require('./helpers/setup')
 const { randomUUID } = require('crypto')
 
 // ── helpers ──────────────────────────────────────────────────────
@@ -45,13 +45,13 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('sync_log').del()
   await db('sync_tombstones').del()
   await db('audit_log').del()
   await db('users').del()
   await db('farms').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
   await seedUsers(db)
 })
 

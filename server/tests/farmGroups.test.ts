@@ -4,7 +4,13 @@ const db = require('../config/database')
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const { jwtSecret } = require('../config/env')
-const { seedUsers, seedFarm, seedFarmUser, DEFAULT_FARM_ID } = require('./helpers/setup')
+const {
+  seedUsers,
+  seedFarm,
+  seedFarmUser,
+  DEFAULT_FARM_ID,
+  setForeignKeys,
+} = require('./helpers/setup')
 const { adminToken, workerToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 
 // ── Helpers ────────────────────────────────────────────────────
@@ -49,7 +55,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
-  await db.raw('PRAGMA foreign_keys = OFF')
+  await setForeignKeys(db, false)
   await db('audit_log').del()
   await db('farm_group_members').del()
   await db('farm_groups').del()
@@ -68,7 +74,7 @@ beforeEach(async () => {
   await db('users').del()
   await db('farm_species').del()
   await db('farms').del()
-  await db.raw('PRAGMA foreign_keys = ON')
+  await setForeignKeys(db, true)
 
   await seedUsers(db)
 

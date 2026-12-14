@@ -87,7 +87,8 @@ describe('sync: push/pull edge cases', () => {
     await push([c])
     const res = await push([c])
     expect(res.body.results[0]).toMatchObject({ status: 'applied' })
-    expect(res.body.results[0].serverData).toMatchObject({ id: c.id, litres: 7 })
+    expect(res.body.results[0].serverData.id).toBe(c.id)
+    expect(Number(res.body.results[0].serverData.litres)).toBe(7)
     expect(await db('milk_records').where({ id: c.id })).toHaveLength(1)
   })
 
