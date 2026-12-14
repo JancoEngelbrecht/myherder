@@ -1,7 +1,7 @@
 # Phase 19.5: Unified write path (data integrity)
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 19.5 — **build before Phase 20** (20B and 20C build on this)
-> Status: NOT STARTED — decisions locked 2026-12-14
+> Status: BUILT 2026-12-14 on `feat/unified-write-path` — awaiting independent audit, then merge
 > Migration: 041 (`sync_tombstones`). Phase 20 migrations move to 042–044.
 
 ## Why
@@ -109,7 +109,7 @@ sync push ───┘   create / update / remove│   breedingEvents, medicatio
 
 Each slice: tests green, lint, typecheck, then commit. Run the 3-round independent audit after the final slice.
 
-- [ ] **Slice 0: Failing regression tests first**
+- [x] **Slice 0: Failing regression tests first** — `0520338` (regressions became syncPersistence.test.ts in `f44b35a`)
   - New `server/tests/syncPersistence.test.ts`, with real client payload shapes taken from the stores:
     - R1–R6
     - Permission parity (each REST-forbidden action is also refused via sync)
@@ -123,7 +123,7 @@ Each slice: tests green, lint, typecheck, then commit. Run the 3-round independe
   - Mark the cases that are expected to fail with `it.failing` so CI stays green. Each later slice flips its own cases to `it`.
   - Verify: suite runs; the `failing` set matches the findings table.
 
-- [ ] **Slice 1: Foundation (no behaviour change)**
+- [x] **Slice 1: Foundation (no behaviour change)** — `0520338`
   - `server/services/writes/context.ts`: `WriteContext`, `DomainError`, `runWrite(ctx, fn)`.
   - `server/services/writes/policy.ts`: `isAdmin`, `hasPermission`, `assertAllowed(ctx, rule)`, `assertOwnerOrAdmin`. `middleware/authorize.ts` re-uses `isAdmin` / `hasPermission` (one definition).
   - `server/services/writes/jsonColumns.ts`: `encode(row, cols)` / `decode(row, cols)`. Replaces `parseRow`, `parseJsonFields` and the species config parse.
@@ -132,7 +132,7 @@ Each slice: tests green, lint, typecheck, then commit. Run the 3-round independe
   - `breedingCalc.getBreedTimings` takes an optional `qb`.
   - Verify: full backend suite unchanged.
 
-- [ ] **Slice 2: Entity services, with routes moved onto them (online behaviour identical)**
+- [x] **Slice 2: Entity services, with routes moved onto them (online behaviour identical)** — `0520338`
   - One file per entity in `server/services/writes/`. Joi schemas move here from the routes.
   - `animals`: species derivation; `status_changed_at`; tag-rename soft delete (single + batch); duplicate tag → `DomainError(409)`; delete admin-only.
   - `milkRecords`: female-only; one shared `applyWithdrawalFlag()` (used by create + update); litres rounding; business-key duplicate check without `session_time` (decision 2) → 409 carrying `recorded_by_name`; edit by owner or admin; delete admin-only.
@@ -144,21 +144,21 @@ Each slice: tests green, lint, typecheck, then commit. Run the 3-round independe
   - Routes become: validate params → `db.transaction(trx => service.x(ctx, …))` → existing read query for the response.
   - Verify: every existing route test green with no edits to expectations (except the milk `session_time` 409 message).
 
-- [ ] **Slice 3: Sync push through the services**
+- [x] **Slice 3: Sync push through the services** — `f44b35a`
   - `syncService.processChange` looks up the entity in a registry and calls the service. Each change runs in its own savepoint (`trx.transaction()`), so a failed treatment can't leave half its link rows behind. Delete `ENTITY_MAP.allowedFields`; Joi `stripUnknown` replaces it.
   - The `cows` alias maps to the animals service (one line). Remove it from pull.
   - Push schema: add optional `baseUpdatedAt`. Clash rule: conflict when `serverUpdatedAt > baseUpdatedAt`, compared at **second precision** (MySQL `datetime` drops milliseconds). Without a `baseUpdatedAt` (legacy queue entries) the patch is applied (better than today's drop).
   - Result: `{ status: 'applied' | 'conflict' | 'error', serverData?, error?, code?, retryable? }`. A duplicate milk business key → `conflict` + `serverData` (as today).
   - Verify: Slice 0 cases R1, R2, R4, R5, permissions, breeding and health flip to passing.
 
-- [ ] **Slice 4: Tombstones + pull shape**
+- [x] **Slice 4: Tombstones + pull shape** — `f44b35a`
   - Migration **041** `sync_tombstones (id, farm_id, entity_type, entity_id, deleted_at)`, index `(farm_id, deleted_at)`.
   - Services insert a tombstone on every hard delete (same transaction).
   - Pull: incremental merges soft-delete and tombstone rows (`> since`). JSON columns decoded (fixes R6).
   - Retention cron trims tombstones older than 90 days. Pull treats a `since` older than the retention window as a full pull.
   - Verify: hard delete on phone A is gone on phone B after the next pull; R6 passes.
 
-- [ ] **Slice 5: Client write path**
+- [x] **Slice 5: Client write path** — `58d5715`
   - Stores send their local uuid as `id` on REST POST (idempotent; kills the timeout/race duplicates). `animals.create` stops swapping ids.
   - Queue **patches**, not merged records: `enqueue(entity, action, id, patch, { baseUpdatedAt })`. `baseUpdatedAt` = the cached server `updated_at`, or none if the record was created offline.
   - **Queue compaction** inside a Dexie transaction:
@@ -173,11 +173,11 @@ Each slice: tests green, lint, typecheck, then commit. Run the 3-round independe
   - `SyncPanel.vue`: "N changes not applied" list (who / what / server value kept) + dismiss; failed items show the reason; discard goes through `ConfirmDialog`. i18n en + af.
   - Verify: Vitest for compaction, in-flight guard, conflict recording, full-pull reconcile. Manual: airplane mode → record milk → edit → reconnect → edited value on server.
 
-- [ ] **Slice 6: Service worker**
+- [x] **Slice 6: Service worker** — `58d5715`
   - On `sync`: if any window client is open, `postMessage('RUN_SYNC')` and let the page sync (one implementation). Otherwise push with the same result rules (attempts, `retryable`, conflicts, in-flight flag).
   - Verify: no double push with the page open (network log); background push still drains the queue with the page closed.
 
-- [ ] **Slice 7: Guard rails + docs**
+- [x] **Slice 7: Guard rails + docs** — this commit
   - `server/tests/architecture.test.ts`: fails if `server/routes/**` calls `.insert(` / `.update(` / `.delete(` on a domain table (keeps the single write path).
   - CLAUDE.md: sync push `baseUpdatedAt` + result `code` / `retryable`; creates accept `id`; pull JSON decoded + tombstones; milk uniqueness. MEMORY.md convention: "all domain writes go through `services/writes/*`".
   - Update 20B (drop its Slice 1 `breedingSideEffects.ts`; status transitions now live in the breeding service) and 20C (offline bulk = N idempotent creates through the treatment service). Renumber their migrations to 042–044.

@@ -15,7 +15,7 @@ npm run dev:client    # vite dev server (port 5173)
 # Database
 npm run migrate       # knex migrate:latest
 npm run seed          # knex seed:run (admin/admin123, sipho/PIN 1234)
-npm run cron:retention  # trim audit_log (>2y) + sync_log (>90d); `npm run cron:retention -- --dry-run` to count only (the extra -- is required). Prod cron needs NODE_ENV=production
+npm run cron:retention  # trim audit_log (>2y) + sync_log + sync_tombstones (>90d); `npm run cron:retention -- --dry-run` to count only (the extra -- is required). Prod cron needs NODE_ENV=production
 
 # Build frontend for production
 npm run build         # outputs client/dist/
@@ -25,7 +25,7 @@ npm run build         # outputs client/dist/
 # Tests
 cd client && npm run test:run          # Frontend (Vitest, 645+ tests)
 npm test                                # Backend (Jest, 575+ tests)
-npm test -- --testPathPattern=cows      # Single backend test file
+npm test -- --testPathPatterns=cows     # Single backend test file
 cd client && npx vitest run src/tests/AnimalCard.test.js  # Single frontend test
 
 # Lint & format
@@ -43,7 +43,9 @@ npm run knip                           # Dead code detection
 
 **Database:** Knex with better-sqlite3 in dev (`./dev.sqlite3`), MySQL2 in production. Config in `knexfile.js`; singleton instance exported from `server/config/database.js`.
 
-**Offline/PWA:** `vite-plugin-pwa` with NetworkFirst strategy for `/api` routes (10s timeout). Dexie.js IndexedDB (`myherder_db`) stores `cows` and `auth` tables. The cows Pinia store falls back to IndexedDB when API calls fail.
+**Offline/PWA:** `vite-plugin-pwa` with NetworkFirst strategy for `/api` routes (10s timeout). Dexie.js IndexedDB (farm-scoped `myherder_db_<farmId>`) caches every synced entity plus `syncQueue`, `syncConflicts`, `syncMeta`, `auth`. Stores write through `services/offlineWrite.ts` (`writeThrough`): REST when the record has no unsent changes, otherwise — or on a network failure — the same change (same client uuid) goes into the sync queue. Simple reference lists (medications, breed/issue types) use `services/offlineCrud.ts`. The queue keeps one entry per record (create+update fold, updates merge, create+delete drop). Changes the server did not keep land in `syncConflicts` and show in SyncPanel.
+
+**Write path (Phase 19.5):** Every insert/update/delete of a farm record goes through `server/services/writes/<entity>.ts` — used by both the REST routes (`withWrite(req, ctx => service.x(ctx, …))`) and `/api/sync/push`. Business rules (validation, permissions, withdrawal flags, breeding auto-dates, tag rename on delete, audit, tombstones) live only there. `server/tests/architecture.test.ts` fails if a route or other service writes a domain table directly.
 
 **Multi-Tenancy:** All tenant-scoped tables have `farm_id NOT NULL`. The `tenantScope` middleware (applied to all `/api/*` except auth/settings/announcements) extracts `farm_id` from JWT and sets `req.farmId`. Three roles: `super_admin` (cross-farm, no farm*id), `admin` (farm-scoped), `worker` (farm-scoped). Super-admin can "enter" a farm via `POST /api/farms/:id/enter` (4h scoped JWT). Frontend stores original token and restores on exit. IndexedDB is farm-scoped (`myherder_db*<farmId>`).
 
@@ -121,8 +123,9 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/feature-flags` — returns all flags as `{ breeding, milkRecording, healthIssues, treatments, analytics }` (camelCase); DB stores snake_case keys
 - `PATCH /api/feature-flags` — admin only; body `{ flagKey: bool }` (camelCase); returns updated full flags object
 - `GET /api/sync/health` — no auth, returns `{ ok, timestamp }` (connectivity check)
-- `POST /api/sync/push` — batch push client changes; body `{ deviceId, changes: [{ entityType, action, id, data, updatedAt }] }`; returns `{ results: [{ id, entityType, status, serverData?, error? }] }`; LWW conflict resolution
-- `GET /api/sync/pull?since=<ISO>&full=1` — pull server data; returns `{ cows, medications, treatments, healthIssues, milkRecords, breedingEvents, breedTypes, issueTypes, deleted, syncedAt }`. Tombstones in `deleted` are bounded by `since` (strict `>`) on incremental pulls — only deletions that occurred after `since` are returned. Full pull (`full=1`) always returns all non-deleted records (no tombstones).
+- `POST /api/sync/push` — batch push client changes (max 100); body `{ deviceId, changes: [{ entityType, action, id, data, baseUpdatedAt? }] }`. Each change runs through the same write service as REST, in its own savepoint. `create` data carries the client-generated `id` (idempotent: re-sending a create returns the existing record); `update` data is a patch of changed fields, and `baseUpdatedAt` (the server `updated_at` the edit started from) enables clash detection — a field the server changed since then is a `conflict`. Returns `{ results: [{ id, entityType, status: applied|conflict|error, serverData?, error?, code?, retryable? }] }` in the same order as `changes`. `retryable: false` = permanent (validation/permission); delete of a missing record = `applied`.
+- `GET /api/sync/pull?since=<ISO>&full=1` — pull server data; returns `{ animals, medications, treatments, healthIssues, milkRecords, breedingEvents, breedTypes, issueTypes, deleted, syncedAt, fullPull? }`. JSON columns (e.g. `affected_teats`) arrive decoded. `deleted` holds soft-delete tombstones plus hard deletes from `sync_tombstones` (migration 041), bounded by `since` (strict `>`). When `since` is older than the 90-day tombstone retention the server answers with a full pull and `fullPull: true`; on any full pull the client removes local rows the server no longer has (except rows with unsent changes). Entities the user may not read are omitted.
+- REST create endpoints for synced entities accept an optional client `id` (uuid) — the offline queue reuses it so a retried request never creates a duplicate. Milk records are unique per animal/session/date (409 with the existing record's `id`).
 - `GET /api/users` — admin only; returns all users (sanitized, no hashes). `?active_only=1` for active users only
 - `POST /api/users` — admin only; create user with `{ username, full_name, role, pin?, password?, permissions[], language }`
 - `PATCH /api/users/:id` — admin only; update user fields. Cannot change own role
