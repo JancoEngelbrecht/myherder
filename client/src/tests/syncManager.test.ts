@@ -47,6 +47,7 @@ import {
   init,
   destroyListeners,
   PULL_INTERVAL_MS,
+  PULL_CHUNK_SIZE,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -645,6 +646,29 @@ describe('syncManager — shared phone (entries belong to the worker who made th
 })
 
 describe('syncManager — pullChanges', () => {
+  it('writes a large pull in chunks, one short transaction each', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
+      id: `milk-${i}`,
+      animal_id: 'cow-1',
+      session: 'morning',
+      recording_date: '2026-01-01',
+    }))
+    api.get.mockResolvedValue({ data: { milkRecords: rows, syncedAt: '2026-01-01T12:00:00Z' } })
+    // Spy on the shared Table prototype: db.table(name) may hand out a different instance
+    const spy = vi.spyOn(Object.getPrototypeOf(db.milkRecords), 'bulkPut')
+
+    await pullChanges(true)
+
+    const contexts = spy.mock.contexts as Array<{ name?: string }>
+    const milkCalls = spy.mock.calls.filter((_, i) => contexts[i]?.name === 'milkRecords')
+    expect(milkCalls.length).toBeGreaterThan(1)
+    for (const [batch] of milkCalls) {
+      expect((batch as unknown[]).length).toBeLessThanOrEqual(PULL_CHUNK_SIZE)
+    }
+    expect(await db.milkRecords.count()).toBe(5000)
+    spy.mockRestore()
+  })
+
   it('calls GET /sync/pull?full=1 when no lastPullTimestamp', async () => {
     api.get.mockResolvedValue({ data: { syncedAt: '2026-01-01T12:00:00Z' } })
 
@@ -737,6 +761,58 @@ describe('syncManager — pullChanges', () => {
     expect(await db.animals.get('cow-keep')).toBeTruthy()
     expect(await db.animals.get('cow-gone')).toBeUndefined()
     expect(await db.animals.get('cow-new')).toBeTruthy()
+  })
+
+  it('full pull with a milk window prunes older local rows, except unsent ones', async () => {
+    const old = { animal_id: 'cow-1', session: 'morning', recording_date: '2025-06-01' }
+    await db.milkRecords.bulkPut([
+      { id: 'milk-old', ...old },
+      { id: 'milk-old-unsent', ...old },
+      { id: 'milk-old-new', ...old, updated_at: '2026-01-01T12:00:30Z' },
+      { id: 'milk-recent', ...old, recording_date: '2025-12-20' },
+    ])
+    await enqueue('milkRecords', 'update', 'milk-old-unsent', { litres: 9 })
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [{ id: 'milk-recent', ...old, recording_date: '2025-12-20' }],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges(true)
+
+    expect(await db.milkRecords.get('milk-old')).toBeUndefined()
+    expect(await db.milkRecords.get('milk-old-new')).toBeUndefined()
+    expect(await db.milkRecords.get('milk-old-unsent')).toBeTruthy()
+    expect(await db.milkRecords.get('milk-recent')).toBeTruthy()
+  })
+
+  it('full pull without a windows field (older server) keeps rows the server sent', async () => {
+    const row = {
+      id: 'milk-old',
+      animal_id: 'cow-1',
+      session: 'morning',
+      recording_date: '2020-01-01',
+    }
+    await db.milkRecords.put(row)
+    api.get.mockResolvedValue({ data: { milkRecords: [row], syncedAt: '2026-01-01T12:00:00Z' } })
+
+    await pullChanges(true)
+
+    expect(await db.milkRecords.get('milk-old')).toBeTruthy()
+  })
+
+  it('incremental pull never prunes old milk rows', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    await db.milkRecords.put({ id: 'milk-old', recording_date: '2020-01-01' })
+    api.get.mockResolvedValue({
+      data: { milkRecords: [], windows: {}, syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    await pullChanges()
+
+    expect(await db.milkRecords.get('milk-old')).toBeTruthy()
   })
 
   it('full pull keeps rows saved after the server snapshot', async () => {
