@@ -32,15 +32,15 @@ Default flow (project build process): a fresh session checks this plan against t
 
 ## Progress Board
 
-| Phase | Title                                 | Depends on      | Can run alongside | Status         |
-| ----- | ------------------------------------- | --------------- | ----------------- | -------------- |
-| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | DONE (e0a1e8a) |
-| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | DONE (236b277) |
-| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | DONE (da31718) |
-| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | DONE (558351d) |
-| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | DONE           |
-| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | TODO           |
-| 6     | Independent audit + ship              | 5               | —                 | TODO           |
+| Phase | Title                                 | Depends on      | Can run alongside | Status                               |
+| ----- | ------------------------------------- | --------------- | ----------------- | ------------------------------------ |
+| 1A    | Strip tours from main views (8)       | —               | 1B, 4             | DONE (e0a1e8a)                       |
+| 1B    | Strip tours from admin views (7)      | —               | 1A, 4             | DONE (236b277)                       |
+| 2     | Delete tour composable, button, tests | 1A, 1B          | 4                 | DONE (da31718)                       |
+| 3     | Remove CSS, i18n text, driver.js      | 2               | 4                 | DONE (558351d)                       |
+| 4     | Demo tooling + docs                   | —               | 1A, 1B, 2, 3      | DONE (e881334)                       |
+| 5     | Verification gate + manual check      | 1A, 1B, 2, 3, 4 | —                 | AUTOMATED DONE, manual check pending |
+| 6     | Independent audit + ship              | 5               | —                 | TODO                                 |
 
 ## Progress Log
 
@@ -51,6 +51,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-14 22:50 — main session — 2 — deleted useTour, TourButton + 11 tests; typecheck clean — da31718
 - 2026-12-14 22:55 — main session — 3 — removed tour CSS (65 lines), tour i18n en+af (pure deletions), uninstalled driver.js — 558351d
 - 2026-12-14 23:00 — main session — 4 — demo tour helpers removed (demos/ is git-ignored: local-only edit), 2 save selectors → form submit; old plans marked REMOVED/OBSOLETE; Argo SKILL.md skipped (shared KB repo, see notes)
+- 2026-12-14 23:10 — main session — 5 — automated gate green (831 tests); manual browser check left to user
 
 ---
 
@@ -184,17 +185,17 @@ grep -rn "tour" demos/   # → 0 hits
 
 **Owns:** nothing (read-only, except fixing failures in files from phases 1–4: log any fix)
 
-- [ ] `npm --prefix client run typecheck`
-- [ ] `npm run lint`
-- [ ] `npm run knip` (no new unused exports/files)
-- [ ] `cd client && npm run test:run`: expect 831 passing (842 baseline − 11 tour tests); record in the log
-- [ ] `npm run build`
-- [ ] `grep -rni "tour\|driver" client/src`: only unrelated hits (e.g. words like "detour")
+- [x] `npm --prefix client run typecheck`
+- [x] `npm run lint`
+- [x] `npm run knip` (no new unused exports/files)
+- [x] `cd client && npm run test:run`: expect 831 passing (842 baseline − 11 tour tests); record in the log
+- [x] `npm run build`
+- [x] `grep -rni "tour\|driver" client/src`: only unrelated hits (e.g. words like "detour")
 - [ ] Manual (`npm run dev`, as admin **and** as worker): Dashboard, animal list, milk recording, milk history, log issue, log treatment, breeding hub, analytics, settings, every admin screen: no "?" button, no popup on first visit
 - [ ] FAB buttons (add animal, add user, log breeding, etc.) in the same place and working
 - [ ] Log issue and log treatment still save
 
-**Notes:**
+**Notes:** Automated gate green (2026-12-14 23:10): 831/831 tests (78 files), lint/typecheck clean, build OK; knip only lists 3 pre-existing server seed scripts. **Manual browser check still open: for the user to do.**
 
 ### Phase 6 — Audit + ship
 
