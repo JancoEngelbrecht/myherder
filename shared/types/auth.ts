@@ -5,7 +5,7 @@
 import type { Request } from 'express'
 
 /**
- * JWT payload shape — matches what issueFullToken() signs in server/routes/auth.js.
+ * JWT payload shape — matches what issueFullToken() signs in server/routes/auth/helpers.ts.
  * All 8 token-issuing endpoints must include these fields.
  */
 export interface JwtPayload {

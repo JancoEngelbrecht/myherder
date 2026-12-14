@@ -7,7 +7,7 @@ Port MyCultivar's "Stay logged in" login option to MyHerder. Approved 2026-12-14
 Reference implementation (read-only): `c:\projects\mycultivar`
 
 - `server/routes/auth/session.ts` — `issueFullToken(userPayload, loginType, rememberMe)`
-- `server/routes/auth.ts` — Joi `remember_me`, refresh preserves `decoded.remember_me`
+- `server/routes/auth/session.ts` — Joi `remember_me`, refresh preserves `decoded.remember_me`
 - `client/src/views/LoginView.vue` — `.remember-row` checkbox + CSS (lines ~133-139, ~420-440)
 - `client/src/stores/auth.ts` — `login()` / `loginPin()` `rememberMe` param
 
@@ -36,7 +36,7 @@ A lost phone that stays offline keeps a valid session for up to 90 days; `revoke
 
 ## Phase 1 — Remember-me login end to end (password + PIN)
 
-### Server — `server/routes/auth.ts`
+### Server — `server/routes/auth/session.ts`
 
 1. Add to both `loginSchema` and `pinLoginSchema`: `remember_me: Joi.boolean().optional()`.
    (Must be added — `validateBody` rejects unknown keys, otherwise new clients would get 400.)

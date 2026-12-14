@@ -682,3 +682,41 @@ describe('remember_me login', () => {
     expect(res.body.error).toBe('Token revoked')
   })
 })
+
+// ─── Rate limiting ─────────────────────────────────────────────────────────────
+
+describe('login rate limiter', () => {
+  it('/login and /login-pin share one attempt counter', async () => {
+    const express = require('express')
+    const LIMIT = 3
+    const originalMax = process.env.LOGIN_RATE_LIMIT_MAX
+    const originalWindow = process.env.LOGIN_RATE_LIMIT_WINDOW
+    let isolatedDb
+
+    try {
+      process.env.LOGIN_RATE_LIMIT_MAX = String(LIMIT)
+      process.env.LOGIN_RATE_LIMIT_WINDOW = '60000'
+
+      let isolatedApp
+      jest.isolateModules(() => {
+        isolatedDb = require('../config/database')
+        isolatedApp = express().use(express.json()).use('/api/auth', require('../routes/auth'))
+      })
+
+      // Empty bodies fail validation (400) before touching the DB, but still count toward the limit
+      const first = await request(isolatedApp).post('/api/auth/login').send({})
+      const second = await request(isolatedApp).post('/api/auth/login-pin').send({})
+      const third = await request(isolatedApp).post('/api/auth/login').send({})
+      const fourth = await request(isolatedApp).post('/api/auth/login-pin').send({})
+
+      expect([first.status, second.status, third.status]).toEqual([400, 400, 400])
+      expect(fourth.status).toBe(429)
+    } finally {
+      if (originalMax === undefined) delete process.env.LOGIN_RATE_LIMIT_MAX
+      else process.env.LOGIN_RATE_LIMIT_MAX = originalMax
+      if (originalWindow === undefined) delete process.env.LOGIN_RATE_LIMIT_WINDOW
+      else process.env.LOGIN_RATE_LIMIT_WINDOW = originalWindow
+      await isolatedDb?.destroy()
+    }
+  })
+})
