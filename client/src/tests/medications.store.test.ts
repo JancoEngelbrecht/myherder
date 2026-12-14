@@ -163,5 +163,32 @@ describe('useMedicationsStore', () => {
       expect(store.medications).toHaveLength(1)
       expect(store.medications[0].id).toBe('med-2')
     })
+
+    it('stores the inactive row the server returns (delete = deactivate)', async () => {
+      api.delete.mockResolvedValue({ data: { ...MED_FIXTURE, is_active: false } })
+
+      const store = useMedicationsStore()
+      store.medications = [MED_FIXTURE]
+      await store.remove('med-1')
+
+      expect(db.medications.put).toHaveBeenCalledWith({ ...MED_FIXTURE, is_active: false })
+      expect(db.medications.delete).not.toHaveBeenCalled()
+    })
+
+    it('offline: keeps the medication on the phone, marked inactive (as the server will)', async () => {
+      const { isOfflineError } = await import('../services/syncManager')
+      ;(isOfflineError as any).mockReturnValue(true)
+      api.delete.mockRejectedValue(new Error('offline'))
+      ;(db.medications.get as any).mockResolvedValue(MED_FIXTURE)
+
+      const store = useMedicationsStore()
+      store.medications = [MED_FIXTURE]
+      await store.remove('med-1')
+
+      expect(db.medications.put).toHaveBeenCalledWith({ ...MED_FIXTURE, is_active: false })
+      expect(db.medications.delete).not.toHaveBeenCalled()
+      expect(store.medications).toHaveLength(0)
+      ;(isOfflineError as any).mockReturnValue(false)
+    })
   })
 })

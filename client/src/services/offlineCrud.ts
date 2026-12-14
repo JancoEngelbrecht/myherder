@@ -16,9 +16,17 @@ interface OfflineCrudOptions {
   list: Ref<any[]>
   /** Fields the server derives that offline screens need before sync (e.g. code). */
   localExtras?: (payload: Record<string, any>) => Record<string, any>
+  /** The server deactivates instead of deleting (medications): mirror that offline. */
+  deleteDeactivates?: boolean
 }
 
-export function offlineCrud({ entityType, endpoint, list, localExtras }: OfflineCrudOptions) {
+export function offlineCrud({
+  entityType,
+  endpoint,
+  list,
+  localExtras,
+  deleteDeactivates = false,
+}: OfflineCrudOptions) {
   const table = () => (db as any)[entityType]
 
   function replaceInList(row: any) {
@@ -65,16 +73,24 @@ export function offlineCrud({ entityType, endpoint, list, localExtras }: Offline
     const backup = list.value.find((item) => item.id === id)
     list.value = list.value.filter((item) => item.id !== id)
     try {
-      const { result } = await writeThrough({
+      const { result, queued } = await writeThrough({
         entityType,
         action: 'delete',
         id,
         data: { id },
         request: async () => (await api.delete(`${endpoint}/${id}`)).data,
       })
-      // Medications deactivate instead of deleting — keep the returned row
-      if (result && result.id === id) await table().put(result)
-      else await table().delete(id)
+      if (!deleteDeactivates) {
+        await table().delete(id)
+      } else if (!queued) {
+        // The server's now-inactive row
+        if (result?.id === id) await table().put(result)
+      } else {
+        // Offline: do what the server will do — keep the row, marked inactive,
+        // so treatment history still shows its name
+        const existing = await table().get(id)
+        if (existing) await table().put({ ...existing, is_active: false })
+      }
     } catch (err) {
       if (backup) list.value.push(backup)
       throw err

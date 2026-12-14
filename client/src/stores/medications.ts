@@ -34,6 +34,7 @@ export const useMedicationsStore = defineStore('medications', () => {
     endpoint: '/medications',
     list: medications,
     localExtras: (payload) => ({ is_active: payload.is_active ?? true }),
+    deleteDeactivates: true,
   })
 
   /** Updates are patches — only the flag needs to travel. */
