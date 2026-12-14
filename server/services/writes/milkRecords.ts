@@ -19,6 +19,9 @@ export const table = 'milk_records'
 export const softDelete = false
 export const jsonColumns: string[] = []
 export const readPermission = 'can_record_milk'
+/** Days of milk history a full sync pull sends to the phone; older history stays online-only. */
+export const MILK_PULL_WINDOW_DAYS = 90
+export const pullWindow = { column: 'recording_date', days: MILK_PULL_WINDOW_DAYS }
 
 const PERMISSION = 'can_record_milk'
 const AUDIT_TYPE = 'milk_record'
@@ -192,6 +195,8 @@ module.exports = {
   softDelete,
   jsonColumns,
   readPermission,
+  pullWindow,
+  MILK_PULL_WINDOW_DAYS,
   VALID_SESSIONS,
   createSchema,
   updateSchema,

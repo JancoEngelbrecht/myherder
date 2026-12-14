@@ -135,11 +135,25 @@ async function pullData(
     canRead(user, svc.readPermission)
   )
 
+  // Full pulls send only recent history for windowed entities (milk records)
+  const windows: Record<string, { column: string; from: string }> = {}
+  if (!incremental) {
+    for (const [entityType, svc] of entries) {
+      if (!svc.pullWindow) continue
+      const from = new Date(Date.now() - svc.pullWindow.days * 86400 * 1000)
+        .toISOString()
+        .slice(0, 10)
+      windows[entityType] = { column: svc.pullWindow.column, from }
+    }
+  }
+
   const results = await Promise.all(
     entries.map(async ([entityType, svc]) => {
       let query = db(svc.table).where('farm_id', farmId)
       if (incremental) query = query.where('updated_at', '>', since)
       else if (svc.softDelete) query = query.whereNull('deleted_at')
+      const window = windows[entityType]
+      if (window) query = query.where(window.column, '>=', window.from)
       const rows = (await query)
         .filter((r) => !r.deleted_at)
         .map((r) => decodeJson(r, svc.jsonColumns))
@@ -196,6 +210,7 @@ async function pullData(
     species,
     farmSpecies,
     deleted,
+    windows,
     fullPull: !incremental,
     syncedAt,
   }
