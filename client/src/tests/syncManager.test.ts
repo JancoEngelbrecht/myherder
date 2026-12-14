@@ -22,6 +22,7 @@ if (!('serviceWorker' in navigator)) {
   Object.defineProperty(navigator, 'serviceWorker', { value: undefined, configurable: true })
 }
 
+import Dexie from 'dexie'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db, { ensureDeviceId } from '../db/indexedDB'
@@ -803,7 +804,30 @@ describe('syncManager — pullChanges', () => {
     expect(await db.milkRecords.get('milk-old')).toBeTruthy()
   })
 
-  it('incremental pull never prunes old milk rows', async () => {
+  it('incremental pull with a window prunes old milk rows too (except unsent)', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    await db.milkRecords.bulkPut([
+      { id: 'milk-old', recording_date: '2020-01-01' },
+      { id: 'milk-old-unsent', recording_date: '2020-01-01' },
+      { id: 'milk-recent', recording_date: '2025-12-20' },
+    ])
+    await enqueue('milkRecords', 'update', 'milk-old-unsent', { litres: 9 })
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges()
+
+    expect(await db.milkRecords.get('milk-old')).toBeUndefined()
+    expect(await db.milkRecords.get('milk-old-unsent')).toBeTruthy()
+    expect(await db.milkRecords.get('milk-recent')).toBeTruthy()
+  })
+
+  it('incremental pull without a window never prunes', async () => {
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
     await db.milkRecords.put({ id: 'milk-old', recording_date: '2020-01-01' })
     api.get.mockResolvedValue({
@@ -813,6 +837,51 @@ describe('syncManager — pullChanges', () => {
     await pullChanges()
 
     expect(await db.milkRecords.get('milk-old')).toBeTruthy()
+  })
+
+  it('keeps a local copy newer than the pulled row (saved online mid-pull)', async () => {
+    await db.animals.put({ id: 'cow-1', name: 'New name', updated_at: '2026-01-01T12:05:00Z' })
+    api.get.mockResolvedValue({
+      data: {
+        animals: [{ id: 'cow-1', name: 'Old name', updated_at: '2026-01-01T11:00:00Z' }],
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+
+    await pullChanges()
+
+    expect(await db.animals.get('cow-1')).toMatchObject({ name: 'New name' })
+  })
+
+  it('a change queued after the pull started is not overwritten by a later chunk', async () => {
+    const rows = Array.from({ length: PULL_CHUNK_SIZE + 10 }, (_, i) => ({
+      id: `milk-${i}`,
+      recording_date: '2026-01-01',
+      litres: 1,
+    }))
+    const lateId = `milk-${PULL_CHUNK_SIZE + 5}` // lands in the second chunk
+    await db.milkRecords.put({ id: lateId, recording_date: '2026-01-01', litres: 42 })
+    api.get.mockResolvedValue({ data: { milkRecords: rows, syncedAt: '2026-01-01T12:00:00Z' } })
+    // Worker edits the record while the first chunk is being written: the edit's
+    // queue transaction starts outside the chunk's and runs before the second chunk
+    const proto = Object.getPrototypeOf(db.milkRecords)
+    const realBulkPut = proto.bulkPut
+    let edit: Promise<unknown> | null = null
+    const spy = vi.spyOn(proto, 'bulkPut').mockImplementation(function (this: any, ...args) {
+      if (!edit && this.name === 'milkRecords') {
+        edit = Dexie.ignoreTransaction(() =>
+          enqueue('milkRecords', 'update', lateId, { litres: 42 })
+        )
+      }
+      return realBulkPut.apply(this, args)
+    })
+
+    await pullChanges(true)
+    await edit
+    spy.mockRestore()
+
+    expect(await db.syncQueue.where('id').equals(lateId).count()).toBe(1)
+    expect(await db.milkRecords.get(lateId)).toMatchObject({ litres: 42 })
   })
 
   it('full pull keeps rows saved after the server snapshot', async () => {

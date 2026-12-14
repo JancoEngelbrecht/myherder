@@ -135,16 +135,16 @@ async function pullData(
     canRead(user, svc.readPermission)
   )
 
-  // Full pulls send only recent history for windowed entities (milk records)
+  // Windowed entities (milk records) send only recent history, on every pull: the
+  // phone prunes local rows older than `from`. Cutoff uses the UTC date, so near
+  // midnight in SAST it can keep one extra day at the old edge: harmless.
   const windows: Record<string, { column: string; from: string }> = {}
-  if (!incremental) {
-    for (const [entityType, svc] of entries) {
-      if (!svc.pullWindow) continue
-      const from = new Date(Date.now() - svc.pullWindow.days * 86400 * 1000)
-        .toISOString()
-        .slice(0, 10)
-      windows[entityType] = { column: svc.pullWindow.column, from }
-    }
+  for (const [entityType, svc] of entries) {
+    if (!svc.pullWindow) continue
+    const from = new Date(Date.now() - svc.pullWindow.days * 86400 * 1000)
+      .toISOString()
+      .slice(0, 10)
+    windows[entityType] = { column: svc.pullWindow.column, from }
   }
 
   const results = await Promise.all(

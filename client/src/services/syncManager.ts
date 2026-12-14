@@ -320,23 +320,14 @@ const PULL_TABLES = [
   'issueTypes',
 ]
 
-/** Ids per table that still have unsent local changes (their local copy wins until pushed). */
-async function pendingIdsByTable(): Promise<Map<string, Set<string>>> {
-  const byTable = new Map<string, Set<string>>()
-  for (const entry of await db.syncQueue.toArray()) {
-    const table = tableFor(entry.entityType)
-    if (!byTable.has(table)) byTable.set(table, new Set())
-    byTable.get(table).add(entry.id)
-  }
-  return byTable
-}
-
 /**
- * Rows per IndexedDB write when storing a pull. Each chunk is its own short
- * transaction: one huge write blocks opening the DB, so a reload mid-sync left
- * the app blank for minutes (plans/sync-blank-reload-fix.md).
+ * Rows per IndexedDB transaction when storing a pull. Each chunk is its own
+ * short transaction: one huge write blocks opening the DB, so a reload mid-sync
+ * left the app blank for minutes (plans/sync-blank-reload-fix.md).
  */
 const PULL_CHUNK_SIZE = 2000
+
+type PullWindow = { column: string; from: string }
 
 async function inChunks<T>(items: T[], write: (chunk: T[]) => Promise<unknown>) {
   for (let i = 0; i < items.length; i += PULL_CHUNK_SIZE) {
@@ -344,34 +335,80 @@ async function inChunks<T>(items: T[], write: (chunk: T[]) => Promise<unknown>) 
   }
 }
 
-type PullWindow = { column: string; from: string }
+/** Of `ids`, those with unsent local changes. Call inside a transaction that includes syncQueue. */
+async function pendingAmong(tableName: string, ids: string[]): Promise<Set<string>> {
+  const entries = await db.syncQueue.where('id').anyOf(ids).toArray()
+  return new Set(entries.filter((e) => tableFor(e.entityType) === tableName).map((e) => e.id))
+}
+
+/**
+ * Store one chunk of pulled rows. The queue is checked in the same transaction,
+ * so an edit made while the pull is being written is never overwritten; a local
+ * copy newer than the pulled row (saved online mid-pull) is kept too.
+ */
+async function putChunk(tableName: string, rows: any[]) {
+  const table = db.table(tableName)
+  await db.transaction('rw', table, db.syncQueue, async () => {
+    const ids = rows.map((r) => r.id)
+    const pending = await pendingAmong(tableName, ids)
+    const local = await table.bulkGet(ids)
+    const fresh = rows.filter(
+      (row, i) =>
+        !pending.has(row.id) && !(Date.parse(local[i]?.updated_at) > Date.parse(row.updated_at))
+    )
+    if (fresh.length) await table.bulkPut(fresh)
+  })
+}
+
+/** Delete one chunk of local rows, keeping any that have unsent changes by now. */
+async function deleteChunk(tableName: string, ids: string[]) {
+  const table = db.table(tableName)
+  await db.transaction('rw', table, db.syncQueue, async () => {
+    const pending = await pendingAmong(tableName, ids)
+    const gone = pending.size ? ids.filter((id) => !pending.has(id)) : ids
+    if (gone.length) await table.bulkDelete(gone)
+  })
+}
+
+/**
+ * Remove local rows older than the pull window (milk history): the server only
+ * sends recent rows, older history stays online-only. Runs on every pull, so
+ * rows cached by history screens do not pile up again.
+ */
+async function pruneOutsideWindow(tableName: string, window: PullWindow) {
+  const ids = (await db
+    .table(tableName)
+    .where(window.column)
+    .below(window.from)
+    .primaryKeys()) as string[]
+  await inChunks(ids, (chunk) => deleteChunk(tableName, chunk))
+}
 
 /**
  * After a full pull, remove local rows the server no longer has (deleted
  * elsewhere while this phone was away) — except rows with unsent local changes.
- * With a window (milk history), rows older than the window are pruned too: the
- * server sent only recent rows, and older history stays online-only.
+ * Walks the table a page at a time so no read transaction stays open for long.
  */
-async function reconcileTable(
-  tableName,
-  records,
-  pendingIds: Set<string>,
-  snapshotAt: string,
-  window?: PullWindow
-) {
+async function reconcileTable(tableName: string, records: any[], snapshotAt: string) {
   const table = db.table(tableName)
   const serverIds = new Set(records.map((r) => r.id))
   const snapshotMs = Date.parse(snapshotAt)
   const stale: string[] = []
-  // Cursor walk: only ids are kept, the table is never loaded into one array
-  await table.each((row) => {
-    if (pendingIds.has(row.id) || serverIds.has(row.id)) return
-    const outsideWindow = !!window && String(row[window.column] ?? '').slice(0, 10) < window.from
-    // Saved online after the server took its snapshot — not deleted, just newer
-    const newerThanSnapshot = Date.parse(row.updated_at) >= snapshotMs
-    if (outsideWindow || !newerThanSnapshot) stale.push(row.id)
-  })
-  await inChunks(stale, (chunk) => table.bulkDelete(chunk))
+  let lastId: string | undefined
+  for (;;) {
+    const page = await (
+      lastId === undefined ? table.orderBy(':id') : table.where(':id').above(lastId)
+    )
+      .limit(PULL_CHUNK_SIZE)
+      .toArray()
+    if (!page.length) break
+    lastId = page[page.length - 1].id
+    for (const row of page) {
+      // Saved online after the server took its snapshot — not deleted, just newer
+      if (!serverIds.has(row.id) && !(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
+    }
+  }
+  await inChunks(stale, (chunk) => deleteChunk(tableName, chunk))
 }
 
 async function pullChanges(fullPull = false) {
@@ -391,23 +428,16 @@ async function pullChanges(fullPull = false) {
     const { data } = await api.get('/sync/pull', { params })
     const isFull = !!params.full || data.fullPull === true
 
-    const pending = await pendingIdsByTable()
     for (const tableName of PULL_TABLES) {
       const records = data[tableName]
       // Entities the user may not read are omitted entirely — leave those tables alone
       if (!Array.isArray(records)) continue
-      const pendingIds = pending.get(tableName) || new Set<string>()
+      const window: PullWindow | undefined = data.windows?.[tableName]
+      if (window) await pruneOutsideWindow(tableName, window)
       if (isFull) {
-        await reconcileTable(
-          tableName,
-          records,
-          pendingIds,
-          data.syncedAt || new Date().toISOString(),
-          data.windows?.[tableName]
-        )
+        await reconcileTable(tableName, records, data.syncedAt || new Date().toISOString())
       }
-      const fresh = records.filter((r) => !pendingIds.has(r.id))
-      await inChunks(fresh, (chunk) => db.table(tableName).bulkPut(chunk))
+      await inChunks(records, (chunk) => putChunk(tableName, chunk))
     }
 
     // Deletions made elsewhere since the last pull

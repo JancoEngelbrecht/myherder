@@ -73,7 +73,7 @@ Default flow (project build process): a fresh session checks this plan against t
 | ----------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Fix approach                                                | A (chunked writes) + B (milk window)                | A removes the blank screen; B stops the data growing with farm age                                                             |
 | Window length                                               | 90 days of `recording_date`                         | Covers withdrawal checks and recent history; matches tombstone retention. Change only `MILK_PULL_WINDOW_DAYS` if the user asks |
-| Window on incremental pulls?                                | No: incremental pulls stay `updated_at > since`     | They are small; an edit to an old record arriving is harmless and is pruned on the next full pull                              |
+| Window on incremental pulls?                                | Yes (changed in review round 1)                     | Otherwise a phone that only does incremental pulls never prunes, and history screens refill the table                          |
 | Other tables windowed?                                      | No                                                  | Animals/health/breeding/treatments are small; breeding and treatments are needed in full for withdrawal and due dates          |
 | Chunk size                                                  | 2000 rows, one transaction each                     | ~2 s per chunk on desktop at the measured rate; bounds the reload wait                                                         |
 | Make start-up not wait for IndexedDB (timeout on `initDb`)? | No                                                  | Hides the symptom and starts the app without its cache                                                                         |
@@ -95,7 +95,7 @@ The full-pull response gains one field; nothing else changes:
   "windows": { "milkRecords": { "column": "recording_date", "from": "YYYY-MM-DD" } },
   // ...all existing fields unchanged
 }
-// Incremental pulls: "windows": {}   (the key is always present)
+// Every pull (full and incremental) applies and reports the window (review round 1)
 ```
 
 - `from` = server UTC date minus 90 days (`YYYY-MM-DD`). Records with `recording_date >= from` are included.
