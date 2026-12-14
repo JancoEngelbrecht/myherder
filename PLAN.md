@@ -948,6 +948,22 @@ Post-audit fixes organized by priority level.
 
 ---
 
+### Phase 19: Remember Me ("Stay logged in") — COMPLETE
+
+**Goal:** Optional "Stay logged in" checkbox on login (admin password + worker PIN) issuing a 90-day JWT, ported from MyCultivar.
+
+> Sub-plan: [plans/remember-me.md](plans/remember-me.md) (COMPLETE)
+
+| Phase | Scope                                                                                         |
+| ----- | --------------------------------------------------------------------------------------------- |
+| 19.1  | `remember_me` on login + login-pin, preserved by refresh + switch-farm; checkbox; i18n; tests |
+| 19.2  | Silent daily renewal in `hydrate()` for remember-me sessions                                  |
+| 19.3  | Docs (CLAUDE.md, MEMORY.md), full test suites, rebuild client/dist                            |
+
+**Deliverable:** Farmers who tick "Stay logged in" stay logged in as long as they open the app at least once every 90 days; revocation still works.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |
