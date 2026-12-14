@@ -1,5 +1,7 @@
 # Pipeline Improvements — Port from myLand
 
+> **Superseded (2026-12-14):** the `controllerchange` auto-reload and main.js polling below were replaced by prompt-mode updates — see `client/src/composables/useAppUpdate.ts`.
+
 > Ported from myLand (c:\projects\mycultivar). Reference implementations there.
 
 ## Scope

@@ -5,6 +5,9 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 /** How often to ask the server for a new version while the tab is visible. */
 export const UPDATE_CHECK_INTERVAL_MS = 60 * 1000
 
+/** If the update has not reloaded the page by then, allow another attempt. */
+export const APPLY_RETRY_MS = 10 * 1000
+
 /**
  * Checks for a new app version every minute, but only while the tab is visible,
  * and once right away when the tab comes back into view.
@@ -46,7 +49,7 @@ export function pollForUpdates(registration: ServiceWorkerRegistration): () => v
  * Applying it makes the waiting service worker take over; vite-plugin-pwa then
  * reloads the page once.
  *
- * Call once, from App.vue.
+ * Used once, by UpdateBanner (always mounted in App.vue).
  */
 export function useAppUpdate() {
   const route = useRoute()
@@ -64,6 +67,12 @@ export function useAppUpdate() {
   function applyUpdate() {
     if (applying || !needRefresh.value) return
     applying = true
+    // The plugin reloads once the new worker takes over. If no worker was
+    // waiting (e.g. a newer deploy replaced it), nothing happens — so allow
+    // another attempt instead of leaving Update dead until a manual reload.
+    setTimeout(() => {
+      applying = false
+    }, APPLY_RETRY_MS)
     updateServiceWorker(true).catch(() => {
       applying = false
     })
@@ -71,8 +80,9 @@ export function useAppUpdate() {
 
   const onFormScreen = computed(() => !!route.meta.form)
 
-  const removeAfterEach = router.afterEach((to, _from, failure) => {
-    if (failure || to.meta.form) return
+  const removeAfterEach = router.afterEach((to, from, failure) => {
+    // Same screen with a new query/hash (filters, tabs) is not "moving on"
+    if (failure || to.meta.form || to.path === from.path) return
     applyUpdate()
   })
 

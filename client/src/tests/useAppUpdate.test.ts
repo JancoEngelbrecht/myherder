@@ -16,7 +16,12 @@ vi.mock('virtual:pwa-register/vue', () => ({
   },
 }))
 
-import { useAppUpdate, pollForUpdates, UPDATE_CHECK_INTERVAL_MS } from '../composables/useAppUpdate'
+import {
+  useAppUpdate,
+  pollForUpdates,
+  UPDATE_CHECK_INTERVAL_MS,
+  APPLY_RETRY_MS,
+} from '../composables/useAppUpdate'
 import UpdateBanner from '../components/molecules/UpdateBanner.vue'
 import appRouter from '../router/index'
 
@@ -104,6 +109,23 @@ describe('useAppUpdate — applying on navigation', () => {
     needRefresh.value = true
     await router.push('/animals')
     expect(updateServiceWorker).not.toHaveBeenCalled()
+  })
+
+  it('does not apply on a query-only change of the same screen', async () => {
+    const { router } = await mountWith(Harness, '/animals')
+    needRefresh.value = true
+    await router.push('/animals?status=dry')
+    expect(updateServiceWorker).not.toHaveBeenCalled()
+  })
+
+  it('allows another attempt if the first did not reload the page', async () => {
+    vi.useFakeTimers()
+    const { router } = await mountWith(Harness, '/')
+    needRefresh.value = true
+    await router.push('/animals')
+    vi.advanceTimersByTime(APPLY_RETRY_MS)
+    await router.push('/')
+    expect(updateServiceWorker).toHaveBeenCalledTimes(2)
   })
 
   it('stops listening once unmounted', async () => {

@@ -1,12 +1,15 @@
 <template>
-  <div v-if="needRefresh" class="app-banner banner-update" role="status">
-    <template v-if="onFormScreen">{{ t('sync.updateAfterForm') }}</template>
-    <template v-else>
-      {{ t('sync.updateAvailable') }}
-      <button type="button" class="update-btn" @click="applyUpdate">
-        {{ t('sync.updateBtn') }}
-      </button>
-    </template>
+  <!-- Live region stays mounted so screen readers announce the banner appearing -->
+  <div role="status" aria-live="polite">
+    <div v-if="needRefresh" class="app-banner banner-update">
+      <template v-if="onFormScreen">{{ t('sync.updateAfterForm') }}</template>
+      <template v-else>
+        {{ t('sync.updateAvailable') }}
+        <button type="button" class="update-btn" @click="applyUpdate">
+          {{ t('sync.updateBtn') }}
+        </button>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -43,5 +46,10 @@ const { needRefresh, onFormScreen, applyUpdate } = useAppUpdate()
 
 .update-btn:hover {
   background: rgba(255, 255, 255, 0.15);
+}
+
+.update-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
 }
 </style>
