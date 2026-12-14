@@ -6,7 +6,7 @@
       <section class="section">
         <h2 class="section-label">{{ t('settings.adminTools') }}</h2>
         <div class="settings-list">
-          <RouterLink data-tour="settings-users" to="/admin/users" class="settings-item">
+          <RouterLink to="/admin/users" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="users" :size="20" :stroke-width="1.5" />
             </span>
@@ -19,12 +19,7 @@
             </span>
           </RouterLink>
 
-          <RouterLink
-            v-if="flags.treatments"
-            data-tour="settings-types"
-            to="/admin/medications"
-            class="settings-item"
-          >
+          <RouterLink v-if="flags.treatments" to="/admin/medications" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="pill" :size="20" :stroke-width="1.5" />
             </span>
@@ -76,7 +71,7 @@
             </span>
           </RouterLink>
 
-          <RouterLink data-tour="settings-audit" to="/admin/audit-log" class="settings-item">
+          <RouterLink to="/admin/audit-log" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="clipboard-list" :size="20" :stroke-width="1.5" />
             </span>
@@ -89,7 +84,7 @@
             </span>
           </RouterLink>
 
-          <RouterLink data-tour="settings-reports" to="/admin/reports" class="settings-item">
+          <RouterLink to="/admin/reports" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="file-text" :size="20" :stroke-width="1.5" />
             </span>
@@ -158,7 +153,7 @@
         <p v-if="settingsSaved" class="saved-feedback">{{ t('settings.appSettingsSaved') }}</p>
       </section>
 
-      <section data-tour="settings-flags" class="section">
+      <section class="section">
         <h2 class="section-label">{{ t('featureFlags.sectionTitle') }}</h2>
         <p class="section-desc">{{ t('featureFlags.sectionDesc') }}</p>
         <div class="settings-list">
@@ -215,8 +210,6 @@
         </div>
       </section>
     </div>
-
-    <TourButton @start-tour="startTour" />
   </div>
 </template>
 
@@ -225,55 +218,15 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
-import TourButton from '../../components/atoms/TourButton.vue'
 import { initialSync, lastSyncTime as syncLastTime } from '../../services/syncManager'
 import { useFeatureFlagsStore } from '../../stores/featureFlags'
 import { useToast } from '../../composables/useToast'
-import { useTour } from '../../composables/useTour'
 import api from '../../services/api'
 
 const { t } = useI18n()
 const featureFlagsStore = useFeatureFlagsStore()
 const toast = useToast()
 const syncing = ref(false)
-
-const { startTour } = useTour('settings', () => [
-  {
-    element: '[data-tour="settings-users"]',
-    popover: {
-      title: t('tour.settings.users.title'),
-      description: t('tour.settings.users.desc'),
-    },
-  },
-  {
-    element: '[data-tour="settings-types"]',
-    popover: {
-      title: t('tour.settings.types.title'),
-      description: t('tour.settings.types.desc'),
-    },
-  },
-  {
-    element: '[data-tour="settings-flags"]',
-    popover: {
-      title: t('tour.settings.featureFlags.title'),
-      description: t('tour.settings.featureFlags.desc'),
-    },
-  },
-  {
-    element: '[data-tour="settings-reports"]',
-    popover: {
-      title: t('tour.settings.reports.title'),
-      description: t('tour.settings.reports.desc'),
-    },
-  },
-  {
-    element: '[data-tour="settings-audit"]',
-    popover: {
-      title: t('tour.settings.auditLog.title'),
-      description: t('tour.settings.auditLog.desc'),
-    },
-  },
-])
 
 // Data export
 const exporting = ref(false)
