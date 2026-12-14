@@ -2,7 +2,8 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { offlineCrud, toCode } from '../services/offlineCrud'
+import { offlineCrud } from '../services/offlineCrud'
+import { toCode } from '../utils/code'
 
 // Last-resort fallback for offline first-load before any DB fetch succeeds.
 const FALLBACK = [

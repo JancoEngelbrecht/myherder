@@ -55,7 +55,12 @@
             </div>
 
             <!-- Changes the server did not keep (edited elsewhere first / rejected) -->
-            <div v-if="syncStore.conflicts.length" class="section section-warning">
+            <div
+              v-if="syncStore.conflicts.length"
+              class="section section-warning"
+              role="status"
+              aria-live="polite"
+            >
               <h4 class="section-title">{{ t('sync.conflictsTitle') }}</h4>
               <p class="section-hint">{{ t('sync.conflictsHint') }}</p>
               <div v-for="item in syncStore.conflicts" :key="item.autoId" class="conflict-row">
@@ -63,14 +68,15 @@
                   <span class="failed-type">{{
                     t(`sync.entity.${item.entityType}`, item.entityType)
                   }}</span>
-                  <span class="conflict-reason">{{
-                    item.error || t('sync.conflictEditedElsewhere')
-                  }}</span>
+                  <span class="conflict-reason">{{ conflictReason(item) }}</span>
+                  <span v-if="entrySummary(item)" class="conflict-entry">
+                    {{ t('sync.yourEntry') }}: <span class="mono">{{ entrySummary(item) }}</span>
+                  </span>
                   <span class="conflict-time mono">{{ formatTime(item.at) }}</span>
                 </div>
                 <button
                   class="btn-sm-text btn-dismiss"
-                  :aria-label="t('sync.dismiss')"
+                  :aria-label="`${t('sync.dismiss')}: ${t(`sync.entity.${item.entityType}`, item.entityType)} ${entrySummary(item)}`"
                   @click="syncStore.dismissConflict(item.autoId)"
                 >
                   {{ t('sync.dismiss') }}
@@ -165,6 +171,29 @@ const statusText = computed(() => {
   if (s === 'pending') return t('sync.pendingCount', { count: syncStore.pendingCount })
   return t('sync.synced')
 })
+
+// Known server codes get a translated reason; anything else shows the server text
+const CONFLICT_REASON_KEYS: Record<string, string> = {
+  STALE: 'sync.conflictEditedElsewhere',
+  DUPLICATE: 'sync.conflictDuplicate',
+  DELETED: 'sync.conflictDeleted',
+}
+
+function conflictReason(item) {
+  const key = CONFLICT_REASON_KEYS[item.code]
+  if (key) return t(key)
+  return item.error || t('sync.conflictEditedElsewhere')
+}
+
+// The values the farmer entered (ids and timestamps left out), so they can re-enter them
+const HIDDEN_FIELD = /(^id$|_id$|_at$|^recorded_by$|^administered_by$|^reported_by$)/
+function entrySummary(item) {
+  return Object.entries(item.data || {})
+    .filter(([key, value]) => !HIDDEN_FIELD.test(key) && value !== null && value !== '')
+    .slice(0, 4)
+    .map(([, value]) => (typeof value === 'object' ? JSON.stringify(value) : String(value)))
+    .join(' · ')
+}
 
 function formatTime(iso) {
   if (!iso) return ''
@@ -336,6 +365,12 @@ async function handleClearFailed() {
 .conflict-reason {
   font-size: 0.75rem;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.conflict-entry {
+  font-size: 0.75rem;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 

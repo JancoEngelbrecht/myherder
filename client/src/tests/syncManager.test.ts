@@ -297,6 +297,97 @@ describe('syncManager — pushChanges', () => {
     expect(remaining[0].pushingSince).toBeTruthy()
   })
 
+  it('removes the local row of a create that clashed with an existing record', async () => {
+    // Offline milk for a cow/session/day another phone already recorded
+    await db.milkRecords.put({ id: 'local-a', animal_id: 'cow-1', litres: 12 })
+    await enqueue('milkRecords', 'create', 'local-a', { id: 'local-a', litres: 12 })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 'local-a',
+            entityType: 'milkRecords',
+            status: 'conflict',
+            code: 'DUPLICATE',
+            serverData: { id: 'server-b', animal_id: 'cow-1', litres: 9 },
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    expect(await db.milkRecords.get('local-a')).toBeUndefined()
+    expect((await db.milkRecords.get('server-b')).litres).toBe(9)
+    expect(conflicts.value[0]).toMatchObject({ code: 'DUPLICATE' })
+  })
+
+  it('merges the server row over the local one (keeps offline display fields)', async () => {
+    await db.treatments.put({ id: 't-1', medication_name: 'Penicillin', tag_number: 'T1' })
+    await enqueue('treatments', 'create', 't-1', { id: 't-1' })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 't-1',
+            entityType: 'treatments',
+            status: 'applied',
+            serverData: { id: 't-1', withdrawal_end_milk: 'W', updated_at: 'S1' },
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    expect(await db.treatments.get('t-1')).toMatchObject({
+      medication_name: 'Penicillin',
+      tag_number: 'T1',
+      withdrawal_end_milk: 'W',
+    })
+  })
+
+  it('rebases an edit made during the push onto the version just saved', async () => {
+    await enqueue('animals', 'update', 'cow-1', { name: 'B' }, { baseUpdatedAt: 'T1' })
+    // The farmer edits again while the first update is on its way
+    api.post.mockImplementation(async () => {
+      await enqueue('animals', 'update', 'cow-1', { name: 'C' }, { baseUpdatedAt: 'T1' })
+      return {
+        data: {
+          results: [
+            {
+              id: 'cow-1',
+              entityType: 'animals',
+              status: 'applied',
+              serverData: { id: 'cow-1', name: 'B', updated_at: 'T2' },
+            },
+          ],
+        },
+      }
+    })
+
+    await pushChanges()
+
+    const [next] = await db.syncQueue.toArray()
+    expect(next).toMatchObject({ data: { name: 'C' }, baseUpdatedAt: 'T2' })
+  })
+
+  it.each([401, 429, 503])(
+    'keeps entries untouched when the push fails with %s',
+    async (status) => {
+      await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+      const err = Object.assign(new Error('nope'), { response: { status, data: {} } })
+      api.post.mockRejectedValue(err)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      await pushChanges()
+
+      const [entry] = await db.syncQueue.toArray()
+      expect(entry.attempts).toBe(0)
+      expect(entry.pushingSince).toBeUndefined()
+    }
+  )
+
   it('does not call API when queue is empty', async () => {
     await pushChanges()
     expect(api.post).not.toHaveBeenCalled()
@@ -482,18 +573,18 @@ describe('syncManager — pushChanges', () => {
     expect(isOnline.value).toBe(false)
   })
 
-  it('increments attempts for non-offline errors', async () => {
+  it('increments attempts when the server rejects the push as malformed (400)', async () => {
     await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
 
-    const err = new Error('Server Error')
-    ;(err as any).response = { status: 500, data: {} }
+    const err = new Error('Bad push')
+    ;(err as any).response = { status: 400, data: {} }
     api.post.mockRejectedValue(err)
 
     await pushChanges()
 
     const entries = await db.syncQueue.toArray()
     expect(entries[0].attempts).toBe(1)
-    expect(entries[0].lastError).toBe('Server Error')
+    expect(entries[0].lastError).toBe('Bad push')
   })
 })
 
@@ -589,6 +680,19 @@ describe('syncManager — pullChanges', () => {
 
     expect(await db.animals.get('cow-keep')).toBeTruthy()
     expect(await db.animals.get('cow-gone')).toBeUndefined()
+    expect(await db.animals.get('cow-new')).toBeTruthy()
+  })
+
+  it('full pull keeps rows saved after the server snapshot', async () => {
+    await db.animals.put({
+      id: 'cow-new',
+      name: 'Saved online just now',
+      updated_at: '2026-01-01T12:00:30Z',
+    })
+    api.get.mockResolvedValue({ data: { animals: [], syncedAt: '2026-01-01T12:00:00Z' } })
+
+    await pullChanges(true)
+
     expect(await db.animals.get('cow-new')).toBeTruthy()
   })
 

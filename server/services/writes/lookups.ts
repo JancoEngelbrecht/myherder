@@ -57,6 +57,10 @@ export async function findExistingForCreate(
   const existing = await ctx.trx(table).where({ id }).first()
   if (!existing) return undefined
   if (existing.farm_id !== ctx.farmId) throw new DomainError(409, 'Id already in use')
+  // A retried create for a record deleted meanwhile must not report success
+  if (existing.deleted_at) {
+    throw new DomainError(409, 'This record was deleted', { code: 'DELETED' })
+  }
   if (ownerField) {
     assertOwnerOrAdmin(ctx, existing, ownerField, 'Cannot access records owned by another user')
   }

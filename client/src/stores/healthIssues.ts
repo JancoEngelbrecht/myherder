@@ -66,7 +66,7 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     const issue = queued
       ? { ...payload, status: payload.status || 'open', created_at: now, updated_at: now }
       : result
-    await db.healthIssues.put(issue).catch(() => {})
+    await db.healthIssues.put(issue)
     issues.value.unshift(issue)
     return issue
   }
@@ -81,8 +81,13 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
       baseUpdatedAt: existing?.updated_at ?? null,
       request: async () => (await api.patch(`/health-issues/${id}/status`, { status })).data,
     })
-    const issue = queued ? { ...existing, id, status } : result
-    await db.healthIssues.put(issue)
+    // Offline with no cached copy: keep the change queued, but don't store a
+    // half row ({ id, status }) that lists would render as an empty issue
+    const inList = issues.value.find((i) => i.id === id)
+    // Plain copy: a reactive list item can't be stored in IndexedDB
+    const cached = existing ?? (inList ? JSON.parse(JSON.stringify(inList)) : null)
+    const issue = queued ? { ...cached, id, status } : result
+    if (!queued || cached) await db.healthIssues.put(issue)
     const idx = issues.value.findIndex((i) => i.id === id)
     if (idx >= 0) issues.value[idx] = issue
     return issue

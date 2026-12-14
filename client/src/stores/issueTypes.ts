@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { offlineCrud, toCode } from '../services/offlineCrud'
+import { offlineCrud } from '../services/offlineCrud'
+import { toCode } from '../utils/code'
 
 export const useIssueTypesStore = defineStore('issueTypes', () => {
   const issueTypes = ref<any[]>([])

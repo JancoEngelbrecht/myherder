@@ -14,6 +14,14 @@ const { decodeJson } = require('./writes/jsonColumns')
 /** Tombstones (and sync_log) older than this are trimmed; older `since` → full pull. */
 const SYNC_RETENTION_MS = 90 * 86400 * 1000
 
+/**
+ * `syncedAt` (the phone's next `since`) is taken before the queries and moved
+ * back by this much: a row stamped with updated_at just before the pull but
+ * committed after its SELECT would otherwise never be pulled. Re-pulling a few
+ * rows twice is harmless (upsert by id).
+ */
+const PULL_OVERLAP_MS = 60 * 1000
+
 interface SyncUser {
   id: string
   role: 'admin' | 'worker' | 'super_admin'
@@ -119,6 +127,7 @@ async function pullData(
   user: SyncUser
 ): Promise<Record<string, unknown>> {
   // A phone that has been away longer than tombstones are kept must start over
+  const syncedAt = new Date(Date.now() - PULL_OVERLAP_MS).toISOString()
   const tooOld = since && Date.now() - new Date(since).getTime() > SYNC_RETENTION_MS
   const incremental = !full && !!since && !tooOld
 
@@ -188,7 +197,7 @@ async function pullData(
     farmSpecies,
     deleted,
     fullPull: !incremental,
-    syncedAt: new Date().toISOString(),
+    syncedAt,
   }
 }
 

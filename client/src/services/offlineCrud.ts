@@ -83,12 +83,3 @@ export function offlineCrud({ entityType, endpoint, list, localExtras }: Offline
 
   return { create, update, remove }
 }
-
-/** Same slug rule as the server's toCode() — for offline-created types only. */
-export function toCode(name: string): string {
-  return String(name || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 50)
-}

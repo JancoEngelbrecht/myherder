@@ -237,8 +237,13 @@ describe('POST /api/sync/push', () => {
         ],
       })
 
-    // Joi rejects invalid entityType at validation level
-    expect(res.status).toBe(400)
+    // Rejected per item, so one bad entry never blocks the rest of the batch
+    expect(res.status).toBe(200)
+    expect(res.body.results[0]).toMatchObject({
+      status: 'error',
+      code: 'INVALID_CHANGE',
+      retryable: false,
+    })
   })
 
   it('accepts legacy entityType "cows" for backward compatibility', async () => {

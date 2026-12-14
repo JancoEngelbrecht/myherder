@@ -152,17 +152,47 @@ function alreadyApplied(data, serverData) {
   )
 }
 
+/**
+ * Store the server's copy over the local row. Merged, not replaced: offline
+ * rows carry display fields the bare server row lacks (e.g. a treatment's
+ * medication_name / tag_number); the next pull refreshes them anyway.
+ */
+async function putServerRow(table, serverData) {
+  const local = await table.get(serverData.id)
+  await table.put(local ? { ...local, ...serverData } : serverData)
+}
+
+/**
+ * Edits queued while this entry was in flight were based on the copy before
+ * it. Move their clash base to the version the server just saved, so the
+ * farmer's second edit is not rejected as a clash with their own first edit.
+ */
+async function rebasePending(entry, serverData) {
+  if (!serverData?.updated_at) return
+  await db.syncQueue
+    .where({ entityType: entry.entityType, id: entry.id })
+    .filter((e) => e.autoId !== entry.autoId && e.action === 'update')
+    .modify({ baseUpdatedAt: serverData.updated_at })
+}
+
 async function applyResult(entry, result) {
   const table = db.table(tableFor(entry.entityType))
   if (result.status === 'applied') {
     if (entry.action === 'delete') await table.delete(entry.id)
-    else if (result.serverData) await table.put(result.serverData)
+    else if (result.serverData) await putServerRow(table, result.serverData)
     await dequeue(entry.autoId)
+    await rebasePending(entry, result.serverData)
     return
   }
   if (result.status === 'conflict') {
+    // A create that clashed with an existing record (e.g. the same cow/session/
+    // day milk recorded on another phone) leaves its own local row behind
+    if (entry.action === 'create' && result.serverData?.id !== entry.id) {
+      await table.delete(entry.id)
+    }
     if (result.serverData) await table.put(result.serverData)
     await dequeue(entry.autoId)
+    await rebasePending(entry, result.serverData)
     // A retry of a change the server already applied (e.g. a timed-out request)
     // is not a real clash — only record it when the farmer's values were not kept.
     if (!alreadyApplied(entry.data, result.serverData)) {
@@ -173,6 +203,7 @@ async function applyResult(entry, result) {
         data: entry.data,
         serverData: result.serverData || null,
         error: result.error || null,
+        code: result.code || null,
         at: new Date().toISOString(),
       })
     }
@@ -184,6 +215,15 @@ async function applyResult(entry, result) {
     attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
     lastError: result.error || 'Unknown error',
   })
+}
+
+/**
+ * Only a push the server rejected as malformed counts against the entries.
+ * 401 (login expired), 429 (rate limit) and 5xx say nothing about the data.
+ */
+function isBatchFault(err) {
+  const status = err?.response?.status
+  return status === undefined || (status >= 400 && status < 500 && status !== 401 && status !== 429)
 }
 
 async function pushChanges() {
@@ -220,6 +260,10 @@ async function pushChanges() {
   } catch (err) {
     if (isOfflineError(err)) {
       isOnline.value = false
+    } else if (!isBatchFault(err)) {
+      // Not about these entries (expired login, rate limit, server down):
+      // keep them queued untouched; the next sync retries
+      console.warn('[sync] push deferred:', err.response?.status ?? err.message)
     } else {
       for (const entry of batch) {
         await db.syncQueue.update(entry.autoId, {
@@ -270,11 +314,14 @@ async function pendingIdsByTable(): Promise<Map<string, Set<string>>> {
  * After a full pull, remove local rows the server no longer has (deleted
  * elsewhere while this phone was away) — except rows with unsent local changes.
  */
-async function reconcileTable(tableName, records, pendingIds: Set<string>) {
+async function reconcileTable(tableName, records, pendingIds: Set<string>, snapshotAt: string) {
   const table = db.table(tableName)
   const serverIds = new Set(records.map((r) => r.id))
-  const localIds = (await table.toCollection().primaryKeys()) as string[]
-  const stale = localIds.filter((id) => !serverIds.has(id) && !pendingIds.has(id))
+  const stale = (await table.toArray())
+    .filter((row) => !serverIds.has(row.id) && !pendingIds.has(row.id))
+    // Saved online after the server took its snapshot — not deleted, just newer
+    .filter((row) => !(Date.parse(row.updated_at) >= Date.parse(snapshotAt)))
+    .map((row) => row.id)
   if (stale.length) await table.bulkDelete(stale)
 }
 
@@ -301,7 +348,14 @@ async function pullChanges(fullPull = false) {
       // Entities the user may not read are omitted entirely — leave those tables alone
       if (!Array.isArray(records)) continue
       const pendingIds = pending.get(tableName) || new Set<string>()
-      if (isFull) await reconcileTable(tableName, records, pendingIds)
+      if (isFull) {
+        await reconcileTable(
+          tableName,
+          records,
+          pendingIds,
+          data.syncedAt || new Date().toISOString()
+        )
+      }
       const fresh = records.filter((r) => !pendingIds.has(r.id))
       if (fresh.length) await db.table(tableName).bulkPut(fresh)
     }
@@ -489,6 +543,7 @@ export {
   dismissConflict,
   clearConflicts,
   MAX_ATTEMPTS,
+  IN_FLIGHT_STALE_MS,
 
   // Sync operations
   pushChanges,

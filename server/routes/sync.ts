@@ -5,6 +5,7 @@ const authenticate = require('../middleware/auth')
 const tenantScope = require('../middleware/tenantScope')
 const db = require('../config/database')
 const { processChange, pullData, logSync } = require('../services/syncService')
+const { PUSH_ENTITIES } = require('../services/writes')
 const { joiMsg, validateBody, validateQuery } = require('../helpers/constants')
 
 const router = express.Router()
@@ -17,36 +18,25 @@ const syncPushLimiter = rateLimit({
 
 // ── Validation ──────────────────────────────────────────────────
 
+// One change. Validated per item (not as part of the batch) so a single bad
+// entry becomes an error result for itself instead of a 400 for the whole push.
+const changeSchema = Joi.object({
+  // Every registered write service, plus the legacy `cows` alias
+  entityType: Joi.string()
+    .valid(...Object.keys(PUSH_ENTITIES))
+    .required(),
+  action: Joi.string().valid('create', 'update', 'delete').required(),
+  id: Joi.string().uuid().required(),
+  data: Joi.object().allow(null),
+  // Server updated_at the phone last saw (clash detection); absent for offline-created records
+  baseUpdatedAt: Joi.string().isoDate().allow(null),
+  // Legacy phone clock timestamp — accepted but no longer used for conflict resolution
+  updatedAt: Joi.string().isoDate().allow(null),
+})
+
 const pushSchema = Joi.object({
   deviceId: Joi.string().uuid().required(),
-  changes: Joi.array()
-    .items(
-      Joi.object({
-        entityType: Joi.string()
-          .valid(
-            'animals',
-            'cows', // backward compat alias — accept for 1 release cycle
-            'medications',
-            'treatments',
-            'healthIssues',
-            'milkRecords',
-            'breedingEvents',
-            'breedTypes',
-            'issueTypes'
-          )
-          .required(),
-        action: Joi.string().valid('create', 'update', 'delete').required(),
-        id: Joi.string().uuid().required(),
-        data: Joi.object().allow(null),
-        // Server updated_at the phone last saw (clash detection); absent for offline-created records
-        baseUpdatedAt: Joi.string().isoDate().allow(null),
-        // Legacy phone clock timestamp — accepted but no longer used for conflict resolution
-        updatedAt: Joi.string().isoDate().allow(null),
-      })
-    )
-    .min(1)
-    .max(100)
-    .required(),
+  changes: Joi.array().items(Joi.object().unknown(true)).min(1).max(100).required(),
 })
 
 const pullQuerySchema = Joi.object({
@@ -74,7 +64,21 @@ router.post('/push', syncPushLimiter, authenticate, tenantScope, async (req, res
     // transaction: a failed item rolls back only itself (partial success is by design).
     const results = await db.transaction(async (trx) => {
       const batchResults = []
-      for (const change of changes) {
+      for (const raw of changes) {
+        const { error: changeError, value: change } = changeSchema.validate(raw, {
+          stripUnknown: true,
+        })
+        if (changeError) {
+          batchResults.push({
+            id: raw.id,
+            entityType: raw.entityType,
+            status: 'error',
+            error: joiMsg(changeError),
+            code: 'INVALID_CHANGE',
+            retryable: false,
+          })
+          continue
+        }
         batchResults.push(await processChange(change, req.user, req.farmId, trx))
       }
       return batchResults

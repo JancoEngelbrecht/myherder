@@ -45,7 +45,14 @@ async function runBackgroundSync() {
 async function pushPendingChanges() {
   // Open IndexedDB directly (Dexie is not available in SW context)
   const db = await idbOpen(currentDbName)
+  try {
+    await pushWith(db)
+  } finally {
+    db.close()
+  }
+}
 
+async function pushWith(db) {
   const readTx = db.transaction(['syncMeta', 'auth'], 'readonly')
   const deviceId = (await idbGet(readTx.objectStore('syncMeta'), 'deviceId'))?.value
   const session = await idbGet(readTx.objectStore('auth'), 'session')
@@ -85,7 +92,9 @@ async function pushPendingChanges() {
       }),
     })
     if (resp.ok) results = (await resp.json()).results || []
-    else failure = `Push failed (${resp.status})`
+    // Only a push rejected as malformed counts against the entries; 401 (login
+    // expired), 429 (rate limit) and 5xx leave them queued untouched
+    else if (isBatchFault(resp.status)) failure = `Push failed (${resp.status})`
   } catch {
     // Network error — entries stay queued unchanged for the next sync
   }
@@ -99,24 +108,33 @@ async function pushPendingChanges() {
     'readwrite'
   )
   const store = tx.objectStore('syncQueue')
-  batch.forEach((entry, i) => {
+  const queued = await idbGetAll(store)
+  for (const [i, entry] of batch.entries()) {
     const base = { ...entry }
     delete base.pushingSince
     const result = results?.[i]
     if (!result) {
-      // No answer for this entry: release it; count a server error as an attempt
+      // No answer for this entry: release it; count a rejected push as an attempt
       store.put(failure ? { ...base, attempts: entry.attempts + 1, lastError: failure } : base)
-      return
+      continue
     }
     const tableName = tableFor(entry.entityType)
     const table = tables.includes(tableName) ? tx.objectStore(tableName) : null
     if (result.status === 'applied') {
       if (entry.action === 'delete') table?.delete(entry.id)
-      else if (result.serverData) table?.put(result.serverData)
+      else if (result.serverData && table) {
+        // Merge: offline rows carry display fields the bare server row lacks
+        const local = await idbGet(table, result.serverData.id)
+        table.put(local ? { ...local, ...result.serverData } : result.serverData)
+      }
       store.delete(entry.autoId)
+      rebasePending(store, queued, entry, result.serverData)
     } else if (result.status === 'conflict') {
+      // A clashing create leaves its own local row behind — remove it
+      if (entry.action === 'create' && result.serverData?.id !== entry.id) table?.delete(entry.id)
       if (result.serverData) table?.put(result.serverData)
       store.delete(entry.autoId)
+      rebasePending(store, queued, entry, result.serverData)
       if (hasConflicts && !alreadyApplied(entry.data, result.serverData)) {
         tx.objectStore('syncConflicts').add({
           entityType: entry.entityType,
@@ -125,6 +143,7 @@ async function pushPendingChanges() {
           data: entry.data,
           serverData: result.serverData || null,
           error: result.error || null,
+          code: result.code || null,
           at: new Date().toISOString(),
         })
       }
@@ -135,8 +154,27 @@ async function pushPendingChanges() {
         lastError: result.error || 'Unknown error',
       })
     }
-  })
+  }
   await idbDone(tx)
+}
+
+function isBatchFault(status) {
+  return status >= 400 && status < 500 && status !== 401 && status !== 429
+}
+
+/** Later edits of the same record were based on the old copy — move their clash base. */
+function rebasePending(store, queued, entry, serverData) {
+  if (!serverData?.updated_at) return
+  for (const e of queued) {
+    if (
+      e.autoId !== entry.autoId &&
+      e.entityType === entry.entityType &&
+      e.id === entry.id &&
+      e.action === 'update'
+    ) {
+      store.put({ ...e, baseUpdatedAt: serverData.updated_at })
+    }
+  }
 }
 
 /** True when the server copy already holds every value this change sent. */
