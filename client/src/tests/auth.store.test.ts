@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { useAuthStore } from '../stores/auth'
 import _api from '../services/api'
+import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
 
 const api = _api as unknown as MockedApi
@@ -172,6 +174,141 @@ describe('useAuthStore', () => {
     it('loginPin omits remember_me by default', async () => {
       await useAuthStore().loginPin('sipho', '1234', 'FARM')
       expect(api.post.mock.calls[0][1]).not.toHaveProperty('remember_me')
+    })
+  })
+
+  describe('hydrate silent renewal', () => {
+    const DAY_SEC = 86_400
+    const nowSec = () => Math.floor(Date.now() / 1000)
+
+    // Remember-me token issued 2 days ago: older than the daily renewal age, far from expiry
+    const staleRememberClaims = () => ({
+      remember_me: true,
+      iat: nowSec() - 2 * DAY_SEC,
+      exp: nowSec() + 88 * DAY_SEC,
+    })
+
+    function makeJwt(claims: Record<string, unknown>): string {
+      const payload = { id: 'u1', username: 'admin', role: 'admin', permissions: [], ...claims }
+      return `h.${btoa(JSON.stringify(payload))}.s`
+    }
+
+    async function hydrateWith(claims: Record<string, unknown>) {
+      const jwt = makeJwt(claims)
+      localStorage.setItem('auth_token', jwt)
+      const store = useAuthStore()
+      await store.hydrate()
+      await flushPromises()
+      return { store, jwt }
+    }
+
+    const refreshCalls = () => api.post.mock.calls.filter((call) => call[0] === '/auth/refresh')
+
+    beforeEach(() => {
+      api.post.mockReset()
+      api.post.mockResolvedValue({ data: { token: 'new.tok.en', user: { role: 'admin' } } })
+      vi.mocked(db.auth.put).mockClear()
+    })
+
+    it('refreshes a remember-me token older than a day', async () => {
+      const { store } = await hydrateWith(staleRememberClaims())
+
+      expect(refreshCalls()).toHaveLength(1)
+      expect(store.token).toBe('new.tok.en')
+    })
+
+    it('does not refresh a remember-me token issued an hour ago', async () => {
+      const { store } = await hydrateWith({
+        remember_me: true,
+        iat: nowSec() - 3600,
+        exp: nowSec() + 89 * DAY_SEC,
+      })
+
+      expect(store.isAuthenticated).toBe(true)
+      expect(refreshCalls()).toHaveLength(0)
+    })
+
+    it('does not refresh an old non-remember token that is far from expiry', async () => {
+      const { store } = await hydrateWith({
+        iat: nowSec() - 2 * DAY_SEC,
+        exp: nowSec() + 5 * DAY_SEC,
+      })
+
+      expect(store.isAuthenticated).toBe(true)
+      expect(refreshCalls()).toHaveLength(0)
+    })
+
+    it('still refreshes any token within an hour of expiry', async () => {
+      await hydrateWith({ iat: nowSec() - DAY_SEC, exp: nowSec() + 30 * 60 })
+
+      expect(refreshCalls()).toHaveLength(1)
+    })
+
+    it('does not refresh a remember-me token without iat', async () => {
+      const { store } = await hydrateWith({ remember_me: true, exp: nowSec() + 90 * DAY_SEC })
+
+      expect(store.isAuthenticated).toBe(true)
+      expect(refreshCalls()).toHaveLength(0)
+    })
+
+    it('does not refresh a remember-me token with a future iat', async () => {
+      const { store } = await hydrateWith({
+        remember_me: true,
+        iat: nowSec() + 3600,
+        exp: nowSec() + 90 * DAY_SEC,
+      })
+
+      expect(store.isAuthenticated).toBe(true)
+      expect(refreshCalls()).toHaveLength(0)
+    })
+
+    it('keeps the session unchanged when the refresh fails offline', async () => {
+      api.post.mockRejectedValue(new Error('Network Error'))
+
+      const { store, jwt } = await hydrateWith(staleRememberClaims())
+
+      expect(refreshCalls()).toHaveLength(1)
+      expect(store.isAuthenticated).toBe(true)
+      expect(store.token).toBe(jwt)
+      expect(store.user.username).toBe('admin')
+      expect(localStorage.getItem('auth_token')).toBe(jwt)
+    })
+
+    it('stores the renewed token and user everywhere on success', async () => {
+      api.post.mockResolvedValue({
+        data: {
+          token: 'fresh.tok.en',
+          user: { role: 'admin', username: 'admin', full_name: 'New' },
+        },
+      })
+      const { store } = await hydrateWith(staleRememberClaims())
+
+      expect(store.token).toBe('fresh.tok.en')
+      expect(store.user.full_name).toBe('New')
+      expect(localStorage.getItem('auth_token')).toBe('fresh.tok.en')
+      expect(db.auth.put).toHaveBeenLastCalledWith({
+        key: 'session',
+        token: 'fresh.tok.en',
+        user: expect.objectContaining({ full_name: 'New' }),
+      })
+    })
+
+    it('ignores a refresh response that arrives after logout', async () => {
+      let resolveRefresh: (value: unknown) => void = () => {}
+      api.post.mockReturnValue(new Promise((resolve) => (resolveRefresh = resolve)))
+      localStorage.setItem('auth_token', makeJwt(staleRememberClaims()))
+      const store = useAuthStore()
+      await store.hydrate()
+      await store.logout()
+      vi.mocked(db.auth.put).mockClear()
+
+      resolveRefresh({ data: { token: 'late.tok.en', user: { role: 'admin' } } })
+      await flushPromises()
+
+      expect(store.token).toBeNull()
+      expect(store.user).toBeNull()
+      expect(localStorage.getItem('auth_token')).toBeNull()
+      expect(db.auth.put).not.toHaveBeenCalled()
     })
   })
 

@@ -11,6 +11,13 @@ import {
 } from '../services/syncManager'
 import { useFeatureFlagsStore } from './featureFlags'
 
+// Remember-me tokens are renewed on app open once older than this. Renewal is
+// age-based because these tokens last ~90 days, so the near-expiry rule alone
+// would almost never fire; a daily refresh keeps sliding the expiry window.
+const REMEMBER_RENEWAL_AGE_MS = 24 * 60 * 60 * 1000
+// Any token within this window of expiry is renewed on app open
+const NEAR_EXPIRY_MS = 60 * 60 * 1000
+
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(null)
   const user = ref<any>(null)
@@ -108,12 +115,16 @@ export const useAuthStore = defineStore('auth', () => {
       }
 
       if (restored && restoredPayload) {
-        if (restoredPayload.exp) {
-          const msUntilExpiry = restoredPayload.exp * 1000 - Date.now()
-          if (msUntilExpiry < 60 * 60 * 1000) {
-            refreshToken().catch(() => {})
-          }
-        }
+        // Missing exp disables the near-expiry rule; missing iat disables the remember-me age rule
+        const msUntilExpiry = restoredPayload.exp
+          ? restoredPayload.exp * 1000 - Date.now()
+          : Infinity
+        const tokenAgeMs =
+          typeof restoredPayload.iat === 'number' ? Date.now() - restoredPayload.iat * 1000 : 0
+        const nearExpiry = msUntilExpiry < NEAR_EXPIRY_MS
+        const staleRemember =
+          restoredPayload.remember_me === true && tokenAgeMs > REMEMBER_RENEWAL_AGE_MS
+        if (nearExpiry || staleRemember) refreshToken().catch(() => {})
         // Restore feature flags + species (super-admin without farm context skips)
         if (restoredPayload.role !== 'super_admin' || restoredPayload.farm_id) {
           const featureFlagsStore = useFeatureFlagsStore()
@@ -135,8 +146,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function refreshToken() {
+    const sentToken = token.value
     try {
       const { data } = await api.post('/auth/refresh')
+      // Session changed (logout / login / farm switch) while in flight — drop the stale response
+      if (token.value !== sentToken) return
       token.value = data.token
       user.value = data.user
       localStorage.setItem('auth_token', data.token)
