@@ -964,6 +964,127 @@ Post-audit fixes organized by priority level.
 
 ---
 
+### Phase 19.5: Unified Write Path (data integrity) — COMPLETE (2026-12-14; verified on MariaDB 11.4)
+
+**Goal:** One write path for online REST and offline sync, so every captured value is saved with the same validation, side effects, permissions and audit, and every delete reaches every phone.
+
+> Sub-plan: [plans/unified-write-path.md](plans/unified-write-path.md) (COMPLETE)
+
+| Phase  | Scope                                                                                                                    |
+| ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| 19.5.0 | Failing regression tests (offline treatment/issue/breeding saves, lost offline edit, withdrawal milk, permission parity) |
+| 19.5.1 | Foundation: write context, `DomainError`, single policy, JSON codec, lookups, trx-aware audit                            |
+| 19.5.2 | Entity services in `server/services/writes/`; routes moved onto them (online behaviour unchanged)                        |
+| 19.5.3 | Sync push through the services; per-change savepoints; `baseUpdatedAt` clash detection                                   |
+| 19.5.4 | Migration 041 `sync_tombstones`; pull returns REST-shaped rows                                                           |
+| 19.5.5 | Client: idempotent creates, patch queue + compaction, visible conflicts, full-pull reconcile                             |
+| 19.5.6 | Service worker delegates to the page                                                                                     |
+| 19.5.7 | Architecture guard test, docs, Phase 20 plan updates                                                                     |
+
+**Deliverable:** No offline capture is lost or half-saved; no offline edit disappears silently; deletes (including cows) reach all phones; each rule lives in one place.
+
+---
+
+### Phase 20: Farmer Feedback Round — NOT STARTED
+
+**Goal:** Act on farm-team feedback (Dec 2026). Four sub-plans, built in order A → B → C → D.
+
+| Sub-phase | Scope                                                                                                                         | Migration | Size |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| 20A       | dd/mm/yyyy `DateInput` + add medication inline (the `milk_records.animal_id` index shipped with 19.5 as 042)                  | —         | S    |
+| 20B       | Calving makes a cow (via `life_phase_override`), derived "Melk", KPI fixes (offline status transitions already fixed by 19.5) | —         | M    |
+| 20C       | Bulk treatment by group, cost split, batch undo, offline                                                                      | 043       | L    |
+| 20D       | Breeding push alerts: admin settings, cron sender, per-cow mute (online + offline), new "heifer ready to breed" alert         | 044       | XL   |
+
+> Sub-plan: [plans/farmer-quick-wins.md](plans/farmer-quick-wins.md)
+> Sub-plan: [plans/melk-calving-phase.md](plans/melk-calving-phase.md)
+> Sub-plan: [plans/bulk-treatment.md](plans/bulk-treatment.md)
+> Sub-plan: [plans/breeding-push-alerts.md](plans/breeding-push-alerts.md)
+
+#### Phase 20 status board
+
+> Updated **only by the main/orchestrating session**, when it hands out or receives back a sub-plan. Sub-agents update their own sub-plan's Progress block instead, so two agents never edit the same file.
+
+| Sub-plan            | Status                        | Branch      | Agent / session | Last update |
+| ------------------- | ----------------------------- | ----------- | --------------- | ----------- |
+| 20A Quick wins      | BLOCKED (sync fix)            | `phase-20a` | —               | 2026-12-14  |
+| 20B Melk            | BLOCKED (sync fix)            | `phase-20b` | —               | 2026-12-14  |
+| 20C Bulk treatment  | BLOCKED (sync fix, needs 20B) | `phase-20c` | —               | 2026-12-14  |
+| 20D Breeding alerts | BLOCKED (sync fix, needs 20B) | `phase-20d` | —               | 2026-12-14  |
+
+Statuses: `NOT STARTED` → `IN PROGRESS` → `IN REVIEW` → `DONE`, or `BLOCKED (<reason>)`.
+
+#### Agent protocol (every agent working on a 20x sub-plan)
+
+1. **Read order:**
+   1. this Phase 20 section (status board, prerequisite check, how to build)
+   2. your sub-plan, starting with its **Progress** block and the last **Handoff log** entry
+   3. `CLAUDE.md`
+   4. `MEMORY.md`
+
+   Don't re-explore what the sub-plan already states.
+
+2. **One agent per sub-plan at a time.** Before starting, check that the Progress block isn't `IN PROGRESS` with a `Last updated` within the last 24h. If it is, stop and report: someone else is on it.
+3. **Claim it:** set Progress → `IN PROGRESS`, the current slice, `Last updated`.
+4. **Work slice by slice**, in order:
+   - commit per slice on branch `phase-20x`, message `feat(20A-S2): <what>` (Foundation = `S0`, Part N of 20A = `P<N>-S<M>`)
+   - after each slice: run its **Verify** step + the relevant test suite, tick the checkbox with the commit hash, update Progress
+5. **Plan doesn't match the code?**
+   - Small mismatch (a line number moved, a file renamed): adapt and note it under **Deviations**.
+   - Design-level mismatch (an endpoint or table behaves differently than the plan assumes, a decision is needed): **stop**, set `BLOCKED (<reason>)`, write a Handoff entry. Don't improvise.
+6. **Only edit your own sub-plan file.** Never edit another sub-plan, the status board above, or `MEMORY.md`; report those changes back to the orchestrator.
+7. **End of session** (finished, out of context, or blocked): always append a Handoff log entry. The next agent starts from it.
+8. **Done =**
+   - all slices ticked
+   - the sub-plan's Release checklist done
+   - full `npm test` + `cd client && npm run test:run` + `npm run lint` + typecheck green
+   - status `IN REVIEW`
+
+   Then the orchestrator runs `/code-review` in a separate session before marking it `DONE`.
+
+9. **Plans are local and uncommitted.** Do **not** use `isolation: worktree`: a worktree is created from git HEAD and won't contain these plan files. Work in the main checkout on the `phase-20x` branch. Plan files survive branch switches because they're untracked, but never run `git clean` or `git stash -u`.
+
+**How to build each sub-plan** (in order 20A → 20B → 20C → 20D):
+
+1. **Fresh-eyes plan check:** a new session reads the sub-plan cold and verifies it against the code, then fixes the plan, not the code.
+2. **Build:** one session implements all slices in order, running tests after each slice.
+3. **Independent review:** `/code-review` in a separate session → fix → repeat (max 3 rounds).
+4. Ship (rebuild `client/dist`, push), then the next sub-plan.
+
+**Prerequisite check: run before starting ANY 20x sub-plan.** Stop and report if any check fails.
+
+The sync hard-delete gap is being fixed in a separate session. Before that fix, `treatments`, `healthIssues`, `milkRecords`, `breedingEvents`, `medications`, `breedTypes` and `issueTypes` used `softDelete: false` in `server/services/syncService.ts`, and `/api/sync/pull` only returned tombstones for soft-deleted tables. So a record hard-deleted on the server (or by another phone) stayed in every other phone's IndexedDB.
+
+1. `git log --oneline -20` shows the sync delete-tombstone fix merged on `main`.
+2. **Behaviour test exists and passes:** a backend test that, for each hard-delete entity above:
+   1. creates a record
+   2. pulls with `since=T0`
+   3. deletes it via its normal DELETE route
+   4. pulls again with `since=<previous syncedAt>`
+   5. asserts `{ entityType, id }` is in `deleted`
+
+   Find it with `grep -rn "tombstone" server/tests` and run it (`npm test -- --testPathPattern=sync`).
+
+3. **The client applies it:** `client/src/services/syncManager.ts` `pullChanges()` removes the ids in `data.deleted` for those entity types (a frontend test covers at least `treatments`).
+4. A full `npm test` and `cd client && npm run test:run` are green on `main` before branching.
+5. `git status --short` shows **no modified tracked source files**. Only untracked plan files and `PLAN.md` may differ. Another session's uncommitted work would otherwise be carried onto the `phase-20x` branch.
+
+**Production state (2026-12-14):** all animals, treatments, health issues, breeding events and milk records were wiped on ANGORA, DEMO and SKAAP (users, medications, breed/issue types and settings kept). The team must log out and back in once to clear cached phone data. No data backfills are needed for 20B.
+
+**Deliverable:** Farmers see who is actually milking, enter dates the local way, treat whole groups in one save, and get breeding alerts on their phones.
+
+---
+
+### Phase 21: Remove Guided Tours — NOT STARTED
+
+**Goal:** Remove the driver.js walkthroughs and "?" tour button from all 15 screens. Farmers find them in the way. Frontend only. **Build after Phase 19.5 ships, before Phase 20A** (avoids conflicts in shared views).
+
+> Sub-plan: [plans/remove-guided-tours.md](plans/remove-guided-tours.md)
+
+**Deliverable:** No tour popups or tour buttons anywhere; `driver.js` uninstalled; no leftover code, text or styling.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |

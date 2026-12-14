@@ -1,0 +1,137 @@
+# Phase 20A: Farmer Quick Wins — dd/mm/yyyy dates + inline medication
+
+> Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
+> Status: NOT STARTED — decisions locked 2026-12-14
+> Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md)
+
+> **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
+
+## Progress
+
+> Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
+
+| Field         | Value                                                                              |
+| ------------- | ---------------------------------------------------------------------------------- |
+| Status        | NOT STARTED                                                                        |
+| Current slice | —                                                                                  |
+| Branch        | `phase-20a`                                                                        |
+| Last commit   | —                                                                                  |
+| Last updated  | —                                                                                  |
+| Blockers      | Phase 19.5 unified write path (done on `feat/unified-write-path`) — merge it first |
+
+Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
+
+Three small, independent items. One migration (an index), no API changes.
+
+### Scope
+
+**In scope**
+
+- Missing production index on `milk_records.animal_id` (found 2026-12-14)
+- `DateInput` molecule that always shows dd/mm/yyyy, replacing all 13 native `type="date"` inputs
+- Create a medication from inside the treatment form
+
+**Out of scope**
+
+- Date/time inputs (none exist today)
+- Changing medication permissions server-side
+
+**Assumptions**
+
+- Stores and API keep ISO `YYYY-MM-DD`; only the input display changes
+- `POST /api/medications` (gated by `can_manage_medications`) is reused as-is
+
+---
+
+## Part 0 — Restore the missing `milk_records.animal_id` index
+
+Found during the 2026-12-14 production wipe: on production MySQL, FK `milk_records_cow_id_foreign` (`animal_id → animals.id`) has **no supporting index**. It's the only FK in the schema without one, probably dropped during the multi-tenancy rebuild (migration 030).
+
+Effects:
+
+- InnoDB refuses **every** hard delete of an animal (error 1451), even with zero child rows, so `DELETE /api/farms/:id` (farm hard delete) fails for any farm that has animals
+- per-animal milk queries do full table scans
+
+- [x] **Slice 1: Idempotent index migration** — moved into Phase 19.5 (`server/migrations/042_add_milk_records_animal_index.js`); prod check 2026-12-14: it is the only FK column without a leading index
+  - Files: `server/migrations/042_add_milk_records_animal_index.js`. Check for an existing index whose first column is `animal_id` (MySQL `information_schema.statistics`; SQLite `PRAGMA index_list`/`index_info`) and only create `idx_milk_records_animal_id` if none exists. `down`: drop it only if this migration created it (by name).
+  - Verify: migrate on dev SQLite (no-op or create) and on prod. Run the prod check from `MEMORY.md` → "FK columns without a leading index" query, which must return `[]`. `server/tests/farms.test.js` hard-delete with milk records passes.
+
+---
+
+## Part 1 — `DateInput` (dd/mm/yyyy everywhere)
+
+Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)" phones), which we can't control.
+
+- [ ] **Slice 1: `DateInput` molecule + format utils**
+  - Layers: UI / util / tests
+  - Files: `client/src/components/molecules/DateInput.vue` (new), `client/src/utils/format.ts` (`toDisplayDate` / `parseDisplayDate`), `client/src/tests/DateInput.test.ts`
+  - Behaviour:
+    - `v-model` = ISO `YYYY-MM-DD`
+    - typing shows `dd/mm/yyyy` with auto-inserted slashes and `inputmode="numeric"`
+    - a calendar button opens a hidden native picker via `showPicker()` (falls back to focus on browsers without it)
+    - props `min`, `max`, `required`, `disabled`, `id`; emits `update:modelValue` and `change`
+    - an invalid or impossible date (31/02/2026) shows the error state and emits `''`
+  - Verify: tests cover typing, paste of `14/12/2026` and `2026-12-14`, invalid dates, min/max, the picker path and clearing
+
+- [ ] **Slice 2: Replace all 13 inputs**
+  - Files: `AnimalFormView.vue:69`, `AnimalListView.vue:190,197`, `BreedingEventsView.vue:81,88`, `LogBreedingView.vue:124`, `MilkHistoryView.vue:10,15` (keep `@change="resetAndFetch"`), `MilkRecordingView.vue:11`, `admin/AuditLogView.vue:68,76`, `admin/ReportsView.vue:30,34`
+  - Also check that `formatDate()` in `utils/format.ts` and its display sites render dd/mm/yyyy
+  - Depends on: Slice 1
+  - Verify: `grep 'type="date"' client/src` only matches inside `DateInput.vue`; existing view tests green; manual check on a phone set to English (US)
+
+---
+
+## Part 2 — Add medication while treating
+
+- [ ] **Slice 1: Shared medication fields**
+  - Files: `components/molecules/MedicationFormFields.vue` (new), extracted from `admin/MedicationManagement.vue`, which now uses it
+  - Verify: MedicationManagement create/edit unchanged (existing tests green)
+
+- [ ] **Slice 2: Quick-add from the treatment form**
+  - Layers: UI / store / i18n / tests
+  - Files:
+    - `components/molecules/MedicationQuickAddDialog.vue` (new): wraps `MedicationFormFields`, save/cancel, uses `medicationsStore`
+    - `LogTreatmentView.vue`: last `<option>` "+ Add new medication" in each med row, shown only when `authStore.hasPermission('can_manage_medications')` (admins by default); the new medication is auto-selected in **the row that opened the dialog**; withdrawal preview updates
+    - i18n (en + af)
+  - Required fields follow the existing Joi: `name`, `withdrawal_milk_hours/days`, `withdrawal_meat_days`
+  - Depends on: Slice 1
+  - Verify: admin creates a med inline → selected, preview updated; a worker without the permission doesn't see the option; cancel leaves the row's previous selection; offline → clear "needs connection" error
+
+---
+
+## Release
+
+- [ ] CLAUDE.md components table: `DateInput`, `MedicationFormFields`, `MedicationQuickAddDialog`
+- [ ] MEMORY.md: latest migration (042 already shipped with 19.5; 20A adds none)
+- [ ] Full test suites, lint, typecheck, knip
+- [ ] Rebuild `client/dist`
+
+### Risks & Open Questions
+
+- `showPicker()` support: fine on Chrome/Android and iOS 16+; older browsers fall back to typing
+- Some tests may query `input[type="date"]`; update those selectors as part of Slice 2
+
+---
+
+## Deviations
+
+> Anything built differently from this plan, and why. An agent must record a deviation here **before** committing it. Unrecorded deviations are treated as bugs in review.
+
+_None yet._
+
+## Handoff log
+
+> Append-only, newest at the bottom. Add an entry at the end of every session, including unfinished or blocked ones.
+>
+> Format:
+>
+> ```
+> ### YYYY-MM-DD HH:MM — <slice> — <DONE | PARTIAL | BLOCKED>
+> - Done: …
+> - Commit(s): …
+> - Tests: BE x pass / FE y pass (or failing: …)
+> - Next: …
+> - Notes / open questions: …
+> ```
+
+_No sessions yet._

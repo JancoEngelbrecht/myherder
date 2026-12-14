@@ -1,7 +1,7 @@
 # Phase 19.5: Unified write path (data integrity)
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 19.5 — **build before Phase 20** (20B and 20C build on this)
-> Status: BUILT 2026-12-14 on `feat/unified-write-path` — awaiting independent audit, then merge
+> Status: COMPLETE 2026-12-14 — reviewed, verified on MariaDB 11.4 (`npm run test:mysql`), merged to main
 > Migration: 041 (`sync_tombstones`). Phase 20 migrations move to 042–044.
 
 ## Why
