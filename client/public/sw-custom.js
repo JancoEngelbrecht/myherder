@@ -17,6 +17,20 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(clients.claim())
 })
 
+// One-time switch from the old auto-update builds. Those builds precached
+// registerSW.js; prompt builds do not. If it is still cached, the worker being
+// replaced is an old one whose pages have no Update banner, so take over now
+// (old pages reload themselves, as they always did). On activate Workbox drops
+// registerSW.js from the precache, so every later update waits for the banner.
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .match('registerSW.js', { ignoreSearch: true })
+      .then((oldBuild) => (oldBuild ? self.skipWaiting() : undefined))
+      .catch(() => {})
+  )
+})
+
 self.addEventListener('sync', (event) => {
   if (event.tag === 'myherder-sync') {
     event.waitUntil(runBackgroundSync())

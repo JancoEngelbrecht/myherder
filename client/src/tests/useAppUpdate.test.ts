@@ -226,6 +226,15 @@ describe('form routes', () => {
     '/admin/users',
     '/admin/breed-types',
     '/admin/herd',
+    '/issues/abc',
+    '/super/farms/new',
+    '/super/farms/abc',
+    '/super/announcements',
+    '/super/global/medications',
+    '/super/global/issue-types',
+    '/super/global/breed-types',
+    '/super/farm-groups',
+    '/super/global/push',
   ])('%s is marked as a form', (path) => {
     expect(appRouter.resolve(path).meta.form).toBe(true)
   })
