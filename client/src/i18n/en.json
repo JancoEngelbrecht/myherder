@@ -18,6 +18,7 @@
     "pin": "PIN",
     "pinPlaceholder": "Enter 4-digit PIN",
     "loginBtn": "Log In",
+    "rememberMe": "Stay logged in",
     "errorInvalid": "Invalid username or password",
     "errorLocked": "Account is locked. Try again later.",
     "errorRateLimited": "Too many login attempts. Please wait a few minutes.",

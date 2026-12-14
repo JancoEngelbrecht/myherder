@@ -18,6 +18,7 @@
     "pin": "PIN",
     "pinPlaceholder": "Voer 4-syfer PIN in",
     "loginBtn": "Aanmeld",
+    "rememberMe": "Bly aangemeld",
     "errorInvalid": "Ongeldige gebruikersnaam of wagwoord",
     "errorLocked": "Rekening is gesluit. Probeer later weer.",
     "errorRateLimited": "Te veel aanmeldpogings. Wag asseblief 'n paar minute.",

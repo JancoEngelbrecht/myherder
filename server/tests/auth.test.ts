@@ -14,6 +14,12 @@ const {
 } = require('./helpers/setup')
 
 const FARM_CODE = 'TEST'
+const DAY = 86400
+
+function lifetime(token) {
+  const { exp, iat } = jwt.decode(token)
+  return exp - iat
+}
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -550,8 +556,129 @@ describe('POST /api/auth/switch-farm/:farmId', () => {
     await db('farms').where({ id: inactiveFarmId }).del()
   })
 
+  it('preserves remember_me (90d) when switching farms with a remember token', async () => {
+    const loginRes = await request(app).post('/api/auth/login').send({
+      username: 'test_admin',
+      password: ADMIN_PASSWORD,
+      farm_code: FARM_CODE,
+      remember_me: true,
+    })
+
+    const res = await request(app)
+      .post(`/api/auth/switch-farm/${secondFarmId}`)
+      .set('Authorization', `Bearer ${loginRes.body.token}`)
+
+    expect(res.status).toBe(200)
+    expect(lifetime(res.body.token)).toBe(90 * DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(true)
+  })
+
+  it('uses the default expiry when switching farms with a non-remember token', async () => {
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'test_admin', password: ADMIN_PASSWORD, farm_code: FARM_CODE })
+
+    const res = await request(app)
+      .post(`/api/auth/switch-farm/${secondFarmId}`)
+      .set('Authorization', `Bearer ${loginRes.body.token}`)
+
+    expect(lifetime(res.body.token)).toBe(DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(false)
+  })
+
   it('returns 401 without authentication', async () => {
     const res = await request(app).post(`/api/auth/switch-farm/${DEFAULT_FARM_ID}`)
     expect(res.status).toBe(401)
+  })
+})
+
+// ─── Remember me ───────────────────────────────────────────────────────────────
+
+describe('remember_me login', () => {
+  beforeEach(async () => {
+    await db('users')
+      .whereIn('id', [ADMIN_ID, WORKER_ID])
+      .update({ failed_attempts: 0, locked_until: null, token_version: 0 })
+  })
+
+  const adminLogin = (extra = {}) =>
+    request(app)
+      .post('/api/auth/login')
+      .send({ username: 'test_admin', password: ADMIN_PASSWORD, farm_code: FARM_CODE, ...extra })
+
+  const pinLogin = (extra = {}) =>
+    request(app)
+      .post('/api/auth/login-pin')
+      .send({ username: 'test_worker', pin: WORKER_PIN, farm_code: FARM_CODE, ...extra })
+
+  it('/login with remember_me issues a 90d token flagged remember_me', async () => {
+    const res = await adminLogin({ remember_me: true })
+    expect(res.status).toBe(200)
+    expect(lifetime(res.body.token)).toBe(90 * DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(true)
+  })
+
+  it('/login without remember_me keeps the 24h expiry', async () => {
+    const res = await adminLogin()
+    expect(lifetime(res.body.token)).toBe(DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(false)
+  })
+
+  it('/login-pin with remember_me issues a 90d token', async () => {
+    const res = await pinLogin({ remember_me: true })
+    expect(res.status).toBe(200)
+    expect(lifetime(res.body.token)).toBe(90 * DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(true)
+  })
+
+  it('/login-pin without remember_me keeps the 7d expiry', async () => {
+    const res = await pinLogin()
+    expect(lifetime(res.body.token)).toBe(7 * DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(false)
+  })
+
+  it('rejects a non-boolean remember_me with 400 on both login routes', async () => {
+    expect((await adminLogin({ remember_me: 'yes' })).status).toBe(400)
+    expect((await pinLogin({ remember_me: 'yes' })).status).toBe(400)
+  })
+
+  it('/refresh preserves remember_me and the 90d lifetime', async () => {
+    const login = await adminLogin({ remember_me: true })
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Authorization', `Bearer ${login.body.token}`)
+
+    expect(res.status).toBe(200)
+    expect(lifetime(res.body.token)).toBe(90 * DAY)
+    const decoded = jwt.decode(res.body.token)
+    expect(decoded.remember_me).toBe(true)
+    expect(decoded.login_type).toBe('password')
+  })
+
+  it('/refresh of a legacy token without remember_me uses the default expiry', async () => {
+    const login = await adminLogin()
+    const legacy = { ...jwt.decode(login.body.token) }
+    for (const key of ['exp', 'iat', 'remember_me']) delete legacy[key]
+    const legacyToken = jwt.sign(legacy, jwtSecret, { expiresIn: '1h' })
+
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Authorization', `Bearer ${legacyToken}`)
+
+    expect(res.status).toBe(200)
+    expect(lifetime(res.body.token)).toBe(DAY)
+    expect(jwt.decode(res.body.token).remember_me).toBe(false)
+  })
+
+  it('/refresh of a remember token is still rejected after token_version is bumped', async () => {
+    const login = await adminLogin({ remember_me: true })
+    await db('users').where({ id: ADMIN_ID }).update({ token_version: 1 })
+
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Authorization', `Bearer ${login.body.token}`)
+
+    expect(res.status).toBe(401)
+    expect(res.body.error).toBe('Token revoked')
   })
 })

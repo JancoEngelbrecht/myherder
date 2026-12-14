@@ -162,8 +162,59 @@ describe('LoginView', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(auth.login).toHaveBeenCalledWith('admin', 'admin123', 'MYFARM')
+    expect(auth.login).toHaveBeenCalledWith('admin', 'admin123', 'MYFARM', false)
     expect(mockRouter.push).toHaveBeenCalledWith('/')
+  })
+
+  it('renders the remember-me checkbox unticked by default', async () => {
+    const wrapper = mountLogin()
+    await flushPromises()
+
+    const checkbox = wrapper.find('.remember-checkbox')
+    expect(checkbox.exists()).toBe(true)
+    expect((checkbox.element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.find('.remember-label').text()).toBe('login.rememberMe')
+  })
+
+  it('passes rememberMe=true to login when ticked on the admin tab', async () => {
+    const auth = useAuthStore()
+    vi.spyOn(auth, 'login').mockResolvedValue({})
+
+    const wrapper = mountLogin()
+    await flushPromises()
+
+    await wrapper.find('.farm-code-input').setValue('MYFARM')
+    const textInputs = wrapper.findAll('input[type="text"]')
+    await textInputs[1].setValue('admin')
+    await wrapper.find('input[type="password"]').setValue('admin123')
+    await wrapper.find('.remember-checkbox').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(auth.login).toHaveBeenCalledWith('admin', 'admin123', 'MYFARM', true)
+  })
+
+  it.each([true, false])('passes rememberMe=%s to loginPin on the worker tab', async (ticked) => {
+    const auth = useAuthStore()
+    vi.spyOn(auth, 'loginPin').mockResolvedValue({})
+
+    const wrapper = mountLogin()
+    await flushPromises()
+
+    await wrapper.find('.farm-code-input').setValue('MYFARM')
+    await flushPromises()
+    await wrapper.findAll('.login-tab')[1].trigger('click')
+
+    await wrapper.findAll('input[type="text"]')[1].setValue('sipho')
+    for (const key of ['1', '2', '3', '4']) {
+      const btn = wrapper.findAll('.pin-key').find((b) => b.text() === key)
+      await btn!.trigger('click')
+    }
+    if (ticked) await wrapper.find('.remember-checkbox').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(auth.loginPin).toHaveBeenCalledWith('sipho', '1234', 'MYFARM', ticked)
   })
 
   it('shows error on invalid credentials (401)', async () => {

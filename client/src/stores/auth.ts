@@ -211,10 +211,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(username: string, password: string, farmCode?: string) {
+  async function login(username: string, password: string, farmCode?: string, rememberMe = false) {
     try {
-      const body: any = { username, password }
+      const body: Record<string, string | boolean> = { username, password }
       if (farmCode) body.farm_code = farmCode
+      if (rememberMe) body.remember_me = true
 
       const { data } = await api.post('/auth/login', body)
 
@@ -245,13 +246,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loginPin(username: string, pin: string, farmCode: string) {
+  async function loginPin(username: string, pin: string, farmCode: string, rememberMe = false) {
     try {
-      const { data } = await api.post('/auth/login-pin', {
-        username,
-        pin,
-        farm_code: farmCode,
-      })
+      const body: Record<string, string | boolean> = { username, pin, farm_code: farmCode }
+      if (rememberMe) body.remember_me = true
+      const { data } = await api.post('/auth/login-pin', body)
       await setSession(data)
       if (farmCode) localStorage.setItem('farm_code', farmCode)
       return data

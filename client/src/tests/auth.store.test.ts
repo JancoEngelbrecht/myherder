@@ -140,6 +140,41 @@ describe('useAuthStore', () => {
     })
   })
 
+  describe('remember me', () => {
+    beforeEach(() => {
+      api.post.mockReset()
+      api.post.mockResolvedValue({ data: { token: 'tok', user: { role: 'admin' } } })
+    })
+
+    it('login posts remember_me: true when rememberMe is true', async () => {
+      await useAuthStore().login('admin', 'pw', 'FARM', true)
+      expect(api.post).toHaveBeenCalledWith(
+        '/auth/login',
+        expect.objectContaining({ remember_me: true })
+      )
+    })
+
+    it('login omits remember_me by default', async () => {
+      await useAuthStore().login('admin', 'pw', 'FARM')
+      expect(api.post.mock.calls[0][1]).not.toHaveProperty('remember_me')
+    })
+
+    it('loginPin posts remember_me: true when rememberMe is true', async () => {
+      await useAuthStore().loginPin('sipho', '1234', 'FARM', true)
+      expect(api.post).toHaveBeenCalledWith('/auth/login-pin', {
+        username: 'sipho',
+        pin: '1234',
+        farm_code: 'FARM',
+        remember_me: true,
+      })
+    })
+
+    it('loginPin omits remember_me by default', async () => {
+      await useAuthStore().loginPin('sipho', '1234', 'FARM')
+      expect(api.post.mock.calls[0][1]).not.toHaveProperty('remember_me')
+    })
+  })
+
   describe('logout', () => {
     it('clears token and user', async () => {
       const store = useAuthStore()

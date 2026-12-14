@@ -145,6 +145,14 @@
         </button>
       </form>
 
+      <!-- Remember me (shared by both tabs) -->
+      <div class="remember-row">
+        <label class="remember-label">
+          <input v-model="rememberMe" type="checkbox" class="remember-checkbox" />
+          {{ t('login.rememberMe') }}
+        </label>
+      </div>
+
       <!-- Language toggle -->
       <div class="lang-row">
         <button class="lang-btn" :class="{ active: locale === 'en' }" @click="setLocale('en')">
@@ -189,6 +197,7 @@ onMounted(async () => {
   }
 })
 const loading = ref(false)
+const rememberMe = ref(false)
 const errorMsg = ref('')
 
 const adminForm = reactive({ username: '', password: '' })
@@ -249,13 +258,18 @@ async function handleLogin(loginFn, onError?) {
 
 function handleAdminLogin() {
   handleLogin(() =>
-    authStore.login(adminForm.username, adminForm.password, farmCode.value || undefined)
+    authStore.login(
+      adminForm.username,
+      adminForm.password,
+      farmCode.value || undefined,
+      rememberMe.value
+    )
   )
 }
 
 function handlePinLogin() {
   handleLogin(
-    () => authStore.loginPin(workerForm.username, workerForm.pin, farmCode.value),
+    () => authStore.loginPin(workerForm.username, workerForm.pin, farmCode.value, rememberMe.value),
     () => {
       workerForm.pin = ''
     }
@@ -462,6 +476,33 @@ function handlePinLogin() {
   border-color: rgba(4, 120, 87, 0.25);
   transform: scale(0.92);
   box-shadow: none;
+}
+
+/* Remember me */
+.remember-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.remember-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.remember-checkbox {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+  cursor: pointer;
 }
 
 /* Language row */

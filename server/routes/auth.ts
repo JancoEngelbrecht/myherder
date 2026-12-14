@@ -37,6 +37,7 @@ const loginSchema = Joi.object({
   username: Joi.string().max(100).required(),
   password: Joi.string().max(128).required(),
   farm_code: Joi.string().max(20).uppercase().trim().allow('', null).optional(),
+  remember_me: Joi.boolean().optional(),
 })
 
 const pinLoginSchema = Joi.object({
@@ -50,6 +51,7 @@ const pinLoginSchema = Joi.object({
     .trim()
     .required()
     .messages({ 'any.required': 'Farm code is required for PIN login' }),
+  remember_me: Joi.boolean().optional(),
 })
 
 const verify2faSchema = Joi.object({
@@ -60,6 +62,7 @@ const verify2faSchema = Joi.object({
 const DUMMY_HASH = '$2a$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234'
 
 const TEMP_TOKEN_EXPIRY = '10m'
+const REMEMBER_ME_EXPIRY = '90d'
 const RECOVERY_CODE_COUNT = 8
 const RECOVERY_CODE_LENGTH = 8
 
@@ -152,10 +155,12 @@ function issueTempToken(user) {
   })
 }
 
-function issueFullToken(userPayload, loginType) {
-  const payload = { ...userPayload, login_type: loginType }
-  const expiry = loginType === 'password' ? jwtExpiryPassword : jwtExpiryPin
-  return jwt.sign(payload, jwtSecret, { expiresIn: expiry })
+function issueFullToken(userPayload, loginType, rememberMe = false) {
+  // Super-admin sessions never get the extended lifetime (even if 2FA is skipped in dev)
+  const remember = rememberMe && userPayload.role !== 'super_admin'
+  const payload = { ...userPayload, login_type: loginType, remember_me: remember }
+  const defaultExpiry = loginType === 'password' ? jwtExpiryPassword : jwtExpiryPin
+  return jwt.sign(payload, jwtSecret, { expiresIn: remember ? REMEMBER_ME_EXPIRY : defaultExpiry })
 }
 
 function verifyTempToken(req, res) {
@@ -208,7 +213,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
   try {
     const { error, value } = validateBody(loginSchema, req.body)
     if (error) return res.status(400).json({ error: joiMsg(error) })
-    const { username, password, farm_code } = value
+    const { username, password, farm_code, remember_me } = value
 
     let user
 
@@ -251,7 +256,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 
     await enrichWithSpecies(user)
     const userPayload = buildUserResponse(user)
-    const token = issueFullToken(userPayload, 'password')
+    const token = issueFullToken(userPayload, 'password', !!remember_me)
     res.json({ token, user: userPayload })
   } catch (err) {
     next(err)
@@ -264,7 +269,7 @@ router.post('/login-pin', loginLimiter, async (req, res, next) => {
   try {
     const { error, value } = validateBody(pinLoginSchema, req.body)
     if (error) return res.status(400).json({ error: joiMsg(error) })
-    const { username, pin, farm_code } = value
+    const { username, pin, farm_code, remember_me } = value
 
     const farm = await resolveFarm(farm_code)
     if (!farm) {
@@ -292,7 +297,7 @@ router.post('/login-pin', loginLimiter, async (req, res, next) => {
 
     await enrichWithSpecies(user)
     const userPayload = buildUserResponse(user)
-    const token = issueFullToken(userPayload, 'pin')
+    const token = issueFullToken(userPayload, 'pin', !!remember_me)
     res.json({ token, user: userPayload })
   } catch (err) {
     next(err)
@@ -560,7 +565,7 @@ router.post('/switch-farm/:farmId', authenticate, async (req, res, next) => {
     await enrichWithSpecies(targetUser)
     const userPayload = buildUserResponse(targetUser)
     const loginType = req.user.login_type || 'password'
-    const token = issueFullToken(userPayload, loginType)
+    const token = issueFullToken(userPayload, loginType, !!req.user.remember_me)
 
     // Audit log the farm switch (best-effort — won't block the response)
     await logAudit({
@@ -615,7 +620,7 @@ router.post('/refresh', refreshLimiter, async (req, res, next) => {
     await enrichWithSpecies(user)
     const userPayload = buildUserResponse(user)
     const loginType = decoded.login_type || (decoded.role === 'admin' ? 'password' : 'pin')
-    const token = issueFullToken(userPayload, loginType)
+    const token = issueFullToken(userPayload, loginType, !!decoded.remember_me)
 
     res.json({ token, user: userPayload })
   } catch (err) {

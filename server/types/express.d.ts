@@ -10,6 +10,7 @@ declare namespace Express {
       farm_id: string | null
       token_version: number
       login_type?: 'password' | 'pin'
+      remember_me?: boolean
       species_code?: string
     }
     farmId?: string
