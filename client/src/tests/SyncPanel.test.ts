@@ -41,6 +41,7 @@ describe('SyncPanel', () => {
   it('renders panel content when show prop is true', async () => {
     const wrapper = mount(SyncPanel, {
       props: { show: true },
+      global: { stubs: { teleport: true } },
     })
     await flushPromises()
 
@@ -50,6 +51,7 @@ describe('SyncPanel', () => {
   it('does not render panel content when show prop is false', () => {
     const wrapper = mount(SyncPanel, {
       props: { show: false },
+      global: { stubs: { teleport: true } },
     })
 
     expect(wrapper.find('.sync-panel').exists()).toBe(false)
@@ -62,6 +64,7 @@ describe('SyncPanel', () => {
 
     const wrapper = mount(SyncPanel, {
       props: { show: true },
+      global: { stubs: { teleport: true } },
     })
     await flushPromises()
 
@@ -79,6 +82,7 @@ describe('SyncPanel', () => {
 
     const wrapper = mount(SyncPanel, {
       props: { show: true },
+      global: { stubs: { teleport: true } },
     })
     await flushPromises()
 
@@ -96,6 +100,7 @@ describe('SyncPanel', () => {
   it('renders a sync now button in panel actions', async () => {
     const wrapper = mount(SyncPanel, {
       props: { show: true },
+      global: { stubs: { teleport: true } },
     })
     await flushPromises()
 

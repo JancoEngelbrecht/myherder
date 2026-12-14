@@ -1,87 +1,91 @@
 <template>
-  <Transition name="slide-up">
-    <div v-if="show" class="sync-panel-overlay" @click.self="$emit('close')">
-      <div class="sync-panel">
-        <div class="panel-header">
-          <h3 class="panel-title">{{ t('sync.panelTitle') }}</h3>
-          <button class="btn-close" @click="$emit('close')">&times;</button>
-        </div>
-
-        <div class="panel-body">
-          <!-- Status -->
-          <div class="status-row">
-            <span class="status-dot" :class="dotClass" />
-            <span class="status-label">{{ statusText }}</span>
+  <!-- Teleport to body: AppHeader's backdrop-filter + z-index would otherwise trap this
+       fixed overlay inside the header box and below BottomNav -->
+  <Teleport to="body">
+    <Transition name="slide-up">
+      <div v-if="show" class="sync-panel-overlay" @click.self="$emit('close')">
+        <div class="sync-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">{{ t('sync.panelTitle') }}</h3>
+            <button class="btn-close" @click="$emit('close')">&times;</button>
           </div>
 
-          <!-- Last sync time -->
-          <div v-if="syncStore.lastSyncTime" class="info-row">
-            <span class="info-label">{{ t('sync.lastSync') }}</span>
-            <span class="info-value mono">{{ formatTime(syncStore.lastSyncTime) }}</span>
-          </div>
-          <div v-else class="info-row">
-            <span class="info-label">{{ t('sync.lastSync') }}</span>
-            <span class="info-value">{{ t('sync.neverSynced') }}</span>
-          </div>
+          <div class="panel-body">
+            <!-- Status -->
+            <div class="status-row">
+              <span class="status-dot" :class="dotClass" />
+              <span class="status-label">{{ statusText }}</span>
+            </div>
 
-          <!-- Pending items -->
-          <div v-if="syncStore.pendingCount > 0" class="section">
-            <h4 class="section-title">{{ t('sync.pendingItems') }}</h4>
-            <div v-for="(count, type) in pendingByType" :key="type" class="pending-row">
-              <span class="pending-type">{{ t(`sync.entity.${type}`, String(type)) }}</span>
-              <span class="pending-count mono">{{ count }}</span>
+            <!-- Last sync time -->
+            <div v-if="syncStore.lastSyncTime" class="info-row">
+              <span class="info-label">{{ t('sync.lastSync') }}</span>
+              <span class="info-value mono">{{ formatTime(syncStore.lastSyncTime) }}</span>
+            </div>
+            <div v-else class="info-row">
+              <span class="info-label">{{ t('sync.lastSync') }}</span>
+              <span class="info-value">{{ t('sync.neverSynced') }}</span>
+            </div>
+
+            <!-- Pending items -->
+            <div v-if="syncStore.pendingCount > 0" class="section">
+              <h4 class="section-title">{{ t('sync.pendingItems') }}</h4>
+              <div v-for="(count, type) in pendingByType" :key="type" class="pending-row">
+                <span class="pending-type">{{ t(`sync.entity.${type}`, String(type)) }}</span>
+                <span class="pending-count mono">{{ count }}</span>
+              </div>
+            </div>
+
+            <!-- Failed items -->
+            <div v-if="syncStore.hasFailedItems" class="section section-danger">
+              <h4 class="section-title">{{ t('sync.failedItems') }}</h4>
+              <div
+                v-for="item in syncStore.failedItems.slice(0, 5)"
+                :key="item.autoId"
+                class="failed-row"
+              >
+                <span class="failed-type">{{
+                  t(`sync.entity.${item.entityType}`, item.entityType)
+                }}</span>
+                <span class="failed-error">{{ item.lastError }}</span>
+              </div>
+              <p v-if="syncStore.failedItems.length > 5" class="more-text">
+                +{{ syncStore.failedItems.length - 5 }} {{ t('sync.more') }}
+              </p>
+            </div>
+
+            <!-- Stale data warning -->
+            <div v-if="syncStore.isStaleData" class="warning-banner">
+              {{ t('sync.staleWarning') }}
             </div>
           </div>
 
-          <!-- Failed items -->
-          <div v-if="syncStore.hasFailedItems" class="section section-danger">
-            <h4 class="section-title">{{ t('sync.failedItems') }}</h4>
-            <div
-              v-for="item in syncStore.failedItems.slice(0, 5)"
-              :key="item.autoId"
-              class="failed-row"
+          <div class="panel-actions">
+            <button class="btn-primary" :disabled="syncStore.isSyncing" @click="handleSync">
+              <span
+                v-if="syncStore.isSyncing"
+                class="spinner"
+                style="width: 16px; height: 16px; border-width: 2px"
+              />
+              <span v-else>{{ t('sync.syncNow') }}</span>
+            </button>
+
+            <button v-if="syncStore.hasFailedItems" class="btn-secondary" @click="handleRetry">
+              {{ t('sync.retryFailed') }}
+            </button>
+
+            <button
+              v-if="syncStore.hasFailedItems"
+              class="btn-danger btn-sm-text"
+              @click="handleClearFailed"
             >
-              <span class="failed-type">{{
-                t(`sync.entity.${item.entityType}`, item.entityType)
-              }}</span>
-              <span class="failed-error">{{ item.lastError }}</span>
-            </div>
-            <p v-if="syncStore.failedItems.length > 5" class="more-text">
-              +{{ syncStore.failedItems.length - 5 }} {{ t('sync.more') }}
-            </p>
+              {{ t('sync.clearFailed') }}
+            </button>
           </div>
-
-          <!-- Stale data warning -->
-          <div v-if="syncStore.isStaleData" class="warning-banner">
-            {{ t('sync.staleWarning') }}
-          </div>
-        </div>
-
-        <div class="panel-actions">
-          <button class="btn-primary" :disabled="syncStore.isSyncing" @click="handleSync">
-            <span
-              v-if="syncStore.isSyncing"
-              class="spinner"
-              style="width: 16px; height: 16px; border-width: 2px"
-            />
-            <span v-else>{{ t('sync.syncNow') }}</span>
-          </button>
-
-          <button v-if="syncStore.hasFailedItems" class="btn-secondary" @click="handleRetry">
-            {{ t('sync.retryFailed') }}
-          </button>
-
-          <button
-            v-if="syncStore.hasFailedItems"
-            class="btn-danger btn-sm-text"
-            @click="handleClearFailed"
-          >
-            {{ t('sync.clearFailed') }}
-          </button>
         </div>
       </div>
-    </div>
-  </Transition>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
