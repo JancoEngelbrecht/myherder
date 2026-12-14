@@ -36,14 +36,14 @@ export const createSchema = Joi.object({
     .pattern(/^\d{2}:\d{2}$/)
     .allow(null, '')
     .default(null),
-  milk_discarded: Joi.boolean().default(false),
+  milk_discarded: Joi.boolean().truthy(1).falsy(0).default(false),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
 })
 
 export const updateSchema = Joi.object({
   litres: Joi.number().precision(2).min(0).max(999.99),
-  milk_discarded: Joi.boolean(),
+  milk_discarded: Joi.boolean().truthy(1).falsy(0),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
 })

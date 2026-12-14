@@ -32,7 +32,7 @@ export const animalSchema = Joi.object({
     .default('active'),
   sire_id: Joi.string().uuid().allow(null),
   dam_id: Joi.string().uuid().allow(null),
-  is_external: Joi.boolean().default(false),
+  is_external: Joi.boolean().truthy(1).falsy(0).default(false),
   purpose: Joi.string().valid('natural_service', 'ai_semen_donor', 'both').allow(null, ''),
   life_phase_override: Joi.string()
     .valid(...LIFE_PHASES)
@@ -198,7 +198,9 @@ export async function update(
   const existing = await findAnimal(ctx, id)
   assertNotStale(existing, options.baseUpdatedAt)
 
-  const value = validate(animalSchema, patch, { partial: true })
+  // Validate only what changed — unchanged fields from a cached full record
+  // (e.g. a MySQL date re-serialised as ISO) must not fail validation
+  const value = validate(animalSchema, changedFields(existing, patch), { partial: true })
   delete value.id
   const changes = changedFields(existing, value)
   if (!Object.keys(changes).length) return existing

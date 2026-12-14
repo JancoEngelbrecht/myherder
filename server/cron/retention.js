@@ -33,8 +33,9 @@ async function deleteInBatches(db, table, column, cutoff) {
 }
 
 /**
- * Delete (or count, when dryRun) audit_log rows older than 2 years and
- * sync_log rows older than 90 days.
+ * Delete (or count, when dryRun) audit_log rows older than 2 years, and
+ * sync_log + sync_tombstones rows older than 90 days. Phones whose last pull is
+ * older than that get a full pull instead (see syncService.pullData).
  * @param {import('knex').Knex} db
  * @param {{ dryRun?: boolean, now?: number, log?: (msg: string) => void }} [opts]
  */
@@ -49,25 +50,33 @@ async function runRetention(db, { dryRun = false, now = Date.now(), log = () => 
 
   const auditQuery = db('audit_log').where('created_at', '<', auditCutoff)
   const syncQuery = db('sync_log').where('synced_at', '<', syncCutoff)
+  // sync_tombstones.deleted_at is an ISO string column — compare ISO to ISO
+  const tombstoneCutoff = new Date(now - SYNC_RETENTION_MS).toISOString()
+  const tombstoneQuery = db('sync_tombstones').where('deleted_at', '<', tombstoneCutoff)
 
   let auditDeleted
   let syncDeleted
+  let tombstonesDeleted
   if (dryRun) {
-    const [a, s] = await Promise.all([
+    const [a, s, t] = await Promise.all([
       auditQuery.count('* as count').first(),
       syncQuery.count('* as count').first(),
+      tombstoneQuery.count('* as count').first(),
     ])
     auditDeleted = Number(a?.count ?? 0)
     syncDeleted = Number(s?.count ?? 0)
+    tombstonesDeleted = Number(t?.count ?? 0)
   } else {
     auditDeleted = await deleteInBatches(db, 'audit_log', 'created_at', auditCutoff)
     syncDeleted = await deleteInBatches(db, 'sync_log', 'synced_at', syncCutoff)
+    tombstonesDeleted = await deleteInBatches(db, 'sync_tombstones', 'deleted_at', tombstoneCutoff)
   }
 
   log(`[retention] audit_log rows ${verb}: ${auditDeleted}`)
   log(`[retention] sync_log  rows ${verb}: ${syncDeleted}`)
+  log(`[retention] sync_tombstones rows ${verb}: ${tombstonesDeleted}`)
 
-  return { auditDeleted, syncDeleted, auditCutoff, syncCutoff, dryRun }
+  return { auditDeleted, syncDeleted, tombstonesDeleted, auditCutoff, syncCutoff, dryRun }
 }
 
 module.exports = { runRetention, BATCH_SIZE }

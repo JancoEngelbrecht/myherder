@@ -1,8 +1,18 @@
 // @ts-nocheck
+// ── Sync push/pull ──────────────────────────────────────────────
+//
+// Push applies each queued phone change through the same write service the
+// REST routes use (services/writes/*), so offline captures get identical
+// validation, side effects, permissions, audit and tombstones.
 import db from '../config/database'
 import { randomUUID as uuidv4 } from 'crypto'
+const { SYNC_ENTITIES, PUSH_ENTITIES } = require('./writes')
+const { DomainError, STALE_CODE } = require('./writes/context')
+const { hasPermission } = require('./writes/policy')
+const { decodeJson } = require('./writes/jsonColumns')
 
-// ── Types ────────────────────────────────────────────────────────
+/** Tombstones (and sync_log) older than this are trimmed; older `since` → full pull. */
+const SYNC_RETENTION_MS = 90 * 86400 * 1000
 
 interface SyncUser {
   id: string
@@ -11,13 +21,12 @@ interface SyncUser {
   permissions?: string[]
 }
 
-interface EntityMapping {
-  table: string
-  softDelete: boolean
-  requiredRole: string | null
-  requiredPermission: string | null
-  ownerField?: string
-  allowedFields: string[]
+interface PushChange {
+  entityType: string
+  action: 'create' | 'update' | 'delete'
+  id: string
+  data?: Record<string, unknown> | null
+  baseUpdatedAt?: string | null
 }
 
 interface ChangeResult {
@@ -26,486 +35,81 @@ interface ChangeResult {
   status: 'applied' | 'conflict' | 'error'
   serverData?: Record<string, unknown>
   error?: string
+  code?: string
+  retryable?: boolean
 }
 
-// ── Entity-to-Table Mapping ─────────────────────────────────────
-//
-// requiredRole: 'admin' means only admins may write this entity via sync.
-// requiredPermission: workers need this permission to write the entity.
-// allowedFields: only these columns may be written (unknown fields are silently dropped).
+// ── Push ────────────────────────────────────────────────────────
 
-const ENTITY_MAP: Record<string, EntityMapping> = {
-  animals: {
-    table: 'animals',
-    softDelete: true,
-    requiredRole: null,
-    requiredPermission: 'can_manage_animals',
-    allowedFields: [
-      'tag_number',
-      'name',
-      'sex',
-      'dob',
-      'status',
-      'breed_type_id',
-      'sire_id',
-      'dam_id',
-      'breed',
-      'life_phase_override',
-      'species_id',
-      'birth_event_id',
-      'notes',
-      'created_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  // Backward compat alias — accept 'cows' entity type for 1 release cycle
-  // (clients with queued offline changes from before the rename)
-  cows: {
-    table: 'animals',
-    softDelete: true,
-    requiredRole: null,
-    requiredPermission: 'can_manage_animals',
-    allowedFields: [
-      'tag_number',
-      'name',
-      'sex',
-      'dob',
-      'status',
-      'breed_type_id',
-      'sire_id',
-      'dam_id',
-      'breed',
-      'life_phase_override',
-      'species_id',
-      'birth_event_id',
-      'notes',
-      'created_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  medications: {
-    table: 'medications',
-    softDelete: false,
-    requiredRole: 'admin',
-    requiredPermission: null,
-    allowedFields: [
-      'name',
-      'active_ingredient',
-      'unit',
-      'default_dosage',
-      'withdrawal_milk_days',
-      'withdrawal_milk_hours',
-      'withdrawal_meat_days',
-      'withdrawal_meat_hours',
-      'notes',
-      'is_active',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  treatments: {
-    table: 'treatments',
-    softDelete: false,
-    requiredRole: null,
-    requiredPermission: 'can_log_treatments',
-    ownerField: 'administered_by',
-    allowedFields: [
-      'animal_id',
-      'medication_id',
-      'dosage',
-      'treatment_date',
-      'is_vet_visit',
-      'vet_name',
-      'cost',
-      'notes',
-      'withdrawal_end_milk',
-      'withdrawal_end_meat',
-      'health_issue_id',
-      'administered_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  healthIssues: {
-    table: 'health_issues',
-    softDelete: false,
-    requiredRole: null,
-    requiredPermission: 'can_log_issues',
-    ownerField: 'reported_by',
-    allowedFields: [
-      'animal_id',
-      'issue_types',
-      'severity',
-      'status',
-      'description',
-      'affected_teats',
-      'observed_at',
-      'resolved_at',
-      'reported_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  milkRecords: {
-    table: 'milk_records',
-    softDelete: false,
-    requiredRole: null,
-    requiredPermission: 'can_record_milk',
-    ownerField: 'recorded_by',
-    allowedFields: [
-      'animal_id',
-      'recording_date',
-      'session',
-      'session_time',
-      'litres',
-      'milk_discarded',
-      'discard_reason',
-      'notes',
-      'recorded_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  breedingEvents: {
-    table: 'breeding_events',
-    softDelete: false,
-    requiredRole: null,
-    requiredPermission: 'can_log_breeding',
-    ownerField: 'recorded_by',
-    allowedFields: [
-      'animal_id',
-      'event_type',
-      'event_date',
-      'notes',
-      'sire_id',
-      'semen_id',
-      'inseminator',
-      'heat_signs',
-      'preg_check_method',
-      'calving_details',
-      'offspring_count',
-      'cost',
-      'expected_next_heat',
-      'expected_preg_check',
-      'expected_calving',
-      'expected_dry_off',
-      'dismissed_at',
-      'dismissed_by',
-      'dismiss_reason',
-      'recorded_by',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  breedTypes: {
-    table: 'breed_types',
-    softDelete: false,
-    requiredRole: 'admin',
-    requiredPermission: null,
-    allowedFields: [
-      'name',
-      'code',
-      'species_id',
-      'gestation_days',
-      'heat_cycle_days',
-      'preg_check_days',
-      'dry_off_days',
-      'voluntary_waiting_days',
-      'calf_max_months',
-      'heifer_min_months',
-      'young_bull_min_months',
-      'is_active',
-      'sort_order',
-      'created_at',
-      'updated_at',
-    ],
-  },
-  issueTypes: {
-    table: 'issue_type_definitions',
-    softDelete: false,
-    requiredRole: 'admin',
-    requiredPermission: null,
-    allowedFields: [
-      'name',
-      'code',
-      'emoji',
-      'requires_teat_selection',
-      'is_active',
-      'sort_order',
-      'created_at',
-      'updated_at',
-    ],
-  },
-}
-
-// ── Permission Check ────────────────────────────────────────────
-
-function checkPermission(entityType: string, user: SyncUser): string | null {
-  const mapping = ENTITY_MAP[entityType]
-  if (!mapping) return null // unknown entity handled elsewhere
-
-  // Admins and super-admins bypass all permission checks
-  if (user.role === 'admin' || user.role === 'super_admin') return null
-
-  // Role restriction (e.g. admin-only entities)
-  if (mapping.requiredRole && user.role !== mapping.requiredRole) {
-    return 'Insufficient permissions'
-  }
-
-  // Permission restriction
-  if (mapping.requiredPermission) {
-    const perms = Array.isArray(user.permissions) ? user.permissions : []
-    if (!perms.includes(mapping.requiredPermission)) {
-      return 'Insufficient permissions'
-    }
-  }
-
-  return null
-}
-
-// ── Process a Single Change ─────────────────────────────────────
-
+/**
+ * Apply one change inside its own savepoint, so a failure (e.g. the second
+ * medication link of a treatment) rolls back only that change.
+ */
 async function processChange(
-  entityType: string,
-  action: string,
-  id: string,
-  data: Record<string, unknown> | null,
-  clientUpdatedAt: string | null,
+  change: PushChange,
   user: SyncUser,
+  farmId: string,
   trx: any
 ): Promise<ChangeResult> {
-  const qb = trx || db
-  const mapping = ENTITY_MAP[entityType]
-  if (!mapping) {
-    return { id, entityType, status: 'error', error: `Unknown entity type: ${entityType}` }
+  const { entityType, action, id } = change
+  const service = PUSH_ENTITIES[entityType]
+  const base = { id, entityType }
+  if (!service) {
+    return {
+      ...base,
+      status: 'error',
+      error: `Unknown entity type: ${entityType}`,
+      retryable: false,
+    }
   }
 
-  // Permission gate
-  const permError = checkPermission(entityType, user)
-  if (permError) {
-    return { id, entityType, status: 'error', error: permError }
-  }
-
-  const { table, softDelete, allowedFields } = mapping
-
-  // Strip data to only allowed fields
-  const safeData = data ? pickFields(data, allowedFields) : data
+  const decode = (row) => (row ? decodeJson({ ...row }, service.jsonColumns) : row)
+  const data = change.data || {}
 
   try {
-    if (action === 'create') {
-      return await handleCreate(qb, table, entityType, id, safeData, user, mapping.ownerField)
-    } else if (action === 'update') {
-      return await handleUpdate(
-        qb,
-        table,
-        entityType,
-        id,
-        safeData,
-        clientUpdatedAt,
-        user,
-        mapping.ownerField
-      )
-    } else if (action === 'delete') {
-      return await handleDelete(qb, table, entityType, id, softDelete, user, mapping.ownerField)
-    } else {
-      return { id, entityType, status: 'error', error: `Unknown action: ${action}` }
-    }
-  } catch (err: any) {
-    console.error(`[sync] processChange error — entity=${entityType} id=${id}:`, err.message)
-    return { id, entityType, status: 'error', error: 'Failed to apply change' }
-  }
-}
-
-// ── Field Allowlist ─────────────────────────────────────────────
-
-function pickFields(
-  data: Record<string, unknown>,
-  allowedFields: string[]
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  for (const field of allowedFields) {
-    if (Object.prototype.hasOwnProperty.call(data, field)) {
-      result[field] = data[field]
-    }
-  }
-  return result
-}
-
-async function handleCreate(
-  qb: any,
-  table: string,
-  entityType: string,
-  id: string,
-  data: Record<string, unknown> | null,
-  user: SyncUser,
-  ownerField?: string
-): Promise<ChangeResult> {
-  const existing = await qb(table).where({ id }).where('farm_id', user.farm_id).first()
-  if (existing) {
-    // Already exists — verify ownership before returning data
-    if (ownerField && user && user.role !== 'admin' && existing[ownerField] !== user.id) {
-      return {
-        id,
-        entityType,
-        status: 'error',
-        error: 'Cannot access records owned by another user',
+    const serverData = await trx.transaction(async (savepoint) => {
+      const ctx = { user, farmId, trx: savepoint, source: 'sync' }
+      if (action === 'create') return (await service.create(ctx, { ...data, id })).row
+      if (action === 'update') {
+        return service.update(ctx, id, data, { baseUpdatedAt: change.baseUpdatedAt })
       }
-    }
-    return { id, entityType, status: 'applied', serverData: existing }
-  }
-
-  // Milk records: check business-key uniqueness (animal_id + session + recording_date)
-  if (table === 'milk_records' && data && data.animal_id && data.session && data.recording_date) {
-    const duplicate = await qb(table)
-      .where('farm_id', user.farm_id)
-      .where('animal_id', data.animal_id)
-      .where('session', data.session)
-      .where('recording_date', data.recording_date)
-      .first()
-    if (duplicate) {
-      return {
-        id,
-        entityType,
-        status: 'conflict',
-        serverData: duplicate,
-        error: 'Duplicate milk record for this animal/session/date',
+      if (action === 'delete') {
+        await service.remove(ctx, id)
+        return undefined
       }
-    }
+      throw new DomainError(400, `Unknown action: ${action}`)
+    })
+    return { ...base, status: 'applied', ...(serverData ? { serverData: decode(serverData) } : {}) }
+  } catch (err) {
+    return toResult(base, action, err, decode)
   }
-
-  const now = new Date().toISOString()
-  const row: Record<string, unknown> = {
-    ...data,
-    id,
-    created_at: now,
-    updated_at: now,
-  }
-
-  // Enforce ownership: non-admin users must own their own records
-  if (ownerField && user && user.role !== 'admin') {
-    row[ownerField] = user.id
-  }
-
-  // Stamp farm_id from the authenticated user
-  if (user && user.farm_id) {
-    row.farm_id = user.farm_id
-  }
-
-  // Remove any client-side-only fields
-  delete row.autoId
-
-  await qb(table).insert(row)
-  return { id, entityType, status: 'applied', serverData: row }
 }
 
-async function handleUpdate(
-  qb: any,
-  table: string,
-  entityType: string,
-  id: string,
-  data: Record<string, unknown> | null,
-  clientUpdatedAt: string | null,
-  user: SyncUser,
-  ownerField?: string
-): Promise<ChangeResult> {
-  const existing = await qb(table).where({ id }).where('farm_id', user.farm_id).first()
-  if (!existing) {
-    return { id, entityType, status: 'error', error: 'Record not found' }
+function toResult(base, action, err, decode): ChangeResult {
+  if (!(err instanceof DomainError)) {
+    console.error(`[sync] ${base.entityType} ${action} ${base.id} failed:`, err.message)
+    return { ...base, status: 'error', error: 'Failed to apply change', retryable: true }
   }
-
-  // Ownership check: non-admin users can only update their own records
-  if (ownerField && user && user.role !== 'admin' && existing[ownerField] !== user.id) {
+  // Someone else changed the record since this phone last saw it, or the same
+  // business record (cow/session/day milk) already exists: keep the server copy.
+  if (err.code === STALE_CODE || (err.status === 409 && err.data)) {
     return {
-      id,
-      entityType,
-      status: 'error',
-      error: 'Cannot modify records owned by another user',
+      ...base,
+      status: 'conflict',
+      serverData: decode(err.data),
+      error: err.message,
+      code: err.code,
     }
   }
-
-  // Conflict check: last-write-wins (use Date objects for reliable comparison)
-  // Cap client timestamp to server-now + 5min to prevent LWW forgery with future dates
-  const serverUpdatedAt = existing.updated_at
-  if (serverUpdatedAt && clientUpdatedAt) {
-    const serverTime = new Date(serverUpdatedAt).getTime()
-    const rawClientTime = new Date(clientUpdatedAt).getTime()
-    const nowMs = Date.now()
-    const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
-    const clientTime = Math.min(rawClientTime, nowMs + MAX_CLOCK_SKEW_MS)
-    if (!isNaN(serverTime) && !isNaN(clientTime) && serverTime > clientTime) {
-      // Server is newer — conflict, return server version
-      return { id, entityType, status: 'conflict', serverData: existing }
-    }
-  }
-
-  // Client is newer or equal — apply
-  const now = new Date().toISOString()
-  const updateData: Record<string, unknown> = { ...data, updated_at: now }
-
-  // Track status change timestamp for animals
-  if (table === 'animals' && updateData.status && updateData.status !== existing.status) {
-    updateData.status_changed_at = now
-  }
-
-  // Remove immutable fields
-  delete updateData.id
-  delete updateData.created_at
-  delete updateData.autoId
-
-  await qb(table).where({ id }).where('farm_id', user.farm_id).update(updateData)
-  return { id, entityType, status: 'applied', serverData: { ...existing, ...updateData } }
+  // Deleting something that is already gone is a success
+  if (action === 'delete' && err.status === 404) return { ...base, status: 'applied' }
+  return { ...base, status: 'error', error: err.message, code: err.code, retryable: err.retryable }
 }
 
-async function handleDelete(
-  qb: any,
-  table: string,
-  entityType: string,
-  id: string,
-  softDelete: boolean,
-  user: SyncUser,
-  ownerField?: string
-): Promise<ChangeResult> {
-  const existing = await qb(table).where({ id }).where('farm_id', user.farm_id).first()
-  if (!existing) {
-    return { id, entityType, status: 'applied' } // Already gone
-  }
+// ── Pull ────────────────────────────────────────────────────────
 
-  // Ownership check: non-admin users can only delete their own records
-  if (ownerField && user && user.role !== 'admin' && existing[ownerField] !== user.id) {
-    return {
-      id,
-      entityType,
-      status: 'error',
-      error: 'Cannot delete records owned by another user',
-    }
-  }
-
-  if (softDelete) {
-    const now = new Date().toISOString()
-    await qb(table)
-      .where({ id })
-      .where('farm_id', user.farm_id)
-      .update({ deleted_at: now, updated_at: now })
-  } else {
-    await qb(table).where({ id }).where('farm_id', user.farm_id).delete()
-  }
-
-  return { id, entityType, status: 'applied' }
-}
-
-// ── Pull Data ───────────────────────────────────────────────────
-
-// Permission-to-entity mapping for read access filtering.
-// Reference data (cows, breedTypes, issueTypes) is always included.
-// Other entities require the matching permission.
-const ENTITY_READ_PERMISSIONS: Record<string, string> = {
-  milkRecords: 'can_record_milk',
-  treatments: 'can_log_treatments',
-  medications: 'can_log_treatments',
-  healthIssues: 'can_log_issues',
-  breedingEvents: 'can_log_breeding',
+function canRead(user: SyncUser, permission: string | null): boolean {
+  return !permission || hasPermission(user, permission)
 }
 
 async function pullData(
@@ -514,85 +118,63 @@ async function pullData(
   farmId: string,
   user: SyncUser
 ): Promise<Record<string, unknown>> {
-  const deleted: Array<{ entityType: string; id: string }> = []
+  // A phone that has been away longer than tombstones are kept must start over
+  const tooOld = since && Date.now() - new Date(since).getTime() > SYNC_RETENTION_MS
+  const incremental = !full && !!since && !tooOld
 
-  // Filter entities by user permissions (admin/super_admin bypass)
-  const isAdmin = user && (user.role === 'admin' || user.role === 'super_admin')
-  const userPerms = (user && user.permissions) || []
-  const entries = Object.entries(ENTITY_MAP).filter(([entityType]) => {
-    if (isAdmin) return true
-    const requiredPerm = ENTITY_READ_PERMISSIONS[entityType]
-    if (!requiredPerm) return true // reference data (animals, breedTypes, issueTypes)
-    return userPerms.includes(requiredPerm)
-  })
+  const entries = Object.entries(SYNC_ENTITIES).filter(([, svc]) =>
+    canRead(user, svc.readPermission)
+  )
 
-  // Run all entity queries in parallel
-  const entityResults = await Promise.all(
-    entries.map(async ([entityType, { table, softDelete }]) => {
-      let query = db(table).where('farm_id', farmId)
+  const results = await Promise.all(
+    entries.map(async ([entityType, svc]) => {
+      let query = db(svc.table).where('farm_id', farmId)
+      if (incremental) query = query.where('updated_at', '>', since)
+      else if (svc.softDelete) query = query.whereNull('deleted_at')
+      const rows = (await query)
+        .filter((r) => !r.deleted_at)
+        .map((r) => decodeJson(r, svc.jsonColumns))
 
-      if (full) {
-        // Full pull: return all non-deleted records
-        if (softDelete) query = query.whereNull('deleted_at')
-      } else if (since) {
-        // Incremental: return records updated since timestamp
-        query = query.where('updated_at', '>', since)
-      } else {
-        // No since and not full — return all non-deleted
-        if (softDelete) query = query.whereNull('deleted_at')
-      }
-
-      const rows = await query
-
-      if (!full && since && softDelete) {
-        // Return soft-deleted IDs bounded by `since` — only deletions that
-        // occurred after the client's last sync timestamp are returned.
-        const deletedRows = await db(table)
+      let deleted = []
+      if (incremental && svc.softDelete) {
+        const gone = await db(svc.table)
           .where('farm_id', farmId)
           .whereNotNull('deleted_at')
           .where('deleted_at', '>', since)
           .select('id')
-
-        const entityDeleted = deletedRows.map((row: { id: string }) => ({
-          entityType,
-          id: row.id,
-        }))
-        return {
-          entityType,
-          rows: rows.filter((r: any) => !r.deleted_at),
-          deleted: entityDeleted,
-        }
+        deleted = gone.map((r) => ({ entityType, id: r.id }))
       }
-
-      return { entityType, rows, deleted: [] }
+      return { entityType, rows, deleted }
     })
   )
 
   const result: Record<string, unknown> = {}
-  for (const { entityType, rows, deleted: entityDeleted } of entityResults) {
+  const deleted = []
+  for (const { entityType, rows, deleted: d } of results) {
     result[entityType] = rows
-    deleted.push(...entityDeleted)
+    deleted.push(...d)
   }
 
-  // Include species data (small static table, always included)
+  if (incremental) {
+    const readable = new Set(entries.map(([entityType]) => entityType))
+    const hardDeletes = await db('sync_tombstones')
+      .where('farm_id', farmId)
+      .where('deleted_at', '>', since)
+      .select('entity_type', 'entity_id')
+    for (const t of hardDeletes) {
+      if (readable.has(t.entity_type)) deleted.push({ entityType: t.entity_type, id: t.entity_id })
+    }
+  }
+
   let species: unknown[] = []
   try {
-    species = await db('species').where('is_active', true).orderBy('sort_order')
-    species = (species as any[]).map((row) => {
-      if (row.config && typeof row.config === 'string') {
-        try {
-          row.config = JSON.parse(row.config)
-        } catch {
-          row.config = {}
-        }
-      }
-      return row
-    })
+    species = (await db('species').where('is_active', true).orderBy('sort_order')).map((row) =>
+      decodeJson(row, ['config'], { config: {} })
+    )
   } catch {
     /* species table may not exist yet */
   }
 
-  // Include farm's species assignment
   let farmSpecies = null
   try {
     farmSpecies = await db('farm_species').where('farm_id', farmId).first()
@@ -600,7 +182,14 @@ async function pullData(
     /* farm_species table may not exist yet */
   }
 
-  return { ...result, species, farmSpecies, deleted, syncedAt: new Date().toISOString() }
+  return {
+    ...result,
+    species,
+    farmSpecies,
+    deleted,
+    fullPull: !incremental,
+    syncedAt: new Date().toISOString(),
+  }
 }
 
 // ── Sync Log ────────────────────────────────────────────────────
@@ -627,6 +216,4 @@ async function logSync(
   })
 }
 
-// ── Helpers ─────────────────────────────────────────────────────
-
-module.exports = { processChange, pullData, logSync }
+module.exports = { processChange, pullData, logSync, SYNC_RETENTION_MS }

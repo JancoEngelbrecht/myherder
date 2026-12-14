@@ -59,7 +59,9 @@ export async function update(
   const existing = await findInFarm(ctx, table, id, 'Medication not found')
   assertNotStale(existing, options.baseUpdatedAt)
 
-  const value = validate(schema, patch, { partial: true })
+  // Validate only what changed — unchanged fields from a cached full record
+  // (e.g. a MySQL date re-serialised as ISO) must not fail validation
+  const value = validate(schema, changedFields(existing, patch), { partial: true })
   delete value.id
   const changes = changedFields(existing, value)
   if (!Object.keys(changes).length) return existing

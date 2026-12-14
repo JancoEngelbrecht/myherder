@@ -47,6 +47,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.raw('PRAGMA foreign_keys = OFF')
   await db('sync_log').del()
+  await db('sync_tombstones').del()
   await db('audit_log').del()
   await db('users').del()
   await db('farms').del()
@@ -105,6 +106,26 @@ describe('retention cron — audit_log', () => {
   it('handles empty audit_log without error', async () => {
     const result = await runRetentionWithDb(db)
     expect(result.auditDeleted).toBe(0)
+  })
+})
+
+describe('retention cron — sync_tombstones', () => {
+  it('deletes tombstones older than 90 days and keeps recent ones', async () => {
+    for (const deletedAt of [daysAgo(91), daysAgo(200), daysAgo(5)]) {
+      await db('sync_tombstones').insert({
+        id: randomUUID(),
+        farm_id: DEFAULT_FARM_ID,
+        entity_type: 'treatments',
+        entity_id: randomUUID(),
+        deleted_at: deletedAt,
+      })
+    }
+
+    const result = await runRetentionWithDb(db)
+
+    expect(result.tombstonesDeleted).toBe(2)
+    const remaining = await db('sync_tombstones').count('* as count').first()
+    expect(Number(remaining!.count)).toBe(1)
   })
 })
 

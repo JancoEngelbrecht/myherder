@@ -38,6 +38,9 @@ const pushSchema = Joi.object({
         action: Joi.string().valid('create', 'update', 'delete').required(),
         id: Joi.string().uuid().required(),
         data: Joi.object().allow(null),
+        // Server updated_at the phone last saw (clash detection); absent for offline-created records
+        baseUpdatedAt: Joi.string().isoDate().allow(null),
+        // Legacy phone clock timestamp — accepted but no longer used for conflict resolution
         updatedAt: Joi.string().isoDate().allow(null),
       })
     )
@@ -67,22 +70,12 @@ router.post('/push', syncPushLimiter, authenticate, tenantScope, async (req, res
 
     const { deviceId, changes } = value
 
-    // Transaction ensures partial writes are rolled back if an uncaught error
-    // crashes the loop. Individual item errors (permissions, conflicts, not-found)
-    // are caught by processChange and do NOT cause rollback — partial success is by design.
+    // Changes apply in queue order. Each runs in its own savepoint inside this
+    // transaction: a failed item rolls back only itself (partial success is by design).
     const results = await db.transaction(async (trx) => {
       const batchResults = []
       for (const change of changes) {
-        const result = await processChange(
-          change.entityType,
-          change.action,
-          change.id,
-          change.data,
-          change.updatedAt,
-          req.user,
-          trx
-        )
-        batchResults.push(result)
+        batchResults.push(await processChange(change, req.user, req.farmId, trx))
       }
       return batchResults
     })
@@ -115,7 +108,7 @@ router.get('/pull', authenticate, tenantScope, async (req, res, next) => {
 
     // Count total records for logging
     const totalRecords = Object.entries(data)
-      .filter(([key]) => key !== 'syncedAt' && key !== 'deleted')
+      .filter(([key]) => !['syncedAt', 'deleted', 'species', 'farmSpecies'].includes(key))
       .reduce((sum, [, records]) => sum + (Array.isArray(records) ? records.length : 0), 0)
 
     const deviceId = value.deviceId || 'unknown'

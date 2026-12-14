@@ -163,13 +163,13 @@ describe('POST /api/sync/push', () => {
     expect(row.deleted_at).not.toBeNull()
   })
 
-  it('LWW: server row newer → returns conflict with server data', async () => {
-    // Create a cow with a future updated_at
+  it('clash: server changed since the phone last saw it → conflict with server data', async () => {
+    // Server copy was changed after the phone's base version
     const animalId = await createAnimal()
     const futureDate = '2099-01-01T00:00:00.000Z'
     await db('animals').where({ id: animalId }).update({ updated_at: futureDate })
 
-    const oldDate = '2020-01-01T00:00:00.000Z'
+    const phoneBase = '2020-01-01T00:00:00.000Z'
     const res = await request(app)
       .post('/api/sync/push')
       .set('Authorization', adminToken())
@@ -181,7 +181,7 @@ describe('POST /api/sync/push', () => {
             action: 'update',
             id: animalId,
             data: { name: 'Client Attempt' },
-            updatedAt: oldDate,
+            baseUpdatedAt: phoneBase,
           },
         ],
       })
@@ -189,9 +189,10 @@ describe('POST /api/sync/push', () => {
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('conflict')
     expect(res.body.results[0].serverData).toBeDefined()
+    expect((await db('animals').where({ id: animalId }).first()).name).not.toBe('Client Attempt')
   })
 
-  it('LWW: client row newer → applies client data', async () => {
+  it('no clash: server unchanged since the phone base → applies client data', async () => {
     const animalId = await createAnimal()
     const oldDate = '2020-01-01T00:00:00.000Z'
     await db('animals').where({ id: animalId }).update({ updated_at: oldDate })
@@ -208,6 +209,7 @@ describe('POST /api/sync/push', () => {
             action: 'update',
             id: animalId,
             data: { name: 'Client Wins' },
+            baseUpdatedAt: oldDate,
             updatedAt: newerDate,
           },
         ],
@@ -273,7 +275,7 @@ describe('POST /api/sync/push', () => {
     expect(row.tag_number).toBe(`LEGCY-${newId.slice(0, 6)}`)
   })
 
-  it('returns generic error message (not raw DB details) for invalid data', async () => {
+  it('returns a domain message (not raw DB details) for a duplicate tag', async () => {
     // Send a cow create with a duplicate tag_number to trigger a DB constraint error.
     // The server should log internally but only return a generic message to the client.
     const id = randomUUID()
@@ -308,7 +310,8 @@ describe('POST /api/sync/push', () => {
     const result = res.body.results[0]
     expect(result.status).toBe('error')
     // Must not leak column names or SQL details
-    expect(result.error).toBe('Failed to apply change')
+    expect(result.error).toBe('A record with that value already exists')
+    expect(result.retryable).toBe(false)
     expect(result.error).not.toMatch(/UNIQUE/i)
     expect(result.error).not.toMatch(/tag_number/i)
   })
@@ -350,7 +353,7 @@ describe('POST /api/sync/push', () => {
 // ─── POST /api/sync/push — permission checks ───────────────────────────────────
 
 describe('POST /api/sync/push — permission checks', () => {
-  it('worker cannot sync breedTypes changes (admin-only entity)', async () => {
+  it('worker cannot sync breedTypes changes (admin-only entity, same as REST)', async () => {
     const id = randomUUID()
     const res = await request(app)
       .post('/api/sync/push')
@@ -370,14 +373,14 @@ describe('POST /api/sync/push — permission checks', () => {
 
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('error')
-    expect(res.body.results[0].error).toBe('Insufficient permissions')
+    expect(res.body.results[0].error).toBe('Admin access required')
 
     // Verify the row was NOT created
     const row = await db('breed_types').where({ id }).first()
     expect(row).toBeUndefined()
   })
 
-  it('worker cannot sync issueTypes changes (admin-only entity)', async () => {
+  it('worker cannot sync issueTypes changes (admin-only entity, same as REST)', async () => {
     const id = randomUUID()
     const res = await request(app)
       .post('/api/sync/push')
@@ -397,14 +400,14 @@ describe('POST /api/sync/push — permission checks', () => {
 
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('error')
-    expect(res.body.results[0].error).toBe('Insufficient permissions')
+    expect(res.body.results[0].error).toBe('Admin access required')
   })
 
-  it('worker cannot sync medications changes (admin-only entity)', async () => {
+  it('worker without can_manage_medications cannot sync medication changes (same as REST)', async () => {
     const id = randomUUID()
     const res = await request(app)
       .post('/api/sync/push')
-      .set('Authorization', workerToken())
+      .set('Authorization', workerTokenWith(['can_log_treatments']))
       .send({
         deviceId: randomUUID(),
         changes: [
@@ -597,7 +600,8 @@ describe('GET /api/sync/pull', () => {
     })
 
     const res = await request(app)
-      .get(`/api/sync/pull?since=2020-01-01T00:00:00.000Z`)
+      .get('/api/sync/pull')
+      .query({ since: new Date(Date.now() - 86400e3).toISOString() })
       .set('Authorization', adminToken())
 
     expect(res.status).toBe(200)
@@ -605,16 +609,19 @@ describe('GET /api/sync/pull', () => {
     expect(deletedIds).toContain(animalId)
   })
 
-  it('tombstone bounded by since: animal deleted in 2020 is NOT returned when since=2025', async () => {
+  const daysAgo = (n) => new Date(Date.now() - n * 86400e3).toISOString()
+
+  it('tombstone bounded by since: deleted 30 days ago is NOT returned when since=10 days ago', async () => {
     const animalId = await createAnimal({ name: 'Old Delete Sync' })
-    const deletedAt = '2020-06-15T12:00:00.000Z'
+    const deletedAt = daysAgo(30)
     await db('animals').where({ id: animalId }).update({
       deleted_at: deletedAt,
       updated_at: deletedAt,
     })
 
     const res = await request(app)
-      .get('/api/sync/pull?since=2025-01-01T00:00:00.000Z')
+      .get('/api/sync/pull')
+      .query({ since: daysAgo(10) })
       .set('Authorization', adminToken())
 
     expect(res.status).toBe(200)
@@ -622,16 +629,17 @@ describe('GET /api/sync/pull', () => {
     expect(deletedIds).not.toContain(animalId)
   })
 
-  it('tombstone bounded by since: animal deleted in 2020 IS returned when since=2019', async () => {
+  it('tombstone bounded by since: deleted 30 days ago IS returned when since=60 days ago', async () => {
     const animalId = await createAnimal({ name: 'Old Delete Sync 2' })
-    const deletedAt = '2020-06-15T12:00:00.000Z'
+    const deletedAt = daysAgo(30)
     await db('animals').where({ id: animalId }).update({
       deleted_at: deletedAt,
       updated_at: deletedAt,
     })
 
     const res = await request(app)
-      .get('/api/sync/pull?since=2019-01-01T00:00:00.000Z')
+      .get('/api/sync/pull')
+      .query({ since: daysAgo(60) })
       .set('Authorization', adminToken())
 
     expect(res.status).toBe(200)
@@ -641,7 +649,7 @@ describe('GET /api/sync/pull', () => {
 
   it('tombstone bounded by since: strict boundary — since == deleted_at does NOT return the item', async () => {
     const animalId = await createAnimal({ name: 'Boundary Sync' })
-    const deletedAt = '2020-06-15T12:00:00.000Z'
+    const deletedAt = daysAgo(5)
     await db('animals').where({ id: animalId }).update({
       deleted_at: deletedAt,
       updated_at: deletedAt,
@@ -649,7 +657,8 @@ describe('GET /api/sync/pull', () => {
 
     // since == deleted_at: strict > means NOT returned
     const res = await request(app)
-      .get(`/api/sync/pull?since=${deletedAt}`)
+      .get('/api/sync/pull')
+      .query({ since: deletedAt })
       .set('Authorization', adminToken())
 
     expect(res.status).toBe(200)
@@ -705,7 +714,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('error')
-    expect(res.body.results[0].error).toContain('Cannot modify records owned by another user')
+    expect(res.body.results[0].error).toContain('Not authorised to edit this record')
 
     // Verify DB was not changed
     const record = await db('milk_records').where('id', recordId).first()
@@ -714,7 +723,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
     await db('milk_records').where('id', recordId).del()
   })
 
-  it('blocks worker B from deleting worker A milk record', async () => {
+  it('blocks worker B from deleting worker A milk record (deletes are admin-only, same as REST)', async () => {
     const recordId = randomUUID()
     const now = new Date().toISOString()
     await db('milk_records').insert({
@@ -746,7 +755,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('error')
-    expect(res.body.results[0].error).toContain('Cannot delete records owned by another user')
+    expect(res.body.results[0].error).toContain('Admin access required')
 
     // Record still exists
     const record = await db('milk_records').where('id', recordId).first()

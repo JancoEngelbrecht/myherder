@@ -151,8 +151,10 @@ export async function update(
   assertNotStale(existing, options.baseUpdatedAt)
 
   const decoded = decodeJson({ ...patch }, jsonColumns)
-  const value = validate(updateSchema, decoded, { partial: true })
-  const changes = changedFields(decodeJson({ ...existing }, jsonColumns), value)
+  const current = decodeJson({ ...existing }, jsonColumns)
+  // Validate only what changed (cached full records carry unchanged fields)
+  const value = validate(updateSchema, changedFields(current, decoded), { partial: true })
+  const changes = changedFields(current, value)
   const wantsDismiss = !!decoded.dismissed_at && !existing.dismissed_at
 
   if (!Object.keys(changes).length && !wantsDismiss) return parseRow({ ...existing })

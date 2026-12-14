@@ -34,7 +34,7 @@ export const createSchema = Joi.object({
     .required(),
   cost: Joi.number().precision(2).min(0).allow(null),
   treatment_date: Joi.string().isoDate().required(),
-  is_vet_visit: Joi.boolean(),
+  is_vet_visit: Joi.boolean().truthy(1).falsy(0),
   vet_name: Joi.string().max(100).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
 })
