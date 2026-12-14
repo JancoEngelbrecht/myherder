@@ -4,7 +4,7 @@
 
     <div class="page-content">
       <!-- Search -->
-      <div data-tour="animal-search" class="search-bar">
+      <div class="search-bar">
         <SearchInput
           v-model="searchQuery"
           :placeholder="t('animals.searchPlaceholder')"
@@ -13,7 +13,7 @@
       </div>
 
       <!-- Status filter chips -->
-      <div data-tour="animal-filters" class="filter-chips filter-chips-wrap">
+      <div class="filter-chips filter-chips-wrap">
         <button
           v-for="f in filters"
           :key="f.value"
@@ -233,7 +233,7 @@
       </div>
 
       <!-- List -->
-      <div v-else data-tour="animal-cards" class="animal-list">
+      <div v-else class="animal-list">
         <template v-if="readyToBreed">
           <p class="ready-to-breed-note">
             {{ t('animals.readyToBreedNote') }} ({{ displayedAnimals.length }} /
@@ -256,15 +256,12 @@
     <!-- FAB -->
     <button
       v-if="authStore.canManageAnimals"
-      data-tour="animal-add"
       class="fab"
       :title="t('animals.addAnimal', { species: singular })"
       @click="router.push('/animals/new')"
     >
       +
     </button>
-
-    <TourButton above-fab @start-tour="startTour" />
   </div>
 </template>
 
@@ -282,8 +279,6 @@ import AppIcon from '../components/atoms/AppIcon.vue'
 import AnimalCard from '../components/organisms/AnimalCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
-import TourButton from '../components/atoms/TourButton.vue'
-import { useTour } from '../composables/useTour'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -321,37 +316,6 @@ const page = ref(1)
 const limit = ref(20)
 
 if (!breedTypesStore.hasData) breedTypesStore.fetchActive()
-
-const { startTour } = useTour('animal-list', () => [
-  {
-    element: '[data-tour="animal-search"]',
-    popover: {
-      title: t('tour.cowList.search.title'),
-      description: t('tour.cowList.search.desc'),
-    },
-  },
-  {
-    element: '[data-tour="animal-filters"]',
-    popover: {
-      title: t('tour.cowList.filters.title'),
-      description: t('tour.cowList.filters.desc'),
-    },
-  },
-  {
-    element: '[data-tour="animal-cards"]',
-    popover: {
-      title: t('tour.cowList.cowCard.title'),
-      description: t('tour.cowList.cowCard.desc'),
-    },
-  },
-  {
-    element: '[data-tour="animal-add"]',
-    popover: {
-      title: t('tour.cowList.addBtn.title'),
-      description: t('tour.cowList.addBtn.desc'),
-    },
-  },
-])
 
 const filters = [
   { value: '', labelKey: 'animals.filterAll' },

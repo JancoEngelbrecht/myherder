@@ -11,7 +11,7 @@
 
       <template v-if="!offline">
         <!-- Daily KPI cards -->
-        <section data-tour="analytics-kpis" class="kpi-section">
+        <section class="kpi-section">
           <h2 class="analytics-title">{{ t('analytics.landing.todaySnapshot') }}</h2>
 
           <div v-if="loading" class="center-spinner"><div class="spinner" /></div>
@@ -98,7 +98,7 @@
         </section>
 
         <!-- Category navigation -->
-        <section data-tour="analytics-categories" class="categories-section">
+        <section class="categories-section">
           <h2 class="analytics-title">{{ t('analytics.categories.title') }}</h2>
 
           <div class="categories-grid">
@@ -157,8 +157,6 @@
         </section>
       </template>
     </div>
-
-    <TourButton v-if="!offline" @start-tour="startTour" />
   </div>
 </template>
 
@@ -167,32 +165,13 @@ import { ref, computed, onMounted } from 'vue'
 import api from '../services/api'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
-import TourButton from '../components/atoms/TourButton.vue'
 import { useAnalytics } from '../composables/useAnalytics'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
-import { useTour } from '../composables/useTour'
 import '../assets/analytics.css'
 
 const { offline, flags, handleError, t } = useAnalytics()
 const { singular, plural } = useSpeciesTerms()
 const sp = computed(() => ({ animal: singular.value, animals: plural.value }))
-
-const { startTour } = useTour('analytics', () => [
-  {
-    element: '[data-tour="analytics-kpis"]',
-    popover: {
-      title: t('tour.analytics.kpis.title'),
-      description: t('tour.analytics.kpis.desc'),
-    },
-  },
-  {
-    element: '[data-tour="analytics-categories"]',
-    popover: {
-      title: t('tour.analytics.categories.title'),
-      description: t('tour.analytics.categories.desc'),
-    },
-  },
-])
 
 // ── State ─────────────────────────────────────────────
 

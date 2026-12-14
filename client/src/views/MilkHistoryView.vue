@@ -4,7 +4,7 @@
 
     <div class="page-content">
       <!-- Date range -->
-      <div data-tour="history-filters" class="date-range-row">
+      <div class="date-range-row">
         <div class="date-field">
           <label class="filter-label">{{ t('milkHistory.dateFrom') }}</label>
           <input v-model="dateFrom" type="date" class="form-input" @change="resetAndFetch" />
@@ -17,7 +17,7 @@
       </div>
 
       <!-- Search -->
-      <div data-tour="history-search" class="search-bar">
+      <div class="search-bar">
         <SearchInput
           v-model="searchQuery"
           :placeholder="t('milkHistory.searchPlaceholder')"
@@ -122,12 +122,12 @@
       </div>
 
       <!-- Record list -->
-      <div v-else data-tour="history-records" class="record-list">
+      <div v-else class="record-list">
         <MilkRecordCard v-for="rec in records" :key="rec.id" :record="rec" />
       </div>
 
       <!-- Pagination -->
-      <div data-tour="history-pagination">
+      <div>
         <PaginationBar
           :total="total"
           :page="page"
@@ -137,8 +137,6 @@
         />
       </div>
     </div>
-
-    <TourButton @start-tour="startTour" />
   </div>
 </template>
 
@@ -150,12 +148,10 @@ import MilkRecordCard from '../components/molecules/MilkRecordCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
-import TourButton from '../components/atoms/TourButton.vue'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
-import { useTour } from '../composables/useTour'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -342,37 +338,6 @@ onMounted(() => {
   fetchRecords()
   fetchRecorders()
 })
-
-const { startTour } = useTour('milk-history', () => [
-  {
-    element: '[data-tour="history-filters"]',
-    popover: {
-      title: t('tour.milkHistory.filters.title'),
-      description: t('tour.milkHistory.filters.desc'),
-    },
-  },
-  {
-    element: '[data-tour="history-search"]',
-    popover: {
-      title: t('tour.milkHistory.search.title'),
-      description: t('tour.milkHistory.search.desc'),
-    },
-  },
-  {
-    element: '[data-tour="history-records"]',
-    popover: {
-      title: t('tour.milkHistory.records.title'),
-      description: t('tour.milkHistory.records.desc'),
-    },
-  },
-  {
-    element: '[data-tour="history-pagination"]',
-    popover: {
-      title: t('tour.milkHistory.pagination.title'),
-      description: t('tour.milkHistory.pagination.desc'),
-    },
-  },
-])
 </script>
 
 <style scoped>

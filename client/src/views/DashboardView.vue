@@ -65,7 +65,6 @@
         <RouterLink
           to="/cows"
           class="herd-card"
-          data-tour="dashboard-herd"
           :data-herd-total="herdTotal"
           :data-herd-pregnant="herdPregnant"
         >
@@ -96,7 +95,6 @@
             (flags.healthIssues && hasPermission('can_log_issues'))
           "
           class="action-pair"
-          data-tour="dashboard-actions"
         >
           <RouterLink
             v-if="flags.breeding && hasPermission('can_log_breeding')"
@@ -211,8 +209,6 @@
       </template>
       <!-- end normal farm dashboard -->
     </div>
-
-    <TourButton v-if="hasFarmContext" @start-tour="startTour" />
   </div>
 </template>
 
@@ -224,9 +220,7 @@ import { useFeatureFlagsStore } from '../stores/featureFlags'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 import api from '../services/api'
 import AppHeader from '../components/organisms/AppHeader.vue'
-import TourButton from '../components/atoms/TourButton.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
-import { useTour } from '../composables/useTour'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -236,36 +230,6 @@ const { icon: speciesIcon, collectiveNoun } = useSpeciesTerms()
 const flags = computed(() => featureFlagsStore.flags)
 const { hasPermission } = authStore
 const hasFarmContext = computed(() => !!authStore.user?.farm_id)
-
-const { startTour } = useTour('dashboard', () => [
-  {
-    popover: {
-      title: t('tour.dashboard.welcome.title'),
-      description: t('tour.dashboard.welcome.desc'),
-    },
-  },
-  {
-    element: '[data-tour="dashboard-herd"]',
-    popover: {
-      title: t('tour.dashboard.stats.title'),
-      description: t('tour.dashboard.stats.desc'),
-    },
-  },
-  {
-    element: '[data-tour="dashboard-actions"]',
-    popover: {
-      title: t('tour.dashboard.quickActions.title'),
-      description: t('tour.dashboard.quickActions.desc'),
-    },
-  },
-  {
-    element: '.bottom-nav',
-    popover: {
-      title: t('tour.dashboard.nav.title'),
-      description: t('tour.dashboard.nav.desc'),
-    },
-  },
-])
 
 const summaryLoading = ref(true)
 const systemStats = ref(null)
