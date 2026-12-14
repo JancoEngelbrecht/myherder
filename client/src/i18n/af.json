@@ -603,7 +603,9 @@
     "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Dit kan nie ontdoen word nie.",
     "yourEntry": "Jou inskrywing",
     "conflictDuplicate": "Reeds op 'n ander toestel aangeteken",
-    "conflictDeleted": "Hierdie rekord is op 'n ander toestel uitgevee"
+    "conflictDeleted": "Hierdie rekord is op 'n ander toestel uitgevee",
+    "waitingTitle": "Wag vir 'n ander werker",
+    "waitingFor": "Gestuur wanneer {name} aanmeld"
   },
   "treatmentDetail": {
     "title": "Behandeling",
@@ -1027,7 +1029,8 @@
     "settings": "Instellings",
     "roleAdmin": "Admin",
     "roleWorker": "Werker",
-    "roleSuperAdmin": "Super Admin"
+    "roleSuperAdmin": "Super Admin",
+    "logoutConfirmPending": "Jy het {count} ongestuurde verandering(e). Dit bly op hierdie foon en word gestuur die volgende keer as jy hier aanmeld. Teken uit?"
   },
   "twoFactor": {
     "title": "Twee-Faktor Verifikasie",

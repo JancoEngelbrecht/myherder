@@ -33,6 +33,7 @@ import {
   pendingCount,
   failedItems,
   conflicts,
+  waitingItems,
   dismissConflict,
   MAX_ATTEMPTS,
   isOnline,
@@ -585,6 +586,61 @@ describe('syncManager — pushChanges', () => {
     const entries = await db.syncQueue.toArray()
     expect(entries[0].attempts).toBe(1)
     expect(entries[0].lastError).toBe('Bad push')
+  })
+})
+
+describe('syncManager — shared phone (entries belong to the worker who made them)', () => {
+  const loginAs = (id, full_name) =>
+    db.auth.put({ key: 'session', token: 't', user: { id, full_name } })
+
+  it('sends only the logged-in worker’s entries and lists the rest as waiting', async () => {
+    await loginAs('user-a', 'Anna')
+    await enqueue('milkRecords', 'create', 'm-a', { id: 'm-a', litres: 12 })
+    await loginAs('user-b', 'Ben')
+    await enqueue('milkRecords', 'create', 'm-b', { id: 'm-b', litres: 9 })
+    api.post.mockResolvedValue({
+      data: { results: [{ id: 'm-b', entityType: 'milkRecords', status: 'applied' }] },
+    })
+
+    await pushChanges()
+
+    expect(api.post.mock.calls[0][1].changes.map((c) => c.id)).toEqual(['m-b'])
+    const [left] = await db.syncQueue.toArray()
+    expect(left).toMatchObject({ id: 'm-a', userId: 'user-a', userName: 'Anna' })
+    expect(waitingItems.value.map((e) => e.id)).toEqual(['m-a'])
+  })
+
+  it('does not fold an edit into another worker’s waiting change', async () => {
+    await loginAs('user-a', 'Anna')
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
+    await loginAs('user-b', 'Ben')
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 15 })
+
+    const entries = await db.syncQueue.orderBy('autoId').toArray()
+    expect(entries.map((e) => [e.action, e.userId, e.data.litres])).toEqual([
+      ['create', 'user-a', 12],
+      ['update', 'user-b', 15],
+    ])
+  })
+
+  it('sends entries queued before users were recorded under the current login', async () => {
+    await db.syncQueue.add({
+      id: 'old-1',
+      entityType: 'animals',
+      action: 'create',
+      data: { id: 'old-1' },
+      createdAt: '2026-01-01T00:00:00Z',
+      attempts: 0,
+      lastError: null,
+    })
+    await loginAs('user-b', 'Ben')
+    api.post.mockResolvedValue({
+      data: { results: [{ id: 'old-1', entityType: 'animals', status: 'applied' }] },
+    })
+
+    await pushChanges()
+
+    expect(await getPendingCount()).toBe(0)
   })
 })
 

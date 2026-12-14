@@ -63,7 +63,11 @@ async function pushWith(db) {
   const markTx = db.transaction('syncQueue', 'readwrite')
   const queue = markTx.objectStore('syncQueue')
   const batch = (await idbGetAll(queue))
-    .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e))
+    // Only the logged-in worker's own entries (others wait for their login)
+    .filter(
+      (e) =>
+        e.attempts < MAX_ATTEMPTS && !isInFlight(e) && (!e.userId || e.userId === session.user?.id)
+    )
     .sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0))
     .slice(0, MAX_BATCH)
   if (!batch.length) return

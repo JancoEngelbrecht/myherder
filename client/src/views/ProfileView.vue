@@ -61,7 +61,11 @@
 
     <ConfirmDialog
       :show="showLogoutDialog"
-      :message="t('profile.logoutConfirm')"
+      :message="
+        ownPendingCount > 0
+          ? t('profile.logoutConfirmPending', { count: ownPendingCount })
+          : t('profile.logoutConfirm')
+      "
       :confirm-label="t('profile.logout')"
       :cancel-label="t('common.cancel')"
       @confirm="handleLogout"
@@ -79,12 +83,17 @@ import { getInitials } from '../utils/initials'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
+import { useSyncStore } from '../stores/sync'
 
 const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
 const showLogoutDialog = ref(false)
+
+// This worker's unsent changes stay on the phone and go out at their next login here
+const syncStore = useSyncStore()
+const ownPendingCount = computed(() => syncStore.pendingCount - syncStore.waitingItems.length)
 
 const initials = computed(() => getInitials(authStore.user))
 const hasFarmContext = computed(() => !!authStore.user?.farm_id)

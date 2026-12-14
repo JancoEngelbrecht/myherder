@@ -222,6 +222,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       session,
       recording_date: date,
       session_time: sessionTime || new Date().toTimeString().slice(0, 5),
+      // Withdrawal is judged at capture time, even if this syncs days later
+      captured_at: new Date().toISOString(),
       ...payload,
     }
     const cached = isUpdate ? await db.milkRecords.get(recordId) : null

@@ -10,6 +10,7 @@ import {
   initialSync,
   getPending,
   conflicts,
+  waitingItems,
   dismissConflict,
   clearConflicts,
   MAX_ATTEMPTS,
@@ -28,6 +29,16 @@ export const useSyncStore = defineStore('sync', () => {
   })
 
   const hasFailedItems = computed(() => failedItems.value.length > 0)
+
+  /** Other workers' unsent changes on this phone, grouped by name. */
+  const waitingByUser = computed(() => {
+    const byUser: Record<string, number> = {}
+    for (const entry of waitingItems.value) {
+      const name = entry.userName || '?'
+      byUser[name] = (byUser[name] || 0) + 1
+    }
+    return byUser
+  })
 
   const isStaleData = computed(() => {
     if (!lastSyncTime.value) return false // No sync yet — don't warn until first sync completes
@@ -79,10 +90,12 @@ export const useSyncStore = defineStore('sync', () => {
     lastSyncTime,
     failedItems,
     conflicts,
+    waitingItems,
 
     // Computed
     syncStatus,
     hasFailedItems,
+    waitingByUser,
     isStaleData,
     queueOverflow,
 

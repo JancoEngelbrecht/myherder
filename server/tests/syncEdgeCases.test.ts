@@ -127,3 +127,56 @@ describe('sync: push/pull edge cases', () => {
     expect(Date.parse(res.body.syncedAt)).toBeLessThan(started)
   })
 })
+
+describe('sync: milk withdrawal is judged at capture time', () => {
+  const DAY = 86400e3
+  let animalId
+
+  beforeAll(async () => {
+    animalId = await insertAnimal()
+    const medicationId = randomUUID()
+    await db('medications').insert({
+      id: medicationId,
+      farm_id: DEFAULT_FARM_ID,
+      name: 'Capture-time Med',
+      withdrawal_milk_hours: 96,
+      withdrawal_meat_days: 0,
+      is_active: true,
+      created_at: iso(),
+      updated_at: iso(),
+    })
+    // Treated 5 days ago; milk withdrawal ended 1 day ago
+    await db('treatments').insert({
+      medication_id: medicationId,
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      administered_by: (await db('users').where('farm_id', DEFAULT_FARM_ID).first()).id,
+      treatment_date: iso(-5 * DAY),
+      withdrawal_end_milk: iso(-1 * DAY),
+      created_at: iso(),
+      updated_at: iso(),
+    })
+  })
+
+  const milk = (session, capturedAt) =>
+    change('milkRecords', 'create', {
+      animal_id: animalId,
+      session,
+      recording_date: '2026-10-01',
+      litres: 5,
+      captured_at: capturedAt,
+    })
+
+  it.each([
+    ['captured during withdrawal, synced after it ended → discarded', 'morning', -3, true],
+    ['captured after withdrawal ended → kept', 'afternoon', 0, false],
+    ['captured before the treatment → kept', 'evening', -6, false],
+  ])('%s', async (_label, session, days, discarded) => {
+    const c = milk(session, iso(days * DAY))
+    const res = await push([c])
+    expect(res.body.results[0].status).toBe('applied')
+    const row = await db('milk_records').where({ id: c.id }).first()
+    expect(Boolean(row.milk_discarded)).toBe(discarded)
+  })
+})

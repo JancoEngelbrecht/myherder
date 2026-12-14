@@ -54,6 +54,15 @@
               </p>
             </div>
 
+            <!-- Another worker's unsent changes: sent when they log in on this phone -->
+            <div v-if="Object.keys(syncStore.waitingByUser).length" class="section">
+              <h4 class="section-title">{{ t('sync.waitingTitle') }}</h4>
+              <div v-for="(count, name) in syncStore.waitingByUser" :key="name" class="pending-row">
+                <span class="pending-type">{{ t('sync.waitingFor', { name }) }}</span>
+                <span class="pending-count mono">{{ count }}</span>
+              </div>
+            </div>
+
             <!-- Changes the server did not keep (edited elsewhere first / rejected) -->
             <div
               v-if="syncStore.conflicts.length"

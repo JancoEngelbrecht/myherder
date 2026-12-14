@@ -39,6 +39,9 @@ export const createSchema = Joi.object({
   milk_discarded: Joi.boolean().truthy(1).falsy(0).default(false),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
+  // When the phone captured the value (not stored). Offline records sync later,
+  // and withdrawal must be judged at capture time, not at sync time.
+  captured_at: Joi.string().isoDate().allow(null),
 })
 
 export const updateSchema = Joi.object({
@@ -48,24 +51,35 @@ export const updateSchema = Joi.object({
   notes: Joi.string().max(2000).allow('', null),
 })
 
+const toIso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
+
 const roundLitres = (litres: unknown) => Math.round(Number(litres) * 100) / 100
 
+/** Capture moment for the withdrawal check: the phone's time, never in the future. */
+function captureMoment(capturedAt: unknown): string {
+  const now = Date.now()
+  const at = typeof capturedAt === 'string' ? Date.parse(capturedAt) : NaN
+  return new Date(Number.isNaN(at) ? now : Math.min(at, now)).toISOString()
+}
+
 /**
- * Milk from an animal on active milk withdrawal is always discarded.
+ * Milk from an animal on milk withdrawal at the moment it was captured is
+ * always discarded: treated at or before `at`, withdrawal not yet over.
  * Mutates `value` (milk_discarded + discard_reason) when a withdrawal applies.
  */
 async function applyWithdrawalFlag(
   ctx: WriteContext,
   animalId: string,
-  value: Record<string, any>
+  value: Record<string, any>,
+  at: string
 ): Promise<void> {
   if (value.milk_discarded) return
-  const now = new Date().toISOString()
   const withdrawal = await ctx
     .trx('treatments')
     .where('farm_id', ctx.farmId)
     .where('animal_id', animalId)
-    .where('withdrawal_end_milk', '>', now)
+    .where('treatment_date', '<=', at)
+    .where('withdrawal_end_milk', '>', at)
     .orderBy('withdrawal_end_milk', 'desc')
     .first()
   if (!withdrawal) return
@@ -107,7 +121,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     )
   }
 
-  await applyWithdrawalFlag(ctx, value.animal_id, value)
+  await applyWithdrawalFlag(ctx, value.animal_id, value, captureMoment(value.captured_at))
 
   const now = new Date().toISOString()
   const row = {
@@ -144,7 +158,15 @@ export async function update(
   const value = validate(updateSchema, patch, { partial: true })
   if (value.litres !== undefined) value.litres = roundLitres(value.litres)
   // Discard flag cannot be removed while the animal is still on withdrawal
-  if (value.milk_discarded === false) await applyWithdrawalFlag(ctx, existing.animal_id, value)
+  // Judged at the time the record was first saved, like the original value
+  if (value.milk_discarded === false) {
+    await applyWithdrawalFlag(
+      ctx,
+      existing.animal_id,
+      value,
+      captureMoment(toIso(existing.created_at))
+    )
+  }
 
   const changes = changedFields(existing, value)
   if (!Object.keys(changes).length) return existing

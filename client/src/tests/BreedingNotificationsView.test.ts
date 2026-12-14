@@ -19,6 +19,7 @@ vi.mock('../services/syncManager', () => {
     lastSyncTime: r(null),
     failedItems: r([]),
     conflicts: r([]),
+    waitingItems: r([]),
     MAX_ATTEMPTS: 5,
     hasPending: vi.fn().mockResolvedValue(false),
     dismissConflict: vi.fn(),

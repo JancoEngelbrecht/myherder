@@ -11,6 +11,8 @@ const lastSyncTime = ref(null)
 const failedItems = ref([])
 /** Offline changes the server kept its own version for (someone else edited the record). */
 const conflicts = ref([])
+/** Unsent changes made by another worker on this phone — only their login sends them. */
+const waitingItems = ref([])
 
 /** Queue entries at or above this many attempts are "failed" and wait for the user. */
 const MAX_ATTEMPTS = 5
@@ -41,6 +43,14 @@ const plain = (value: unknown) => (value == null ? value : JSON.parse(JSON.strin
  * server updated_at this edit was based on — the server reports a clash if the
  * record changed since.
  */
+/** The logged-in user — queue entries are sent only under the login that made them. */
+async function currentUser(): Promise<{ id: string; full_name?: string } | null> {
+  return (await db.auth.get('session'))?.user ?? null
+}
+
+/** Entries without a user (queued before Phase 19.5) are sent by whoever is logged in. */
+const isOwnEntry = (entry, userId) => !entry.userId || entry.userId === userId
+
 async function enqueue(
   entityType,
   action,
@@ -49,15 +59,20 @@ async function enqueue(
   options: { baseUpdatedAt?: string | null } = {}
 ) {
   const payload = plain(data) || {}
+  const user = await currentUser()
   await db.transaction('rw', db.syncQueue, async () => {
     const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
       (e) => !isInFlight(e)
     )
     const pendingCreate = open.find((e) => e.action === 'create')
     const pendingUpdate = open.find((e) => e.action === 'update')
+    // An edit folds only into this worker's own waiting change, so it is
+    // never sent under another worker's name
+    const ownCreate = pendingCreate && isOwnEntry(pendingCreate, user?.id)
+    const ownUpdate = pendingUpdate && isOwnEntry(pendingUpdate, user?.id)
 
-    if (action === 'update' && (pendingCreate || pendingUpdate)) {
-      const target = pendingCreate || pendingUpdate
+    if (action === 'update' && (ownCreate || ownUpdate)) {
+      const target = ownCreate ? pendingCreate : pendingUpdate
       await db.syncQueue.update(target.autoId, {
         data: { ...target.data, ...payload },
         attempts: 0,
@@ -78,6 +93,8 @@ async function enqueue(
       action,
       data: payload,
       baseUpdatedAt: action === 'update' ? (options.baseUpdatedAt ?? null) : null,
+      userId: user?.id ?? null,
+      userName: user?.full_name ?? null,
       createdAt: new Date().toISOString(),
       attempts: 0,
       lastError: null,
@@ -121,6 +138,8 @@ async function getPendingCount() {
 }
 
 async function refreshPendingCount() {
+  const me = (await currentUser())?.id
+  waitingItems.value = (await db.syncQueue.toArray()).filter((e) => !isOwnEntry(e, me))
   pendingCount.value = await getPendingCount()
   failedItems.value = await db.syncQueue.where('attempts').aboveOrEqual(MAX_ATTEMPTS).toArray()
   conflicts.value = await db.syncConflicts.orderBy('at').reverse().toArray()
@@ -229,10 +248,12 @@ function isBatchFault(err) {
 async function pushChanges() {
   // Snapshot + mark in one transaction so enqueue() never merges into an entry
   // whose data is already on its way to the server.
+  const me = (await currentUser())?.id
   const batch = await db.transaction('rw', db.syncQueue, async () => {
     const entries = (await db.syncQueue.orderBy('createdAt').toArray())
-      // Skip entries another push (e.g. the service worker) is sending right now
-      .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e))
+      // Skip entries another push (e.g. the service worker) is sending right now,
+      // and other workers' entries (sent when they log in again)
+      .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e) && isOwnEntry(e, me))
       .slice(0, 100) // server limit per push
     const stamp = new Date().toISOString()
     for (const e of entries) await db.syncQueue.update(e.autoId, { pushingSince: stamp })
@@ -533,6 +554,7 @@ export {
   lastSyncTime,
   failedItems,
   conflicts,
+  waitingItems,
   initialSyncProgress,
 
   // Queue operations

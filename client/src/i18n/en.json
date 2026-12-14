@@ -603,7 +603,9 @@
     "clearFailedConfirm": "Discard {count} change(s) that could not be saved? This cannot be undone.",
     "yourEntry": "Your entry",
     "conflictDuplicate": "Already recorded on another device",
-    "conflictDeleted": "This record was deleted on another device"
+    "conflictDeleted": "This record was deleted on another device",
+    "waitingTitle": "Waiting for another worker",
+    "waitingFor": "Sent when {name} logs in"
   },
   "treatmentDetail": {
     "title": "Treatment",
@@ -1027,7 +1029,8 @@
     "settings": "Settings",
     "roleAdmin": "Admin",
     "roleWorker": "Worker",
-    "roleSuperAdmin": "Super Admin"
+    "roleSuperAdmin": "Super Admin",
+    "logoutConfirmPending": "You have {count} unsent change(s). They stay on this phone and are sent the next time you log in here. Log out?"
   },
   "twoFactor": {
     "title": "Two-Factor Authentication",
