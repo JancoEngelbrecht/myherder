@@ -79,4 +79,16 @@ describe('BreedingEventCard', () => {
 
     expect(mockRouter.push).toHaveBeenCalledWith('/animals/c1')
   })
+
+  it('shows dates day first (formatDate), event and expected dates alike', () => {
+    const wrapper = mount(BreedingEventCard, {
+      props: {
+        event: { ...MOCK_EVENT, event_date: '2026-01-15T10:00:00.000Z' },
+        showCow: true,
+        showDelete: false,
+      },
+    })
+    expect(wrapper.find('.event-date').text()).toMatch(/^15 \S+ 2026$/)
+    expect(wrapper.text()).toMatch(/19 \S+ 2026/)
+  })
 })

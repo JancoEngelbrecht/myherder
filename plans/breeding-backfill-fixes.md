@@ -129,7 +129,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `LogBreedingView.test.ts`
   - Commit: `fix(20E-S6): calf dob from the calving date, hint when the date is now`
 
-- [ ] **Slice 7: Alerts clear when a later event replaces them** (problem 7; D5)
+- [x] **Slice 7: Alerts clear when a later event replaces them** (problem 7; D5) — `351ba56`
   - Rule: a row raises a category's alert only if the animal has **no later event** (`event_date >` the row's) in that category's clearing set:
 
     | Alert (column)                     | Cleared by any later…                                                                                        |
@@ -190,6 +190,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 - **S4:** the animal audit entry's `new_values` carry `_breeding_event: { id, event_type }`; no entry (and no `updated_at` bump) when nothing changes, e.g. a calving on a dead cow already in the cow phase. The client mirror skips a write that changes nothing.
 - **S5:** the server filters the earlier insemination in JS by instant, not in SQL: MariaDB only compares a bound `…Z` string with a "truncated value" warning, and SQLite compares strings. The view reads the cow's events through a new store function `cachedForCow()` (Dexie), not straight from the DB. A date the farmer typed into expected calving is kept when the check date changes; a prefilled one is redone (and cleared when the cow changes).
 - **S7:** the offline fallback is a pure exported function `deriveUpcoming(events, animals, now)` in the store (tested directly). It fills `tag_number`/`animal_name` from the cached animal (pulled rows have no joins) and leaves out events of animals not in the cache (the server's inner join). The client `latestPerCow` now keeps the newest row by the alert's date column, like the server (it used `event_date`). Dismissed later events still clear an alert (they are real events; only their own alert was dismissed).
+- **S8:** the gestation card's start date is the conception date (expected calving − gestation), the same base as its day count and %, instead of the latest event's date. Lifetime calvings are sorted by instant.
 
 ## Handoff log
 

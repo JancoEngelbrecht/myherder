@@ -130,14 +130,14 @@
                   ><AppIcon name="baby" :size="14" class="preview-icon" />
                   {{ t('breeding.dates.calving') }}</span
                 >
-                <span class="preview-val mono">{{ form.expected_calving }}</span>
+                <span class="preview-val mono">{{ formatDate(form.expected_calving) }}</span>
               </div>
               <div class="preview-item">
                 <span class="preview-key"
                   ><AppIcon name="leaf" :size="14" class="preview-icon" />
                   {{ t('breeding.dates.dryOff') }}</span
                 >
-                <span class="preview-val mono">{{ computedDryOff }}</span>
+                <span class="preview-val mono">{{ formatDate(computedDryOff) }}</span>
               </div>
             </div>
           </div>
@@ -210,28 +210,28 @@
                 ><AppIcon name="flame" :size="14" class="preview-icon" />
                 {{ t('breeding.dates.nextHeat') }}</span
               >
-              <span class="preview-val mono">{{ autoDates.expected_next_heat }}</span>
+              <span class="preview-val mono">{{ formatDate(autoDates.expected_next_heat) }}</span>
             </div>
             <div v-if="autoDates.expected_preg_check" class="preview-item">
               <span class="preview-key"
                 ><AppIcon name="stethoscope" :size="14" class="preview-icon" />
                 {{ t('breeding.dates.pregCheck') }}</span
               >
-              <span class="preview-val mono">{{ autoDates.expected_preg_check }}</span>
+              <span class="preview-val mono">{{ formatDate(autoDates.expected_preg_check) }}</span>
             </div>
             <div v-if="autoDates.expected_calving" class="preview-item">
               <span class="preview-key"
                 ><AppIcon name="baby" :size="14" class="preview-icon" />
                 {{ t('breeding.dates.calving') }}</span
               >
-              <span class="preview-val mono">{{ autoDates.expected_calving }}</span>
+              <span class="preview-val mono">{{ formatDate(autoDates.expected_calving) }}</span>
             </div>
             <div v-if="autoDates.expected_dry_off" class="preview-item">
               <span class="preview-key"
                 ><AppIcon name="leaf" :size="14" class="preview-icon" />
                 {{ t('breeding.dates.dryOff') }}</span
               >
-              <span class="preview-val mono">{{ autoDates.expected_dry_off }}</span>
+              <span class="preview-val mono">{{ formatDate(autoDates.expected_dry_off) }}</span>
             </div>
           </div>
         </div>
@@ -254,7 +254,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import DateTimeInput from '../components/molecules/DateTimeInput.vue'
-import { toLocalDateTimeInput } from '../utils/format'
+import { formatDate, toLocalDateTimeInput } from '../utils/format'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'

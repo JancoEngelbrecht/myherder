@@ -30,7 +30,7 @@
         </div>
 
         <!-- Gestation progress -->
-        <div v-if="isPregnant && latestEvent?.expected_calving" class="gestation-card card">
+        <div v-if="isPregnant && pregnancyEvent" class="gestation-card card">
           <div class="gestation-header">
             <span class="gestation-label">{{ t('breeding.gestationDays') }}</span>
             <span class="gestation-progress mono"
@@ -41,14 +41,14 @@
             <div class="progress-fill" :style="{ width: `${gestationPct}%` }" />
           </div>
           <div class="gestation-dates">
-            <span class="mono">{{ formatDate(latestEvent.event_date) }}</span>
+            <span class="mono">{{ formatDate(conceptionDate) }}</span>
             <span class="pct-label">{{ gestationPct }}%</span>
-            <span class="mono">{{ formatDate(latestEvent.expected_calving) }}</span>
+            <span class="mono">{{ formatDate(pregnancyEvent.expected_calving) }}</span>
           </div>
         </div>
 
         <!-- Key dates card -->
-        <div v-if="latestEvent" class="card key-dates-card">
+        <div v-if="hasKeyDates" class="card key-dates-card">
           <h3 class="section-label">{{ t('breeding.keyDates') }}</h3>
           <div class="dates-grid">
             <div v-if="latestEvent.expected_next_heat" class="date-item">
@@ -91,11 +91,11 @@
               <span class="lifetime-lbl">{{ t('breeding.lifetime.calvings') }}</span>
             </div>
             <div v-if="lifetimeStats.firstCalving" class="lifetime-item">
-              <span class="lifetime-num mono">{{ lifetimeStats.firstCalving }}</span>
+              <span class="lifetime-num mono">{{ formatDate(lifetimeStats.firstCalving) }}</span>
               <span class="lifetime-lbl">{{ t('breeding.lifetime.firstCalving') }}</span>
             </div>
             <div v-if="lifetimeStats.lastCalving" class="lifetime-item">
-              <span class="lifetime-num mono">{{ lifetimeStats.lastCalving }}</span>
+              <span class="lifetime-num mono">{{ formatDate(lifetimeStats.lastCalving) }}</span>
               <span class="lifetime-lbl">{{ t('breeding.lifetime.lastCalving') }}</span>
             </div>
           </div>
@@ -158,6 +158,7 @@ import { useAuthStore } from '../stores/auth'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useToast } from '../composables/useToast'
 import { extractApiError, resolveError } from '../utils/apiError'
+import { formatDate } from '../utils/format'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -176,11 +177,23 @@ const deleting = ref(false)
 
 const animal = computed(() => animalsStore.animals.find((c) => c.id === animalId.value) ?? null)
 
-const latestEvent = computed(() => {
-  if (!animalEvents.value.length) return null
-  return animalEvents.value.reduce(
-    (latest, ev) => (!latest || ev.event_date > latest.event_date ? ev : latest),
-    null
+// Newest first by instant (cached rows can mix date formats)
+const byDateDesc = (a, b) => Date.parse(b.event_date) - Date.parse(a.event_date)
+
+const latestEvent = computed(() => [...animalEvents.value].sort(byDateDesc)[0] ?? null)
+
+// The current pregnancy's dates: the newest event that has an expected calving
+// (insemination or positive check), not the newest event overall (a later heat
+// or calving has none)
+const pregnancyEvent = computed(
+  () => [...animalEvents.value].sort(byDateDesc).find((ev) => ev.expected_calving) ?? null
+)
+
+const hasKeyDates = computed(() => {
+  const ev = latestEvent.value
+  return !!(
+    ev &&
+    (ev.expected_next_heat || ev.expected_preg_check || ev.expected_calving || ev.expected_dry_off)
   )
 })
 
@@ -191,23 +204,31 @@ const breedGestation = computed(() => {
   return breedTypesStore.getById(animal.value.breed_type_id)?.gestation_days ?? 283
 })
 
+// Conception = expected calving − gestation days: the same base as gestationPercent
+const conceptionDate = computed(() => {
+  const calving = pregnancyEvent.value?.expected_calving
+  if (!calving) return null
+  const d = new Date(calving)
+  d.setDate(d.getDate() - breedGestation.value)
+  return d
+})
+
 const gestationDays = computed(() => {
-  if (!latestEvent.value?.event_date) return 0
-  const today = new Date()
-  const conception = new Date(latestEvent.value.event_date)
-  return Math.max(0, Math.round((today.getTime() - conception.getTime()) / 86400000))
+  if (!conceptionDate.value) return 0
+  return Math.max(0, Math.round((Date.now() - conceptionDate.value.getTime()) / 86400000))
 })
 
 const gestationPct = computed(
   () =>
-    breedingStore.gestationPercent(latestEvent.value?.expected_calving, breedGestation.value) ?? 0
+    breedingStore.gestationPercent(pregnancyEvent.value?.expected_calving, breedGestation.value) ??
+    0
 )
 
 const daysToCalving = computed(() => {
-  if (!latestEvent.value?.expected_calving) return null
+  if (!isPregnant.value || !pregnancyEvent.value) return null
   const today = new Date()
   today.setHours(0, 0, 0, 0)
-  const calving = new Date(latestEvent.value.expected_calving)
+  const calving = new Date(pregnancyEvent.value.expected_calving)
   return Math.round((calving.getTime() - today.getTime()) / 86400000)
 })
 
@@ -225,22 +246,13 @@ const bannerStatus = computed(() =>
 const lifetimeStats = computed(() => {
   const calvings = animalEvents.value.filter((e) => e.event_type === 'calving')
   if (!calvings.length) return { calvings: 0, firstCalving: null, lastCalving: null }
-  const sorted = [...calvings].sort((a, b) => a.event_date.localeCompare(b.event_date))
+  const sorted = [...calvings].sort(byDateDesc)
   return {
     calvings: calvings.length,
-    firstCalving: sorted[0].event_date.slice(0, 10),
-    lastCalving: sorted[sorted.length - 1].event_date.slice(0, 10),
+    firstCalving: sorted[sorted.length - 1].event_date,
+    lastCalving: sorted[0].event_date,
   }
 })
-
-function formatDate(iso) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
 
 function goToEdit(id) {
   router.push(`/breed/edit/${id}?from=/animals/${animalId.value}/repro`)

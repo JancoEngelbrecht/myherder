@@ -186,4 +186,87 @@ describe('AnimalReproView', () => {
 
     expect(wrapper.find('.empty-state').exists()).toBe(true)
   })
+
+  describe('Phase 20E: dates', () => {
+    async function mountWith(events: any[], animal: any = MOCK_ANIMAL) {
+      const breedingStore = useBreedingEventsStore()
+      vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(events)
+      const animalsStore = useAnimalsStore()
+      vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+      animalsStore.animals = [animal]
+      const breedTypesStore = useBreedTypesStore()
+      vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
+      ;(breedTypesStore as any).activeTypes = [{ id: 'bt-1', gestation_days: 283 }]
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+      return wrapper
+    }
+
+    it('lifetime first/last calving show day first, not raw ISO', async () => {
+      const wrapper = await mountWith([
+        {
+          id: 'c1',
+          animal_id: 'animal-1',
+          event_type: 'calving',
+          event_date: '2023-06-15T10:00:00Z',
+        },
+        {
+          id: 'c2',
+          animal_id: 'animal-1',
+          event_type: 'calving',
+          event_date: '2024-07-20T10:00:00Z',
+        },
+      ])
+      const nums = wrapper.findAll('.lifetime-num').map((n) => n.text())
+      expect(nums[1]).toMatch(/^15 \S+ 2023$/)
+      expect(nums[2]).toMatch(/^20 \S+ 2024$/)
+      expect(wrapper.text()).not.toContain('2023-06-15')
+    })
+
+    it('no empty key-dates card for a calving-only cow', async () => {
+      const wrapper = await mountWith(
+        [
+          {
+            id: 'c1',
+            animal_id: 'animal-1',
+            event_type: 'calving',
+            event_date: '2024-07-20T10:00:00Z',
+          },
+        ],
+        { ...MOCK_ANIMAL, status: 'active' }
+      )
+      expect(wrapper.find('.key-dates-card').exists()).toBe(false)
+    })
+
+    it('gestation days count from expected calving − gestation, not the latest event', async () => {
+      const day = 86400000
+      const expectedCalving = new Date(Date.now() + 83 * day).toISOString().slice(0, 10)
+      const wrapper = await mountWith([
+        {
+          id: 'i1',
+          animal_id: 'animal-1',
+          event_type: 'ai_insemination',
+          event_date: new Date(Date.now() - 200 * day).toISOString(),
+          expected_calving: expectedCalving,
+        },
+        // A later positive check without its own date must not reset the count
+        {
+          id: 'p1',
+          animal_id: 'animal-1',
+          event_type: 'preg_check_positive',
+          event_date: new Date(Date.now() - 2 * day).toISOString(),
+        },
+      ])
+      const text = wrapper.find('.gestation-progress').text()
+      const days = Number(text.split('/')[0].trim())
+      expect(days).toBeGreaterThanOrEqual(199)
+      expect(days).toBeLessThanOrEqual(201)
+      expect(wrapper.find('.banner-sub').exists()).toBe(true)
+    })
+
+    it('no days-to-calving once the cow is no longer pregnant', async () => {
+      const wrapper = await mountWith(MOCK_EVENTS, { ...MOCK_ANIMAL, status: 'active' })
+      expect(wrapper.find('.banner-sub').exists()).toBe(false)
+    })
+  })
 })

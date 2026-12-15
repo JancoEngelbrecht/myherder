@@ -64,6 +64,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import AppIcon from '../atoms/AppIcon.vue'
 import { getEventType } from '../../config/breedingEventTypes'
+import { formatDate } from '../../utils/format'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -134,15 +135,6 @@ const hasAutoDates = computed(
     props.event.expected_preg_check ||
     props.event.expected_calving
 )
-
-function formatDate(iso) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
 
 function navigateToEvent() {
   if (props.showCow && props.event.animal_id) {
