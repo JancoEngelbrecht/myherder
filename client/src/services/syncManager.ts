@@ -500,7 +500,7 @@ async function pullChanges(fullPull = false) {
     }
 
     // Remembered so screens can tell a date is older than the history kept offline
-    if (data.windows) await db.syncMeta.put({ key: 'pullWindows', value: data.windows })
+    await db.syncMeta.put({ key: 'pullWindows', value: data.windows ?? {} })
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })

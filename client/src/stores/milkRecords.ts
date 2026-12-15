@@ -1,10 +1,16 @@
-import { ref, reactive } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import { markCached, cacheServerRows, offlineWindowFrom } from '../services/syncManager'
+import {
+  markCached,
+  cacheServerRows,
+  offlineWindowFrom,
+  isOfflineError,
+  isOnline,
+} from '../services/syncManager'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -33,6 +39,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Track the active session/date so _persist can guard against stale UI updates
   const currentSession = ref<string | null>(null)
   const currentDate = ref<string | null>(null)
+
+  // Back online with a session that was read-only offline: load it from the server
+  watch(isOnline, (online) => {
+    if (online && offlineUnavailable.value && currentDate.value && currentSession.value) {
+      fetchSession(currentDate.value, currentSession.value)
+    }
+  })
 
   // ── Fetch ───────────────────────────────────────────────────────────────────
 
@@ -66,7 +79,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      await cacheServerRows('milkRecords', data)
+      // Caching for offline use is best-effort: a failure must not look like being offline
+      cacheServerRows('milkRecords', data).catch(() => {})
     } catch (err) {
       // Offline fallback — use compound filter on indexed fields
       const local = await db.milkRecords
@@ -78,7 +92,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      const keptFrom = local.length ? null : await offlineWindowFrom('milkRecords')
+      // Older than the history kept on this phone: other cows' records may exist on
+      // the server, so the session is read-only offline (entries would duplicate)
+      const keptFrom = isOfflineError(err) ? await offlineWindowFrom('milkRecords') : null
       if (keptFrom && date < keptFrom) {
         offlineUnavailable.value = true
         error.value = 'errors.milkOfflineTooOld'
@@ -93,7 +109,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      await cacheServerRows('milkRecords', data)
+      cacheServerRows('milkRecords', data).catch(() => {})
       return data
     } catch (err) {
       error.value = extractApiError(err)
