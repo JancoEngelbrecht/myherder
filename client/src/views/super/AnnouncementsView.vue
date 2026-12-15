@@ -148,6 +148,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../services/api'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import DateTimeInput from '../../components/molecules/DateTimeInput.vue'
+import { toLocalDateTimeInput } from '../../utils/format'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
 import { extractApiError, resolveError } from '../../utils/apiError'
 import { useToast } from '../../composables/useToast'
@@ -217,8 +218,7 @@ function canDelete(ann) {
 }
 
 function toLocalInput(iso) {
-  if (!iso) return ''
-  return new Date(iso).toISOString().slice(0, 16)
+  return toLocalDateTimeInput(iso)
 }
 
 function toISOOrNull(val) {

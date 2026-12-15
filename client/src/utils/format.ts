@@ -25,6 +25,17 @@ export function formatDateTime(d) {
   return `${dayFirstDate(date)}, ${date.toLocaleTimeString(undefined, TIME_OPTIONS)}`
 }
 
+/**
+ * A stored timestamp → the local 'YYYY-MM-DDTHH:mm' a date+time field edits.
+ * (toISOString().slice(0, 16) would give UTC: +2h shift on every edit in SA.)
+ */
+export function toLocalDateTimeInput(value: string | Date | null | undefined): string {
+  const date = toDate(value)
+  if (!date) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 // ── dd/mm/yyyy input helpers (DateInput) ─────────────────────────
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/

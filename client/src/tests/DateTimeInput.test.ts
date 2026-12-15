@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import DateTimeInput from '../components/molecules/DateTimeInput.vue'
 
 // Wires v-model like a parent would
@@ -15,9 +15,10 @@ function mountInput(props: Record<string, unknown> = {}) {
   return wrapper
 }
 
-const dateText = (w) => w.find('#when')
-const timeField = (w) => w.find('#when-time')
-const lastEmitted = (w) => {
+type Wrapper = VueWrapper<any>
+const dateText = (w: Wrapper) => w.find('#when')
+const timeField = (w: Wrapper) => w.find('#when-time')
+const lastEmitted = (w: Wrapper) => {
   const calls = w.emitted('update:modelValue') || []
   return calls.length ? calls[calls.length - 1][0] : undefined
 }
@@ -62,7 +63,7 @@ describe('DateTimeInput', () => {
     const wrapper = mountInput({ modelValue: '2026-12-15T09:00', max: '2026-12-15T10:00' })
     await timeField(wrapper).setValue('11:00')
     expect(lastEmitted(wrapper)).toBe('')
-    expect(wrapper.find('.datetime-error').text()).toBe('dateInput.tooLate')
+    expect(wrapper.find('.datetime-error').text()).toBe('dateInput.timeTooLate')
     expect((timeField(wrapper).element as HTMLInputElement).checkValidity()).toBe(false)
 
     await timeField(wrapper).setValue('09:30')
@@ -95,5 +96,30 @@ describe('DateTimeInput', () => {
       expect(field.attributes('required')).toBeDefined()
       expect(field.attributes('disabled')).toBeDefined()
     }
+  })
+
+  it('flags a cleared time instead of silently emptying the value', async () => {
+    // Not required: an optional field (announcements) must still not lose its date
+    const wrapper = mountInput({ modelValue: '2026-12-15T09:14' })
+    await timeField(wrapper).setValue('')
+    expect(lastEmitted(wrapper)).toBe('')
+    expect(wrapper.find('.datetime-error').text()).toBe('common.required')
+    expect((timeField(wrapper).element as HTMLInputElement).checkValidity()).toBe(false)
+    expect((dateText(wrapper).element as HTMLInputElement).value).toBe('15/12/2026')
+  })
+
+  it('rejects an earlier time on the min day', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-15T09:00', min: '2026-12-15T08:00' })
+    await timeField(wrapper).setValue('07:30')
+    expect(lastEmitted(wrapper)).toBe('')
+    expect(wrapper.find('.datetime-error').text()).toBe('dateInput.timeTooEarly')
+    await timeField(wrapper).setValue('08:00')
+    expect(lastEmitted(wrapper)).toBe('2026-12-15T08:00')
+  })
+
+  it('an empty optional field is valid', () => {
+    const wrapper = mountInput()
+    expect((timeField(wrapper).element as HTMLInputElement).checkValidity()).toBe(true)
+    expect(wrapper.find('.datetime-error').exists()).toBe(false)
   })
 })

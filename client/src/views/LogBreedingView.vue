@@ -50,8 +50,9 @@
 
         <!-- Event date -->
         <div class="form-group">
-          <label for="event-date">{{ t('breeding.form.eventDate') }}</label>
-          <DateTimeInput id="event-date" v-model="form.event_date" :max="maxDateTime" />
+          <label for="event-date">{{ t('breeding.form.eventDate') }} *</label>
+          <DateTimeInput id="event-date" v-model="form.event_date" :max="maxDateTime" required />
+          <span v-if="errors.event_date" class="field-error">{{ errors.event_date }}</span>
         </div>
 
         <!-- AI-only fields: semen ID + inseminator -->
@@ -244,12 +245,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import DateTimeInput from '../components/molecules/DateTimeInput.vue'
+import { toLocalDateTimeInput } from '../utils/format'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
@@ -282,7 +284,11 @@ const nowLocal = () => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-const maxDateTime = computed(() => nowLocal())
+// "Now" moves on while the form is open; refresh the limit so a time just past
+// the page-open moment isn't refused
+const maxDateTime = ref(nowLocal())
+const maxTimer = setInterval(() => (maxDateTime.value = nowLocal()), 30_000)
+onUnmounted(() => clearInterval(maxTimer))
 
 const form = ref({
   animal_id: '',
@@ -449,6 +455,7 @@ function validate() {
   const e: Record<string, string> = {}
   if (!editMode.value && !form.value.animal_id) e.animal_id = t('common.required')
   if (!form.value.event_type) e.event_type = t('common.required')
+  if (!form.value.event_date) e.event_date = t('common.required')
   errors.value = e
   return Object.keys(e).length === 0
 }
@@ -543,9 +550,7 @@ onMounted(async () => {
       const { data } = await api.get(`/breeding-events/${route.params.id}`)
       form.value.animal_id = data.animal_id
       form.value.event_type = data.event_type
-      form.value.event_date = data.event_date
-        ? new Date(data.event_date).toISOString().slice(0, 16)
-        : nowLocal()
+      form.value.event_date = data.event_date ? toLocalDateTimeInput(data.event_date) : nowLocal()
       form.value.semen_id = data.semen_id ?? ''
       form.value.inseminator = data.inseminator ?? ''
       form.value.sire_id = data.sire_id ?? ''

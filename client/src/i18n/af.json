@@ -2003,6 +2003,8 @@
     "invalid": "Tik 'n geldige datum as dd/mm/jjjj",
     "tooEarly": "Datum kan nie voor {date} wees nie",
     "tooLate": "Datum kan nie na {date} wees nie",
-    "time": "Tyd"
+    "time": "Tyd",
+    "timeTooLate": "Tyd kan nie na {time} wees nie",
+    "timeTooEarly": "Tyd kan nie voor {time} wees nie"
   }
 }

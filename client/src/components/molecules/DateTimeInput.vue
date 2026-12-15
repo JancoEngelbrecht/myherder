@@ -5,7 +5,6 @@
 import { ref, computed, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DateInput from './DateInput.vue'
-import { toDisplayDate } from '../../utils/format'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -35,16 +34,20 @@ const timeInput = ref<HTMLInputElement | null>(null)
 const minParts = computed(() => split(props.min))
 const maxParts = computed(() => split(props.max))
 
-/** A time outside min/max on the boundary day (the date field checks the day itself). */
+/**
+ * Time problems: missing while a date is set (the value would silently become ''),
+ * or outside min/max on the boundary day (the date field checks the day itself).
+ */
 const timeError = computed(() => {
-  if (!datePart.value || !timePart.value) return ''
+  if (!datePart.value) return ''
+  if (!timePart.value) return t('common.required')
   const { date: maxDate, time: maxTime } = maxParts.value
   if (maxDate && datePart.value === maxDate && timePart.value > maxTime) {
-    return t('dateInput.tooLate', { date: `${toDisplayDate(maxDate)} ${maxTime}` })
+    return t('dateInput.timeTooLate', { time: maxTime })
   }
   const { date: minDate, time: minTime } = minParts.value
   if (minDate && datePart.value === minDate && timePart.value < minTime) {
-    return t('dateInput.tooEarly', { date: `${toDisplayDate(minDate)} ${minTime}` })
+    return t('dateInput.timeTooEarly', { time: minTime })
   }
   return ''
 })

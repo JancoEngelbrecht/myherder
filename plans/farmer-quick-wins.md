@@ -1,7 +1,7 @@
 # Phase 20A: Farmer Quick Wins — dd/mm/yyyy dates + inline medication
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN PROGRESS — decisions locked 2026-12-14
+> Status: IN REVIEW — decisions locked 2026-12-14
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md)
 
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
@@ -12,8 +12,8 @@
 
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
-| Status        | IN PROGRESS                                                               |
-| Current slice | P1-S3 (added after review)                                                |
+| Status        | IN REVIEW                                                                 |
+| Current slice | — (all slices done)                                                       |
 | Branch        | `phase-20a`                                                               |
 | Last commit   | see Handoff log                                                           |
 | Last updated  | 2026-12-15                                                                |
@@ -80,7 +80,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Depends on: Slice 1
   - Verify: `grep 'type="date"' client/src` only matches inside `DateInput.vue`; existing view tests green; manual check on a phone set to English (US)
 
-- [x] **Slice 3: Replace the 5 date+time inputs** — _(this commit)_ (added 2026-12-15 at the user's request; local QA showed "Treatment Date & Time" as 12/15/2026 on an en-US browser)
+- [x] **Slice 3: Replace the 5 date+time inputs** — `aabec4a` (added 2026-12-15 at the user's request; local QA showed "Treatment Date & Time" as 12/15/2026 on an en-US browser)
   - Files: `components/molecules/DateTimeInput.vue` (new): a `DateInput` plus a native `type="time"`; `v-model` stays the local `YYYY-MM-DDTHH:mm` string the views already use, `''` until both parts are usable; picking a date with an empty time fills `00:00`; props `id`, `required`, `disabled`, `min`, `max` (full datetime: date part goes to `DateInput`, a time past `max` on the last day is flagged on the time field). Replaces `LogBreedingView` (event date, `:max="maxDateTime"`), `LogIssueView` (observed at), `LogTreatmentView` (treatment date), `super/AnnouncementsView` (starts/expires)
   - Depends on: Slice 1
   - Verify: `grep 'datetime-local' client/src` matches nothing in views; `DateTimeInput.test.ts`; the 4 view tests updated; full suite green
@@ -160,6 +160,15 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **Local browser test (2026-12-15):**
   - Found: `MilkHistoryView` sent `from=` when the from box was cleared or left half typed, and the API answered 400. Its offline filters also showed nothing when the to box was empty.
   - Fix: empty bounds are left out (`inDateRange()` helper), with a test. The old native field could hit this too by clearing, but `DateInput` makes it easy to hit.
+- **P1-S3 review fixes:**
+  - `DateTimeInput` flags a cleared time ("Required", native validity) whenever a date is set, even on optional fields. Before, the value silently became `''`: an announcement start would be dropped, or a breeding event sent with `event_date: ''`.
+  - Time-boundary errors have their own wording (`dateInput.timeTooLate` / `timeTooEarly`).
+  - LogBreeding: the event date is now required (`validate()` and field error), and `max` refreshes every 30 s, so a form left open doesn't refuse "now".
+  - **Pre-existing bug fixed:** editing a breeding event or an announcement prefilled the field with UTC (`toISOString().slice(0, 16)`) and saved it back as local time, a +2h shift on every edit in SA. Both now use `toLocalDateTimeInput()` (`utils/format.ts`).
+- **P1-S3 review, not changed:**
+  - The withdrawal preview and breeding auto-dates hide briefly while a date is half typed (the model is `''`). Cosmetic.
+  - No AnnouncementsView test (super-admin screen, none existed). The prefill fix is covered by `toLocalDateTimeInput` tests.
+  - Parent reset while half typed: same limitation as `DateInput`. The announcement form remounts on open, so it's safe today.
 
 ## Handoff log
 
@@ -197,3 +206,10 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - Not covered: real keyboard typing and the calendar popup (the browser tool's keyboard and mouse input stopped reaching the page, so inputs were driven by DOM events), and offline sync. Both are left for the phone check.
 - Seen: the native date+time pickers (e.g. "Treatment Date & Time") show 12/15/2026 on an en-US browser. Out of scope for 20A; a follow-up.
 - Dev DB: left a medication "Test Mastitis Tube" in the local dev database.
+
+### 2026-12-15 — P1-S3 date+time fields + review — DONE (IN REVIEW)
+
+- Done: `DateTimeInput` replaces all 5 `datetime-local` inputs. One fresh review round, fixes above. Also fixed the +2h edit shift on breeding events and announcements.
+- Commit(s): `aabec4a`, plus the review-fix commit that carries this entry. Branch pushed to `origin/phase-20a` (not merged; production deploys only from `main`).
+- Tests: FE 981 pass; typecheck and lint clean. No server changes.
+- Next: phone check of the time picker and the dd/mm/yyyy date part on the 3 farmer forms, then merge to `main` to deploy.

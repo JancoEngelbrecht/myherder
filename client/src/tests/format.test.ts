@@ -5,6 +5,7 @@ import {
   toDisplayDate,
   parseDisplayDate,
   maskDisplayDate,
+  toLocalDateTimeInput,
 } from '../utils/format'
 
 // Use noon UTC to avoid date-boundary issues across timezones
@@ -151,5 +152,22 @@ describe('maskDisplayDate', () => {
       expect(maskDisplayDate('12/0/2026', { pad: false })).toBe('12/0/2026')
       expect(maskDisplayDate('1/05/2026', { pad: false })).toBe('1/05/2026')
     })
+  })
+})
+
+describe('toLocalDateTimeInput', () => {
+  it('gives local wall-clock time, not UTC', () => {
+    const local = new Date(2026, 11, 15, 9, 5) // 15 Dec 2026 09:05 local
+    expect(toLocalDateTimeInput(local.toISOString())).toBe('2026-12-15T09:05')
+  })
+
+  it('round-trips through new Date() unchanged', () => {
+    const iso = new Date(2026, 0, 2, 23, 30).toISOString()
+    expect(new Date(toLocalDateTimeInput(iso)).toISOString()).toBe(iso)
+  })
+
+  it('returns empty for empty or bad input', () => {
+    expect(toLocalDateTimeInput(null)).toBe('')
+    expect(toLocalDateTimeInput('nope')).toBe('')
   })
 })
