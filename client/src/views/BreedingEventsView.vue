@@ -76,17 +76,17 @@
           <div class="filter-range-row">
             <span class="filter-label">{{ t('breeding.filterEventDate') }}</span>
             <div class="filter-range-inputs">
-              <input
+              <DateInput
                 v-model="dateFrom"
-                type="date"
-                class="form-input filter-date-input"
+                class="filter-date-input"
+                :aria-label="t('breeding.filterEventDate')"
                 @change="onAdvancedChange"
               />
               <span class="filter-sep">–</span>
-              <input
+              <DateInput
                 v-model="dateTo"
-                type="date"
-                class="form-input filter-date-input"
+                class="filter-date-input"
+                :aria-label="t('breeding.filterEventDate')"
                 @change="onAdvancedChange"
               />
             </div>
@@ -158,6 +158,7 @@ import BreedingEventCard from '../components/molecules/BreedingEventCard.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'

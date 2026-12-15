@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // Date field that always reads dd/mm/yyyy, whatever the phone's locale.
 // v-model stays ISO 'YYYY-MM-DD' ('' while empty, incomplete or invalid).
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
 import { toDisplayDate, parseDisplayDate, maskDisplayDate } from '../../utils/format'
+
+// class/style size the whole field; other attributes (aria-label, data-*) go to the text input
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -21,6 +24,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const attrs = useAttrs()
+const inputAttrs = computed(() => {
+  const { class: _class, style: _style, ...rest } = attrs
+  return rest
+})
 
 const text = ref(toDisplayDate(props.modelValue))
 /** Shown on blur for incomplete text; immediately for a complete but bad date. */
@@ -110,9 +118,14 @@ function openPicker() {
 </script>
 
 <template>
-  <div class="date-input" :class="{ 'has-error': !!state.error, disabled }">
+  <div
+    class="date-input-wrap"
+    :class="[attrs.class, { 'has-error': !!state.error, disabled }]"
+    :style="attrs.style as any"
+  >
     <div class="date-input-field">
       <input
+        v-bind="inputAttrs"
         :id="id"
         ref="textInput"
         :value="text"
@@ -154,7 +167,7 @@ function openPicker() {
 </template>
 
 <style scoped>
-.date-input {
+.date-input-wrap {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -169,7 +182,7 @@ function openPicker() {
 
 .date-input-text {
   width: 100%;
-  padding-right: 44px;
+  padding-right: 40px;
   font-family: var(--font-mono);
 }
 
@@ -179,12 +192,13 @@ function openPicker() {
 
 .date-input-btn {
   position: absolute;
-  right: 4px;
+  top: 0;
+  right: 2px;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 36px;
-  height: 36px;
   border: none;
   background: none;
   color: var(--text-muted);

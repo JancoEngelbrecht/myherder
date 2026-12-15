@@ -65,8 +65,8 @@
 
         <!-- DOB -->
         <div class="form-group">
-          <label class="form-label">{{ t('animalForm.dob') }}</label>
-          <input v-model="form.dob" type="date" class="form-input" />
+          <label class="form-label" for="animal-dob">{{ t('animalForm.dob') }}</label>
+          <DateInput id="animal-dob" v-model="form.dob" />
         </div>
 
         <!-- Sex toggle -->
@@ -237,6 +237,7 @@ import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 import { extractApiError, resolveError } from '../utils/apiError'
 
 const { t } = useI18n()

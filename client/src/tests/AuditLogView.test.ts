@@ -224,8 +224,8 @@ describe('AuditLogView', () => {
     setupDefaultMocks()
 
     await wrapper.find('.advanced-toggle').trigger('click')
-    const dateInputs = wrapper.findAll('.filter-date-input')
-    await dateInputs[0].setValue('2026-02-01')
+    const dateInputs = wrapper.findAll('.filter-date-input .date-input-text')
+    await dateInputs[0].setValue('01/02/2026')
     await flushPromises()
 
     expect(mockGet).toHaveBeenCalledWith('/audit-log', {

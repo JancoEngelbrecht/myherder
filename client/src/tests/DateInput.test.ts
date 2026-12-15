@@ -79,7 +79,7 @@ describe('DateInput', () => {
     const wrapper = mountInput({ modelValue: '2026-01-01' })
     await textInput(wrapper).setValue('31/02/2026')
     expect(lastEmitted(wrapper)).toBe('')
-    expect(wrapper.find('.date-input').classes()).toContain('has-error')
+    expect(wrapper.find('.date-input-wrap').classes()).toContain('has-error')
     expect(textInput(wrapper).attributes('aria-invalid')).toBe('true')
     expect(wrapper.find('.date-input-error').text()).toBe('dateInput.invalid')
   })
@@ -183,5 +183,15 @@ describe('DateInput', () => {
     expect(input.attributes('required')).toBeDefined()
     expect(input.attributes('disabled')).toBeDefined()
     expect(wrapper.find('.date-input-btn').attributes('disabled')).toBeDefined()
+  })
+
+  it('puts class on the wrapper and other attributes on the text field', () => {
+    const wrapper = mount(DateInput, {
+      props: { modelValue: '' },
+      attrs: { class: 'filter-date-input', 'aria-label': 'From' },
+    })
+    expect(wrapper.classes()).toContain('filter-date-input')
+    expect(textInput(wrapper).attributes('aria-label')).toBe('From')
+    expect(textInput(wrapper).classes()).not.toContain('filter-date-input')
   })
 })

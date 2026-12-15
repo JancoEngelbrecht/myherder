@@ -63,9 +63,8 @@ function stubDownloadApis() {
 
 async function selectReportAndDates(wrapper) {
   await wrapper.findAll('.report-card')[0].trigger('click')
-  const inputs = wrapper.findAll('input[type="date"]')
-  await inputs[0].setValue('2025-01-01')
-  await inputs[1].setValue('2025-12-31')
+  await wrapper.find('#report-from').setValue('01/01/2025')
+  await wrapper.find('#report-to').setValue('31/12/2025')
 }
 
 describe('ReportsView', () => {

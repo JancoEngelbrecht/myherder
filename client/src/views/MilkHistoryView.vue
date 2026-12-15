@@ -6,13 +6,15 @@
       <!-- Date range -->
       <div class="date-range-row">
         <div class="date-field">
-          <label class="filter-label">{{ t('milkHistory.dateFrom') }}</label>
-          <input v-model="dateFrom" type="date" class="form-input" @change="resetAndFetch" />
+          <label class="filter-label" for="milk-history-from">{{
+            t('milkHistory.dateFrom')
+          }}</label>
+          <DateInput id="milk-history-from" v-model="dateFrom" @change="resetAndFetch" />
         </div>
         <span class="filter-sep">&ndash;</span>
         <div class="date-field">
-          <label class="filter-label">{{ t('milkHistory.dateTo') }}</label>
-          <input v-model="dateTo" type="date" class="form-input" @change="resetAndFetch" />
+          <label class="filter-label" for="milk-history-to">{{ t('milkHistory.dateTo') }}</label>
+          <DateInput id="milk-history-to" v-model="dateTo" @change="resetAndFetch" />
         </div>
       </div>
 
@@ -153,6 +155,7 @@ import MilkRecordCard from '../components/molecules/MilkRecordCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { extractApiError, resolveError } from '../utils/apiError'
@@ -389,9 +392,11 @@ onMounted(() => {
   gap: 4px;
 }
 
-.date-field .form-input {
+.date-field :deep(.date-input-text) {
   font-size: 0.8125rem;
-  padding: 8px 10px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
 }
 
 .filter-label {

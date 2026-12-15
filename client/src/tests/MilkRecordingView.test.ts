@@ -322,14 +322,33 @@ describe('MilkRecordingView', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    // Change to a past date
-    const dateInput = wrapper.find('.date-input')
-    await dateInput.setValue('2026-01-15')
-    await dateInput.trigger('change')
+    // Change to a past date (typed the farmer's way: dd/mm/yyyy)
+    const dateInput = wrapper.find('.session-date .date-input-text')
+    await dateInput.setValue('15/01/2026')
     await flushPromises()
 
     // For a past date, it should default to the session default time
     const timeValue = (wrapper.find('.time-input').element as any).value
     expect(timeValue).toBe('06:00') // morning default
+  })
+
+  it('keeps the session date while a new date is only half typed', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    api.get.mockClear()
+
+    const dateInput = wrapper.find('.session-date .date-input-text')
+    await dateInput.setValue('15/01/20')
+    await flushPromises()
+
+    // No reload against an empty date — entries are saved against it
+    const milkCalls = api.get.mock.calls.filter(([url]) => url === '/milk-records')
+    expect(milkCalls).toHaveLength(0)
+
+    await dateInput.setValue('15/01/2026')
+    await flushPromises()
+    const reloaded = api.get.mock.calls.filter(([url]) => url === '/milk-records')
+    expect(reloaded.length).toBeGreaterThan(0)
+    expect(JSON.stringify(reloaded[0][1])).toContain('2026-01-15')
   })
 })

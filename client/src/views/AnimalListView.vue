@@ -185,17 +185,17 @@
           <div class="filter-range-row">
             <span class="filter-label">{{ t('animals.filterCalvingDate') }}</span>
             <div class="filter-range-inputs">
-              <input
+              <DateInput
                 v-model="calvingAfter"
-                type="date"
-                class="form-input filter-date-input"
+                class="filter-date-input"
+                :aria-label="t('animals.filterCalvingDate')"
                 @change="onAdvancedChange"
               />
               <span class="filter-sep">–</span>
-              <input
+              <DateInput
                 v-model="calvingBefore"
-                type="date"
-                class="form-input filter-date-input"
+                class="filter-date-input"
+                :aria-label="t('animals.filterCalvingDate')"
                 @change="onAdvancedChange"
               />
             </div>
@@ -279,6 +279,7 @@ import AppIcon from '../components/atoms/AppIcon.vue'
 import AnimalCard from '../components/organisms/AnimalCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -585,9 +586,14 @@ loadAnimals()
 }
 
 .filter-date-input {
-  width: 140px;
+  width: 150px;
+}
+
+.filter-date-input :deep(.date-input-text) {
   font-size: 0.8125rem;
-  padding: 6px 10px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 10px;
 }
 
 .chip-accent.active {

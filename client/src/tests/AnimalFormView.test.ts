@@ -360,11 +360,9 @@ describe('AnimalFormView — offspring mode', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    // The dob input should be pre-filled
-    const dobInput = wrapper.find('input[type="date"]')
-    if (dobInput.exists()) {
-      expect((dobInput.element as any).value).toBe('2026-03-01')
-    }
+    // The dob input should be pre-filled, shown as dd/mm/yyyy
+    const dobInput = wrapper.find('#animal-dob')
+    expect((dobInput.element as any).value).toBe('01/03/2026')
   })
 
   it('includes birth_event_id in POST payload when in offspring mode', async () => {

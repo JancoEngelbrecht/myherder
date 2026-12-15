@@ -43,6 +43,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
+import { formatDate } from '../../utils/format'
 
 const { t } = useI18n()
 
@@ -99,7 +100,7 @@ const cardClass = computed(() => ({
 
 const formattedWithdrawalDate = computed(() => {
   if (!props.withdrawalUntil) return ''
-  return new Date(props.withdrawalUntil).toLocaleDateString()
+  return formatDate(props.withdrawalUntil)
 })
 
 const statusLabel = computed(() => {

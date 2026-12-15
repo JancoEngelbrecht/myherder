@@ -120,8 +120,8 @@
         <!-- Expected calving date (preg check positive only) -->
         <template v-if="form.event_type === 'preg_check_positive'">
           <div class="form-group">
-            <label>{{ t('breeding.form.expectedCalving') }}</label>
-            <input v-model="form.expected_calving" type="date" class="form-input" />
+            <label for="expected-calving">{{ t('breeding.form.expectedCalving') }}</label>
+            <DateInput id="expected-calving" v-model="form.expected_calving" />
             <span v-if="prefillSource" class="field-hint">{{ prefillSource }}</span>
           </div>
           <div v-if="computedDryOff" class="auto-dates-preview card">
@@ -255,6 +255,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { getEventType, getEventTypesForSpecies } from '../config/breedingEventTypes'
 import { useBreedTypesStore } from '../stores/breedTypes'

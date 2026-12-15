@@ -26,12 +26,12 @@
         <h2 class="section-label">{{ t('reports.dateRange') }}</h2>
         <div class="date-row">
           <div class="form-group">
-            <label class="form-label">{{ t('reports.from') }}</label>
-            <input v-model="dateFrom" type="date" class="form-input" />
+            <label class="form-label" for="report-from">{{ t('reports.from') }}</label>
+            <DateInput id="report-from" v-model="dateFrom" />
           </div>
           <div class="form-group">
-            <label class="form-label">{{ t('reports.to') }}</label>
-            <input v-model="dateTo" type="date" class="form-input" />
+            <label class="form-label" for="report-to">{{ t('reports.to') }}</label>
+            <DateInput id="report-to" v-model="dateTo" />
           </div>
         </div>
       </section>
@@ -68,6 +68,7 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
+import DateInput from '../../components/molecules/DateInput.vue'
 import api from '../../services/api'
 import { extractApiError, resolveError } from '../../utils/apiError'
 

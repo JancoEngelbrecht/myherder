@@ -5,13 +5,15 @@
     <div class="controls">
       <!-- Date picker -->
       <div class="date-row">
-        <label class="control-label">{{ t('milkRecording.date') }}</label>
-        <input
-          v-model="selectedDate"
-          type="date"
-          class="form-input date-input"
+        <label class="control-label" for="milk-session-date">{{ t('milkRecording.date') }}</label>
+        <!-- Not v-model: entries are saved against this date, so it only takes complete dates -->
+        <DateInput
+          id="milk-session-date"
+          :model-value="selectedDate"
+          class="session-date"
           :max="today"
-          @change="onDateChange"
+          required
+          @update:model-value="onDateChange"
         />
       </div>
 
@@ -96,11 +98,13 @@ import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import MilkEntryCard from '../components/molecules/MilkEntryCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
+import DateInput from '../components/molecules/DateInput.vue'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
 import { deriveSession } from '../utils/milkSession'
+import { formatDate } from '../utils/format'
 import { isOnline } from '../services/syncManager'
 
 const { t } = useI18n()
@@ -194,7 +198,7 @@ function handleUpdate(cowId, litres) {
   const endDate = withdrawalEndDate(cowId)
   const discardReason =
     onWithdrawal && endDate
-      ? t('milkRecording.withdrawalDiscard', { date: new Date(endDate).toLocaleDateString() })
+      ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
       : null
 
   milkStore.autoSave(
@@ -208,7 +212,9 @@ function handleUpdate(cowId, litres) {
   )
 }
 
-function onDateChange() {
+function onDateChange(value: string) {
+  if (!value || value === selectedDate.value) return
+  selectedDate.value = value
   // Reset to a sensible default time for the newly chosen date. The computed
   // selectedSession will recompute automatically and the watcher handles reload.
   selectedTime.value = isToday.value ? roundToQuarter() : '06:00'
@@ -279,11 +285,13 @@ watch(isOnline, (online) => {
   white-space: nowrap;
 }
 
-.date-input {
+.session-date {
   flex: 1;
   max-width: 180px;
+}
+
+.session-date :deep(.date-input-text) {
   margin: 0;
-  font-family: var(--font-mono);
   font-size: 0.9rem;
 }
 

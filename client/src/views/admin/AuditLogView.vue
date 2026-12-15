@@ -59,19 +59,17 @@
           <span class="filter-group-title">{{ t('audit.filterDateRange') }}</span>
           <div class="filter-range-row">
             <div class="filter-range-inputs">
-              <input
+              <DateInput
                 v-model="dateFrom"
-                type="date"
-                class="form-input filter-date-input"
-                :placeholder="t('audit.filterFrom')"
+                class="filter-date-input"
+                :aria-label="t('audit.filterFrom')"
                 @change="onAdvancedChange"
               />
               <span class="filter-sep">–</span>
-              <input
+              <DateInput
                 v-model="dateTo"
-                type="date"
-                class="form-input filter-date-input"
-                :placeholder="t('audit.filterTo')"
+                class="filter-date-input"
+                :aria-label="t('audit.filterTo')"
                 @change="onAdvancedChange"
               />
             </div>
@@ -146,6 +144,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import PaginationBar from '../../components/atoms/PaginationBar.vue'
+import DateInput from '../../components/molecules/DateInput.vue'
 import api from '../../services/api'
 
 const { t } = useI18n()
@@ -486,9 +485,14 @@ function formatJson(obj) {
 }
 
 .filter-date-input {
-  width: 140px;
+  width: 150px;
+}
+
+.filter-date-input :deep(.date-input-text) {
   font-size: 0.8125rem;
-  padding: 6px 10px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 10px;
 }
 
 .filter-sep {

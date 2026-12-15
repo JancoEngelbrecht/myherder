@@ -230,8 +230,8 @@ describe('MilkHistoryView', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    const dateInputs = wrapper.findAll('input[type="date"]')
-    expect(dateInputs.length).toBe(2)
+    expect(wrapper.find('#milk-history-from').exists()).toBe(true)
+    expect(wrapper.find('#milk-history-to').exists()).toBe(true)
   })
 
   it('renders search input', async () => {
@@ -325,5 +325,18 @@ describe('MilkHistoryView', () => {
     expect(milkCall).toBeTruthy()
     expect(milkCall[1].params.animal_id).toBe('animal-xyz')
     expect(milkCall[1].params.cow_id).toBeUndefined()
+  })
+
+  it('refetches with an ISO from date once a dd/mm/yyyy date is typed', async () => {
+    mockApiResponse([], 0)
+    const wrapper = createWrapper()
+    await flushPromises()
+    api.get.mockClear()
+
+    await wrapper.find('#milk-history-from').setValue('01/02/2026')
+    await flushPromises()
+
+    const listCall = api.get.mock.calls.find(([url]) => url === '/milk-records')
+    expect(listCall[1].params.from).toBe('2026-02-01')
   })
 })

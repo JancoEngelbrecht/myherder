@@ -19,10 +19,7 @@
           </div>
 
           <div class="detail-meta">
-            <span
-              >{{ t('superAdmin.created') }}:
-              {{ new Date(farm.created_at).toLocaleDateString() }}</span
-            >
+            <span>{{ t('superAdmin.created') }}: {{ formatDate(farm.created_at) }}</span>
             <span v-if="farm.species" class="detail-species">
               <AppIcon :name="farm.species.code === 'sheep' ? 'sheep' : 'cow'" :size="14" />
               {{ farm.species.name }}
@@ -239,6 +236,7 @@ import AppIcon from '../../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
 import { useToast } from '../../composables/useToast'
 import { extractApiError, resolveError } from '../../utils/apiError'
+import { formatDate } from '../../utils/format'
 
 const { t } = useI18n()
 const route = useRoute()
