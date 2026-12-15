@@ -141,6 +141,18 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════
 
 describe('HerdManagement — batch create', () => {
+  it('explains Auto for females and hides it once Cow is chosen (Phase 20B)', async () => {
+    const wrapper = mountComponent()
+    await flushPromises()
+    expect(wrapper.find('#herd-phase-hint').text()).toBe('herdManagement.autoPhaseHint')
+
+    const phaseSelect = wrapper
+      .findAll('select')
+      .find((s) => s.findAll('option').some((o) => o.text() === 'herdManagement.lifePhaseAuto'))
+    await phaseSelect!.setValue('cow')
+    expect(wrapper.find('#herd-phase-hint').exists()).toBe(false)
+  })
+
   it('submits batchCreate with correct payload when tags are entered', async () => {
     mockApi.post.mockResolvedValue({
       data: {

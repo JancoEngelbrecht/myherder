@@ -115,12 +115,25 @@
         <!-- Life phase override — species-specific options -->
         <div class="form-group">
           <label class="form-label">{{ t('animalForm.lifePhaseOverride') }}</label>
-          <select v-model="form.life_phase_override" class="form-select">
+          <select
+            v-model="form.life_phase_override"
+            class="form-select"
+            :aria-describedby="autoPhaseHint ? 'phase-hint' : undefined"
+          >
             <option :value="null">{{ t('animalForm.lifePhaseAuto') }}</option>
             <option v-for="phase in lifePhaseOptions" :key="phase.code" :value="phase.code">
               {{ t(`lifePhase.${phase.code}`) }}
             </option>
           </select>
+          <p
+            v-if="autoPhaseHint"
+            id="phase-hint"
+            class="phase-hint"
+            :class="{ warn: autoPhaseHint.warn }"
+            role="status"
+          >
+            {{ t(autoPhaseHint.key) }}
+          </p>
         </div>
 
         <!-- Status -->
@@ -248,6 +261,22 @@ const breedTypesStore = useBreedTypesStore()
 const { singular, speciesCode, icon: speciesIcon, lifePhasesConfig } = useSpeciesTerms()
 
 const isEdit = computed(() => !!route.params.id && route.path.endsWith('/edit'))
+
+// Phase saved on the animal being edited (to warn before a cow is set back to Auto)
+const savedPhase = ref<string | null>(null)
+
+/**
+ * Cattle females on Auto stay heifers until a calving is logged (Phase 20B), so
+ * say so; warn when an existing cow is switched back to Auto. Sheep: no hint.
+ */
+const autoPhaseHint = computed(() => {
+  if (speciesCode.value === 'sheep' || form.sex !== 'female' || form.life_phase_override) {
+    return null
+  }
+  return savedPhase.value === 'cow'
+    ? { key: 'animalForm.autoPhaseCowWarning', warn: true }
+    : { key: 'animalForm.autoPhaseHint', warn: false }
+})
 const fromCalving = computed(() => route.query.from_calving === 'true')
 
 // Offspring mode: triggered by birth_event_id query param
@@ -334,6 +363,7 @@ onMounted(async () => {
         purpose: animal.purpose || null,
         life_phase_override: animal.life_phase_override || null,
       })
+      savedPhase.value = animal.life_phase_override || null
     } catch {
       apiError.value = t('common.error')
     }
@@ -429,6 +459,21 @@ function handleCancel() {
 </script>
 
 <style scoped>
+/* Auto phase hint (Phase 20B): a female becomes a cow only by calving or by choosing Cow */
+.phase-hint {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.phase-hint.warn {
+  background: var(--warning-light);
+  color: var(--warning-dark);
+  border-radius: var(--radius-sm, 8px);
+  padding: 8px 10px;
+}
+
 .calving-banner {
   background: color-mix(in srgb, var(--primary) 8%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);

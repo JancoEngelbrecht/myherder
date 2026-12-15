@@ -54,12 +54,19 @@
 
           <div class="form-group">
             <label class="form-label">{{ t('herdManagement.lifePhase') }}</label>
-            <select v-model="defaults.life_phase_override" class="form-input">
+            <select
+              v-model="defaults.life_phase_override"
+              class="form-input"
+              :aria-describedby="showAutoPhaseHint ? 'herd-phase-hint' : undefined"
+            >
               <option :value="null">{{ t('herdManagement.lifePhaseAuto') }}</option>
               <option v-for="phase in lifePhaseOptions" :key="phase.code" :value="phase.code">
                 {{ t(`lifePhase.${phase.code}`) }}
               </option>
             </select>
+            <p v-if="showAutoPhaseHint" id="herd-phase-hint" class="phase-hint" role="status">
+              {{ t('herdManagement.autoPhaseHint') }}
+            </p>
           </div>
         </div>
 
@@ -221,7 +228,7 @@ const { t } = useI18n()
 const animalsStore = useAnimalsStore()
 const breedTypesStore = useBreedTypesStore()
 const toast = useToast()
-const { lifePhasesConfig } = useSpeciesTerms()
+const { lifePhasesConfig, speciesCode } = useSpeciesTerms()
 
 const ANIMAL_STATUSES = ['active', 'dry', 'pregnant', 'sick', 'sold', 'dead']
 const PAGE_SIZE = 20
@@ -234,6 +241,11 @@ const defaults = reactive({
   status: 'active',
   life_phase_override: null,
 })
+
+// Cattle females added on Auto are heifers until a calving is logged (Phase 20B)
+const showAutoPhaseHint = computed(
+  () => speciesCode.value !== 'sheep' && defaults.sex === 'female' && !defaults.life_phase_override
+)
 
 // Life phase options from species config, filtered by current sex
 const lifePhaseOptions = computed(() => {
@@ -385,6 +397,21 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* Auto phase hint (Phase 20B): a female becomes a cow only by calving or by choosing Cow */
+.phase-hint {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.phase-hint.warn {
+  background: var(--warning-light);
+  color: var(--warning-dark);
+  border-radius: var(--radius-sm, 8px);
+  padding: 8px 10px;
+}
+
 .hm-section {
   padding: 20px;
   margin-bottom: 16px;

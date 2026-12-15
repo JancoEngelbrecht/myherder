@@ -257,6 +257,56 @@ describe('AnimalFormView', () => {
     expect(options.length).toBeGreaterThanOrEqual(4)
   })
 
+  describe('Auto phase hint (Phase 20B)', () => {
+    const hint = (wrapper) => wrapper.find('.phase-hint')
+
+    it('a new female on Auto gets the plain hint', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(hint(wrapper).text()).toBe('animalForm.autoPhaseHint')
+      expect(hint(wrapper).classes()).not.toContain('warn')
+    })
+
+    it('no hint for a male, or once a phase is chosen', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.findAll('.form-select')[1].setValue('cow')
+      expect(hint(wrapper).exists()).toBe(false)
+      await wrapper.findAll('.form-select')[1].setValue(null)
+      await wrapper.findAll('.sex-btn')[1].trigger('click')
+      expect(hint(wrapper).exists()).toBe(false)
+    })
+
+    it('warns when an existing cow is switched back to Auto', async () => {
+      mockRouteParams = { id: 'animal-1' }
+      mockRoutePath = '/animals/animal-1/edit'
+      api.get.mockImplementation((url) =>
+        Promise.resolve({
+          data:
+            typeof url === 'string' && url.startsWith('/animals/')
+              ? {
+                  id: 'animal-1',
+                  tag_number: 'T1',
+                  sex: 'female',
+                  status: 'active',
+                  life_phase_override: 'cow',
+                }
+              : [],
+        })
+      )
+      const wrapper = mount(AnimalFormView, { global: { stubs } })
+      await flushPromises()
+      expect(hint(wrapper).exists()).toBe(false) // still Cow
+
+      const phaseSelect = wrapper
+        .findAll('.form-select')
+        .find((s) => s.findAll('option').some((o) => o.text() === 'animalForm.lifePhaseAuto'))
+      await phaseSelect.setValue(null)
+      expect(hint(wrapper).text()).toBe('animalForm.autoPhaseCowWarning')
+      expect(hint(wrapper).classes()).toContain('warn')
+    })
+  })
+
   it('renders sire and dam AnimalSearchDropdowns', async () => {
     const wrapper = createWrapper()
     await flushPromises()
