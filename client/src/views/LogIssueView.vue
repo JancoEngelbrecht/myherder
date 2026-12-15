@@ -61,13 +61,7 @@
         <!-- Observed date -->
         <div class="form-group">
           <label for="observed-at">{{ $t('healthIssues.observed') }} *</label>
-          <input
-            id="observed-at"
-            v-model="form.observed_at"
-            type="datetime-local"
-            class="form-input"
-            required
-          />
+          <DateTimeInput id="observed-at" v-model="form.observed_at" required />
         </div>
 
         <!-- Description / notes -->
@@ -99,6 +93,7 @@ import { useI18n } from 'vue-i18n'
 import { useHealthIssuesStore } from '../stores/healthIssues'
 import { useIssueTypesStore } from '../stores/issueTypes'
 import AppHeader from '../components/organisms/AppHeader.vue'
+import DateTimeInput from '../components/molecules/DateTimeInput.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import TeatSelector from '../components/molecules/TeatSelector.vue'
 import { extractApiError, resolveError } from '../utils/apiError'

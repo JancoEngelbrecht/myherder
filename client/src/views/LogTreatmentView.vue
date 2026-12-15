@@ -67,13 +67,7 @@
         <!-- Treatment date -->
         <div class="form-group">
           <label for="treatment-date">{{ $t('treatments.treatmentDate') }} *</label>
-          <input
-            id="treatment-date"
-            v-model="form.treatment_date"
-            type="datetime-local"
-            class="form-input"
-            required
-          />
+          <DateTimeInput id="treatment-date" v-model="form.treatment_date" required />
         </div>
 
         <!-- Withdrawal preview — reactive, reflects worst-case across all selected medications -->
@@ -201,6 +195,7 @@ import { formatDate, formatDateTime } from '../utils/format'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
+import DateTimeInput from '../components/molecules/DateTimeInput.vue'
 import MedicationQuickAddDialog from '../components/molecules/MedicationQuickAddDialog.vue'
 import { useAuthStore } from '../stores/auth'
 import { extractApiError, resolveError } from '../utils/apiError'

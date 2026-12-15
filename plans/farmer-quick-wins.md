@@ -1,7 +1,7 @@
 # Phase 20A: Farmer Quick Wins — dd/mm/yyyy dates + inline medication
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN REVIEW — decisions locked 2026-12-14
+> Status: IN PROGRESS — decisions locked 2026-12-14
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md)
 
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
@@ -12,8 +12,8 @@
 
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
-| Status        | IN REVIEW                                                                 |
-| Current slice | — (all slices done, 3 review rounds)                                      |
+| Status        | IN PROGRESS                                                               |
+| Current slice | P1-S3 (added after review)                                                |
 | Branch        | `phase-20a`                                                               |
 | Last commit   | see Handoff log                                                           |
 | Last updated  | 2026-12-15                                                                |
@@ -23,7 +23,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 Two small, independent items (Part 0 already shipped with Phase 19.5). No migrations, no API changes.
 
-**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`, `AuditLogView.test.ts`, `MilkRecordingView.test.ts`) and `LogTreatmentView.test.ts`, `CLAUDE.md` (components table only), `client/src/router/index.ts` (Reports route `meta.form` only, review round 3), this plan file.
+**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`, `AuditLogView.test.ts`, `MilkRecordingView.test.ts`) and `LogTreatmentView.test.ts`, `CLAUDE.md` (components table only), `client/src/router/index.ts` (Reports route `meta.form` only, review round 3), Slice 3: `DateTimeInput.vue`, `LogIssueView.vue`, `super/AnnouncementsView.vue` and their tests (`LogIssueView.test.ts`, `LogBreedingView.test.ts`, new `DateTimeInput.test.ts`), this plan file.
 
 ### Scope
 
@@ -34,7 +34,7 @@ Two small, independent items (Part 0 already shipped with Phase 19.5). No migrat
 
 **Out of scope**
 
-- Date/time inputs: 5 `type="datetime-local"` (`LogBreedingView`, `LogIssueView`, `LogTreatmentView`, `super/AnnouncementsView` ×2) and 1 `type="time"` (`MilkRecordingView`) stay native. They also show the phone's date order; a follow-up if farmers ask
+- ~~Date/time inputs~~ moved in scope as Part 1 Slice 3 (2026-12-15, user request). The `type="time"` inputs stay native (a time can't be misread like a date)
 - Changing medication permissions server-side
 
 **Assumptions**
@@ -79,6 +79,11 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Also check that `formatDate()` in `utils/format.ts` and its display sites render dd/mm/yyyy
   - Depends on: Slice 1
   - Verify: `grep 'type="date"' client/src` only matches inside `DateInput.vue`; existing view tests green; manual check on a phone set to English (US)
+
+- [x] **Slice 3: Replace the 5 date+time inputs** — _(this commit)_ (added 2026-12-15 at the user's request; local QA showed "Treatment Date & Time" as 12/15/2026 on an en-US browser)
+  - Files: `components/molecules/DateTimeInput.vue` (new): a `DateInput` plus a native `type="time"`; `v-model` stays the local `YYYY-MM-DDTHH:mm` string the views already use, `''` until both parts are usable; picking a date with an empty time fills `00:00`; props `id`, `required`, `disabled`, `min`, `max` (full datetime: date part goes to `DateInput`, a time past `max` on the last day is flagged on the time field). Replaces `LogBreedingView` (event date, `:max="maxDateTime"`), `LogIssueView` (observed at), `LogTreatmentView` (treatment date), `super/AnnouncementsView` (starts/expires)
+  - Depends on: Slice 1
+  - Verify: `grep 'datetime-local' client/src` matches nothing in views; `DateTimeInput.test.ts`; the 4 view tests updated; full suite green
 
 ---
 

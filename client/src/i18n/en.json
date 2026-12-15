@@ -2002,6 +2002,7 @@
     "openCalendar": "Open calendar",
     "invalid": "Enter a real date as dd/mm/yyyy",
     "tooEarly": "Date can't be before {date}",
-    "tooLate": "Date can't be after {date}"
+    "tooLate": "Date can't be after {date}",
+    "time": "Time"
   }
 }

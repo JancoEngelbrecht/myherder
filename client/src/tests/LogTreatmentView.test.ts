@@ -95,7 +95,8 @@ vi.mock('../utils/apiError', () => ({
   resolveError: vi.fn((msg) => msg),
 }))
 
-vi.mock('../utils/format', () => ({
+vi.mock('../utils/format', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/format')>()),
   formatDate: vi.fn((d) => d),
   formatDateTime: vi.fn((d) => d?.toISOString?.() || d),
 }))
@@ -266,8 +267,8 @@ describe('LogTreatmentView', () => {
     await flushPromises()
 
     const dateInput = wrapper.find('#treatment-date')
-    expect(dateInput.exists()).toBe(true)
-    expect(dateInput.attributes('type')).toBe('datetime-local')
+    expect((dateInput.element as HTMLInputElement).value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    expect(wrapper.find('#treatment-date-time').attributes('type')).toBe('time')
   })
 
   it('shows add medication button for additional meds', async () => {

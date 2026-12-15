@@ -50,13 +50,8 @@
 
         <!-- Event date -->
         <div class="form-group">
-          <label>{{ t('breeding.form.eventDate') }}</label>
-          <input
-            v-model="form.event_date"
-            type="datetime-local"
-            class="form-input"
-            :max="maxDateTime"
-          />
+          <label for="event-date">{{ t('breeding.form.eventDate') }}</label>
+          <DateTimeInput id="event-date" v-model="form.event_date" :max="maxDateTime" />
         </div>
 
         <!-- AI-only fields: semen ID + inseminator -->
@@ -254,6 +249,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
+import DateTimeInput from '../components/molecules/DateTimeInput.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'

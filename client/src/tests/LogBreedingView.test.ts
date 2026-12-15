@@ -261,8 +261,10 @@ describe('LogBreedingView', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    const dateInput = wrapper.find('input[type="datetime-local"]')
-    expect(dateInput.exists()).toBe(true)
+    const dateText = wrapper.find('#event-date')
+    expect((dateText.element as HTMLInputElement).value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    await dateText.setValue('03/02/2026')
+    expect((wrapper.vm as any).form.event_date).toMatch(/^2026-02-03T\d{2}:\d{2}$/)
   })
 
   it('pre-fills animal_id from animal_id route query', async () => {

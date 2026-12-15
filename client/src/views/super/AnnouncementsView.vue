@@ -38,21 +38,11 @@
           <div class="form-row">
             <div class="form-group">
               <label for="ann-starts">{{ $t('announcements.startsAt') }}</label>
-              <input
-                id="ann-starts"
-                v-model="form.starts_at"
-                type="datetime-local"
-                class="form-input"
-              />
+              <DateTimeInput id="ann-starts" v-model="form.starts_at" />
             </div>
             <div class="form-group">
               <label for="ann-expires">{{ $t('announcements.expiresAt') }}</label>
-              <input
-                id="ann-expires"
-                v-model="form.expires_at"
-                type="datetime-local"
-                class="form-input"
-              />
+              <DateTimeInput id="ann-expires" v-model="form.expires_at" />
             </div>
           </div>
 
@@ -157,6 +147,7 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../services/api'
 import AppHeader from '../../components/organisms/AppHeader.vue'
+import DateTimeInput from '../../components/molecules/DateTimeInput.vue'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
 import { extractApiError, resolveError } from '../../utils/apiError'
 import { useToast } from '../../composables/useToast'

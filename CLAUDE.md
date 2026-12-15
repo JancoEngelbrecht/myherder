@@ -183,12 +183,12 @@ Two locales: `en.json` and `af.json` in `client/src/i18n/`. Locale persisted to 
 
 All frontend components live under `client/src/components/` in atomic tiers:
 
-| Tier          | Path                    | Contents                                                                                                             |
-| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                           |
-| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ConfirmDialog**, **DateInput**, MedicationFormFields, MedicationQuickAddDialog |
-| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard                                                                                     |
-| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                    |
+| Tier          | Path                    | Contents                                                                                                                                |
+| ------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                              |
+| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog |
+| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard                                                                                                        |
+| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                       |
 
 **Rules:**
 
@@ -199,7 +199,7 @@ All frontend components live under `client/src/components/` in atomic tiers:
   - Props: `:show`, `:message`, `:confirm-label`, `:cancel-label`, `:loading`; emits `@confirm`, `@cancel`
 - Display issue types via `issueTypesStore.getByCode(code)?.name|emoji` — never i18n keys
 - Milk withdrawal badge: always guard with `if (animal.value?.sex === 'male') return false`
-- **Date fields** use `DateInput` (`molecules/DateInput.vue`) — never a native `type="date"`. It always shows dd/mm/yyyy and keeps ISO `YYYY-MM-DD` in `v-model` (`''` while incomplete/invalid); props `min`, `max`, `required`, `disabled`, `id`; emits `change`. Display dates with `formatDate()`/`formatDateTime()` from `utils/format.ts` (day first on every locale), never bare `toLocaleDateString()`
+- **Date fields** use `DateInput` (`molecules/DateInput.vue`) — never a native `type="date"`; date+time fields use `DateTimeInput` (v-model local `YYYY-MM-DDTHH:mm`, `min`/`max` the same format) — never `type="datetime-local"`. It always shows dd/mm/yyyy and keeps ISO `YYYY-MM-DD` in `v-model` (`''` while incomplete/invalid); props `min`, `max`, `required`, `disabled`, `id`; emits `change`. Display dates with `formatDate()`/`formatDateTime()` from `utils/format.ts` (day first on every locale), never bare `toLocaleDateString()`
 
 **Action buttons in detail views:**
 

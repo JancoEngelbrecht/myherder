@@ -250,8 +250,14 @@ describe('LogIssueView', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    const dateInput = wrapper.find('input[type="datetime-local"]')
-    expect(dateInput.exists()).toBe(true)
+    // dd/mm/yyyy date + time, prefilled with now; typing a date updates observed_at
+    const dateText = wrapper.find('#observed-at')
+    expect((dateText.element as HTMLInputElement).value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    expect((wrapper.find('#observed-at-time').element as HTMLInputElement).value).toMatch(
+      /^\d{2}:\d{2}$/
+    )
+    await dateText.setValue('03/02/2026')
+    expect((wrapper.vm as any).form.observed_at).toMatch(/^2026-02-03T\d{2}:\d{2}$/)
   })
 
   it('shows back button via AppHeader', async () => {
