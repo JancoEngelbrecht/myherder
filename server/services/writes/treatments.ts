@@ -105,16 +105,20 @@ async function skipsMilkWithdrawal(
   return NON_MILKING_PHASES.has(computeLifePhase(animal, breedType, speciesCode))
 }
 
+/** Tombstone type marking an undone batch (never pulled: not a synced entity). */
+const BATCH_TOMBSTONE = 'treatment_batch'
+
 /**
- * Treatments are hard-deleted, so a re-sent create would bring a deleted one back
- * (e.g. the rest of an offline batch still queued on a worker's phone after an admin
- * undid it). A tombstone for the id means it was deleted: refuse with DELETED.
+ * Treatments are hard-deleted, so a re-sent create would bring a deleted one back.
+ * Refused with DELETED when the treatment id itself was deleted, or when it belongs
+ * to a batch that was undone: the rest of an offline batch still queued on a
+ * worker's phone (rows the server never saw, so they have no tombstone of their own).
  */
-async function assertNotDeleted(ctx: WriteContext, ids: string[]) {
+async function assertNotDeleted(ctx: WriteContext, ids: string[], type: string = entityType) {
   for (let i = 0; i < ids.length; i += 200) {
     const hit = await ctx
       .trx('sync_tombstones')
-      .where({ farm_id: ctx.farmId, entity_type: entityType })
+      .where({ farm_id: ctx.farmId, entity_type: type })
       .whereIn('entity_id', ids.slice(i, i + 200))
       .first('entity_id')
     if (hit) throw new DomainError(409, 'This record was deleted', { code: 'DELETED' })
@@ -221,6 +225,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   const existing = await findExistingForCreate(ctx, table, value.id, 'administered_by')
   if (existing) return { created: false, row: existing }
   if (value.id) await assertNotDeleted(ctx, [value.id])
+  if (value.batch_id) await assertNotDeleted(ctx, [value.batch_id], BATCH_TOMBSTONE)
 
   const animal = await findAnimal(ctx, value.animal_id)
   if (value.health_issue_id) {
@@ -283,6 +288,7 @@ export async function createBatch(ctx: WriteContext, input: Record<string, unkno
   if (existing.length) {
     return { created: false, batchId: value.batch_id, count: existing.length }
   }
+  await assertNotDeleted(ctx, [value.batch_id], BATCH_TOMBSTONE)
   if (clientIds.length) {
     // An undone batch re-sent with the same ids must not come back
     await assertNotDeleted(ctx, clientIds)
@@ -377,6 +383,8 @@ export async function removeBatch(ctx: WriteContext, batchId: string) {
     await ctx.trx(table).whereIn('id', chunk).where('farm_id', ctx.farmId).delete()
   }
   for (const id of ids) await recordTombstone(ctx, entityType, id)
+  // Marks the batch itself, so rows of it the server never saw can't arrive later
+  await recordTombstone(ctx, BATCH_TOMBSTONE, batchId)
   await audit(ctx, 'delete', 'treatment_batch', batchId, {
     oldValues: { batch_id: batchId, count: ids.length, treatment_ids: ids },
   })

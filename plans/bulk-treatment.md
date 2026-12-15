@@ -137,13 +137,21 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - _Failed undo left unsyncable rows_ (important): `removeBatch` now sends the server DELETE first and drops queued creates only after it succeeded (or 404 / offline); a real server error changes nothing on the phone.
   - _Undone batch coming back_ (minor ×2): a treatment create (single, sync push, or batch) whose client id has a `sync_tombstones` row is refused `409 DELETED` (not retryable; shows in the Sync panel). Migration 043 adds index `(farm_id, entity_id)` on `sync_tombstones` for that lookup.
   - Migration 043 index steps are now idempotent (named-index check), down() too.
-  - `TreatmentDetailView` delete-batch error uses `resolveError(extractApiError(err), t)`.
+  - `TreatmentDetailView` delete-batch error text is the real error (`resolveError(extractApiError(err), t)`); it still replaces the card with the error + Retry state, like the existing single delete.
   - Misleading server test title fixed; new tests: DELETED on push/re-post, timeout + undo (online / 404 / offline), failed undo keeps queued creates, Dexie v13 → v14 upgrade.
 - **Self-check after round 1 (Opus), fixed:** Enter in the picker's search box submitted the surrounding treatment form (saving the batch early); it is now swallowed. The bulk cost label leaves out "(R0.00 each)" until a cost is entered (new key `treatments.bulkCostNoTotal`).
 - **Review round 1, not changed (recorded):**
   - _Any `batch_id` on a single create:_ needed so queued offline creates carry the batch. A user with `can_log_treatments` could attach a treatment to someone else's batch, so "Delete whole batch" (admin only, shows the count first) would remove it too. Low risk, same farm only.
   - _Audit shape:_ an online batch writes one `treatment_batch` create entry; a batch synced from the offline queue writes one `treatment` create entry per row (it goes through the single create path). Undo always writes one `treatment_batch` delete entry.
   - _Undo toast without ConfirmDialog:_ the plan asks for an Undo toast; tapping Undo is itself the explicit choice, and it only removes what was just saved. "Delete whole batch" on the detail screen does use ConfirmDialog.
+- **Review round 2 (Opus auditor), fixed:**
+  - _Undone batch partly coming back_ (important): round 1's tombstone check only covered rows the server had when the batch was undone. `removeBatch` now also writes a `treatment_batch` tombstone for the batch id, and `create()` / `createBatch` refuse `DELETED` for any row of an undone batch, including rows the server never saw (rest of a partly synced offline batch). That tombstone type is not a synced entity, so pull never sends it.
+  - _Signal lost mid-save_ (important): `maybeOnServer` is now judged by whether the device was online when the request started (by the time a lost-signal error arrives, `navigator.onLine` is already false).
+  - _Queueing 500 rows_ (minor): new `enqueueMany()` in `client/src/services/syncManager.ts` (outside Owns) queues a batch in ONE transaction (all or none, same folding rules, one count refresh); `enqueue()` now shares its per-item logic. `offlineWrite.ts` uses it in `writeThroughCreateBatch` and exposes `queueDeletes()` for undo, so the store still never calls the queue directly.
+  - _Detail count_ (minor): online `batch_size` is the larger of the server count and this phone's rows of the batch, so "Delete whole batch" shows what it removes.
+- **Review round 2, not changed:**
+  - Undo tapped while the batch's creates are being pushed: the push result writes the rows back into IndexedDB briefly; the queued deletes remove them on the next push (converges, no data loss).
+  - `PLAN.md` Phase 20 conventions still say Dexie is at version 13: PLAN.md is the orchestrator's; reported back (20C uses v14, so 20D's next is v15).
 
 ## Handoff log
 
@@ -166,5 +174,6 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Commit(s): `12300de` S1, `48e3471` S2, `1d017c8` S3, `b8cfc7d` S4, then the review-fix commit. Branch `phase-20c`, not pushed.
 - Tests: see the final summary of the session (BE + FE full suites, lint, both typechecks, knip clean on new code); MariaDB 11.4 (TZ=UTC) 37/37 after S1 and after the last server change.
 - Production (read-only, 2026-12-15): MariaDB 11.4.14, migrations at 042, `treatments` empty, no `batch_id` column or index-name clash; 043 is safe.
-- Next: orchestrator `/code-review`, phone check, then merge + deploy. MEMORY.md: latest migration 043 (orchestrator).
+- Review round 2 (Opus) + fixes, see Deviations. Self-check (Opus) between rounds: Enter in picker search submitted the form (fixed).
+- Next: orchestrator `/code-review`, phone check, then merge + deploy. MEMORY.md: latest migration 043 (orchestrator). PLAN.md: Dexie v14.
 - Notes: this plan file also carried the user's earlier uncommitted edits; they went in with the S1 commit.

@@ -519,6 +519,66 @@ describe('sync push of a batch', () => {
     expect(await rowsOf(body.batch_id)).toHaveLength(0)
   })
 
+  it('a never-seen row of an undone batch is refused as DELETED (partly synced offline batch)', async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal(), await createAnimal()], medId)
+    expect((await post(body)).status).toBe(201)
+    await request(app)
+      .delete(`/api/treatments/batch/${body.batch_id}`)
+      .set('Authorization', adminToken())
+
+    // The rest of the batch, still queued on a worker's phone: a fresh id the server never had
+    const id = randomUUID()
+    const res = await push([
+      {
+        entityType: 'treatments',
+        action: 'create',
+        id,
+        data: {
+          id,
+          animal_id: await createAnimal(),
+          batch_id: body.batch_id,
+          medications: body.medications,
+          treatment_date: body.treatment_date,
+        },
+      },
+    ])
+
+    expect(res.body.results[0].code).toBe('DELETED')
+    expect(await db('treatments').where({ id }).first()).toBeUndefined()
+  })
+
+  it('the batch tombstone is not sent to phones on pull', async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal()], medId)
+    await post(body)
+    const since = new Date(Date.now() - 60000).toISOString()
+    await request(app)
+      .delete(`/api/treatments/batch/${body.batch_id}`)
+      .set('Authorization', adminToken())
+    const pull = await request(app)
+      .get('/api/sync/pull')
+      .query({ since })
+      .set('Authorization', adminToken())
+    expect(pull.body.deleted.map((d) => d.id)).not.toContain(body.batch_id)
+  })
+
+  it('a batch without client ids, re-posted after an undo, is refused', async () => {
+    const medId = await createMedication()
+    const animalId = await createAnimal()
+    const body = {
+      batch_id: randomUUID(),
+      treatments: [{ animal_id: animalId }],
+      medications: [{ medication_id: medId }],
+      treatment_date: new Date().toISOString(),
+    }
+    expect((await post(body)).status).toBe(201)
+    await request(app)
+      .delete(`/api/treatments/batch/${body.batch_id}`)
+      .set('Authorization', adminToken())
+    expect((await post(body)).status).toBe(409)
+  })
+
   it('re-posting an undone batch is refused as DELETED', async () => {
     const medId = await createMedication()
     const body = batchBody([await createAnimal(), await createAnimal()], medId)
