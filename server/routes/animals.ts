@@ -199,7 +199,7 @@ router.get('/', authorize('can_manage_animals'), async (req, res, next) => {
       const { limit, offset } = parsePagination(q, { defaultLimit: DEFAULT_PAGE_SIZE })
       const [countRow, animals] = await Promise.all([
         query.clone().clearSelect().clearOrder().count('* as count').first(),
-        query.orderBy(sortCol, sortOrder).limit(limit).offset(offset),
+        query.orderBy(sortCol, sortOrder).orderBy('c.id', sortOrder).limit(limit).offset(offset),
       ])
       const total = Number(countRow?.count ?? 0)
       res.set('X-Total-Count', String(total))

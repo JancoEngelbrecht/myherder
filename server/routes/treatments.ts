@@ -119,6 +119,7 @@ router.get('/', authorize('can_log_treatments'), async (req, res, next) => {
 
       const dataQuery = treatmentQuery(req.farmId)
         .orderBy(orderCol, sortDir)
+        .orderBy('t.id', sortDir) // tie-break: same date never splits across pages
         .limit(limit)
         .offset(offset)
       if (q.animal_id) dataQuery.where('t.animal_id', q.animal_id)
@@ -131,7 +132,7 @@ router.get('/', authorize('can_log_treatments'), async (req, res, next) => {
       return res.json({ data: rows, total: Number(total) })
     }
 
-    const query = treatmentQuery(req.farmId).orderBy(orderCol, sortDir)
+    const query = treatmentQuery(req.farmId).orderBy(orderCol, sortDir).orderBy('t.id', sortDir)
     if (q.animal_id) query.where('t.animal_id', q.animal_id)
     res.json(await enrichWithMedications(await query, req.farmId))
   } catch (err) {

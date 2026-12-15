@@ -46,7 +46,7 @@ router.get('/', authorize('can_log_issues'), async (req, res, next) => {
     const { error: qError, value: q } = validateQuery(issueQuerySchema, req.query)
     if (qError) return res.status(400).json({ error: joiMsg(qError) })
 
-    const query = issueQuery(req.farmId).orderBy('h.observed_at', 'desc')
+    const query = issueQuery(req.farmId).orderBy('h.observed_at', 'desc').orderBy('h.id', 'desc')
     if (q.animal_id) query.where('h.animal_id', q.animal_id)
     if (q.status) query.where('h.status', q.status)
     if (q.search) {

@@ -39,6 +39,7 @@ router.get('/', async (req, res, next) => {
       .where(showAll ? {} : { is_active: true })
       .orderBy('sort_order')
       .orderBy('name')
+      .orderBy('id')
 
     if (req.query.search) {
       const s = `%${String(req.query.search).slice(0, MAX_SEARCH_LENGTH)}%`

@@ -36,6 +36,7 @@ router.get('/', authorize('can_log_treatments'), async (req, res, next) => {
       .where('farm_id', req.farmId)
       .where(q.all === '1' ? {} : { is_active: true })
       .orderBy('name')
+      .orderBy('id')
 
     if (q.search) {
       const s = `%${String(q.search).slice(0, MAX_SEARCH_LENGTH)}%`

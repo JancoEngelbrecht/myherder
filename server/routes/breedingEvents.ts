@@ -213,6 +213,7 @@ router.get('/', authorize('can_log_breeding'), async (req, res, next) => {
       breedingQuery(req.farmId)
         .modify(applyAllFilters)
         .orderBy('be.event_date', 'desc')
+        .orderBy('be.id', 'desc')
         .limit(limit)
         .offset(offset),
       db('breeding_events as be')

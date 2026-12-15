@@ -67,7 +67,11 @@ router.get('/', async (req, res, next) => {
 
     const [countResult, rows] = await Promise.all([
       query.clone().clearSelect().clearOrder().count('* as count').first(),
-      query.orderBy('audit_log.created_at', 'desc').limit(limit).offset(offset),
+      query
+        .orderBy('audit_log.created_at', 'desc')
+        .orderBy('audit_log.id', 'desc')
+        .limit(limit)
+        .offset(offset),
     ])
     const total = Number(countResult.count)
 

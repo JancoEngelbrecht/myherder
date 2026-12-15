@@ -130,6 +130,21 @@ describe('GET /api/milk-records (paginated)', () => {
     expect(res.body.total).toBeGreaterThanOrEqual(12) // at least our 12 records
   })
 
+  it('pages one at a time through every record exactly once (ties on date)', async () => {
+    const all = await request(app)
+      .get('/api/milk-records?page=1&limit=100')
+      .set('Authorization', adminToken())
+    const seen = []
+    for (let page = 1; page <= all.body.total; page++) {
+      const res = await request(app)
+        .get(`/api/milk-records?page=${page}&limit=1`)
+        .set('Authorization', adminToken())
+      seen.push(res.body.data[0].id)
+    }
+    expect(new Set(seen).size).toBe(all.body.total)
+    expect(seen).toEqual(all.body.data.map((r) => r.id))
+  })
+
   it('paginates correctly (page 2 has different records than page 1)', async () => {
     const p1 = await request(app)
       .get('/api/milk-records?page=1&limit=5')

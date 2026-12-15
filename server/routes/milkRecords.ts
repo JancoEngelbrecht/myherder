@@ -103,12 +103,13 @@ router.get('/', authorize('can_record_milk'), async (req, res, next) => {
     const sortCol = SORT_COLUMN_MAP[value.sort || 'recording_date']
     const order = value.order || 'desc'
 
-    const query = milkQuery(req.farmId).orderBy(sortCol, order)
+    // mr.id breaks ties (same date), so a row never shows on two pages or none
+    const query = milkQuery(req.farmId).orderBy(sortCol, order).orderBy('mr.id', order)
     applyFilters(query, value)
 
     if (!paginated) {
       // Legacy mode: default sort by tag_number asc for recording page
-      query.clear('order').orderBy('c.tag_number', 'asc')
+      query.clear('order').orderBy('c.tag_number', 'asc').orderBy('mr.id', 'asc')
       return res.json(await query)
     }
 
