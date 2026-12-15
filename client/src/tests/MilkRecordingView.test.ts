@@ -183,7 +183,7 @@ describe('MilkRecordingView', () => {
     expect(wrapper.find('.search-input').exists()).toBe(true)
   })
 
-  it('lists calved cows and adult ewes, not uncalved heifers (Phase 20B)', async () => {
+  it('lists every animal in milk: calved cows and ewes, incl. pregnant/sick (Phase 20B)', async () => {
     const { useSpeciesStore } = await import('../stores/species')
     useSpeciesStore().all = [
       {
@@ -211,6 +211,16 @@ describe('MilkRecordingView', () => {
             { ...base, id: 'a1', tag_number: '001', life_phase_override: 'cow' },
             { ...base, id: 'a2', tag_number: '002', dob: '2022-01-01' }, // never calved
             { ...base, id: 'a3', tag_number: '003', dob: '2023-01-01', species_id: 'sp-sheep' },
+            {
+              ...base,
+              id: 'a4',
+              tag_number: '004',
+              life_phase_override: 'cow',
+              status: 'pregnant',
+            },
+            { ...base, id: 'a5', tag_number: '005', life_phase_override: 'cow', status: 'sick' },
+            { ...base, id: 'a6', tag_number: '006', life_phase_override: 'cow', status: 'dry' },
+            { ...base, id: 'a7', tag_number: '007', life_phase_override: 'cow', status: 'sold' },
           ],
         })
       return Promise.resolve({ data: [] })
@@ -222,7 +232,8 @@ describe('MilkRecordingView', () => {
     const tags = wrapper
       .findAllComponents(stubs.MilkEntryCard)
       .map((c) => c.props('cow').tag_number)
-    expect(tags.sort()).toEqual(['001', '003'])
+    // pregnant and sick cows in milk are listed; dry and sold are not
+    expect(tags.sort()).toEqual(['001', '003', '004', '005'])
   })
 
   it('does not flag cow as on-withdrawal when only meat withdrawal is active', async () => {

@@ -101,6 +101,7 @@ import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
+import { isInMilkPhase } from '../utils/inMilk'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
@@ -139,15 +140,15 @@ const selectedSession = computed(() => deriveSession(selectedTime.value))
 
 const isToday = computed(() => selectedDate.value === today)
 
-// ── Qualifying cows (only active adult females — cow or ewe life phase) ──────
+// ── Qualifying cows: every animal in milk ("Melk") ───────────────────────────
+// Calved cows / ewes that are active, pregnant or sick (not dry, sold or dead):
+// the same rule as the Melk badge and the dashboard's cows_expected.
 
-const MILKING_PHASES = new Set(['cow', 'ewe'])
 const speciesStore = useSpeciesStore()
-const isMilkable = (c) =>
-  c.sex !== 'male' && MILKING_PHASES.has(computeLifePhase(c, null, speciesStore.lifePhasesFor(c)))
-
 const qualifyingCows = computed(() =>
-  animalsStore.animals.filter((c) => isMilkable(c) && c.status === 'active')
+  animalsStore.animals.filter((c) =>
+    isInMilkPhase(c, computeLifePhase(c, null, speciesStore.lifePhasesFor(c)))
+  )
 )
 
 const filteredCows = computed(() => {
