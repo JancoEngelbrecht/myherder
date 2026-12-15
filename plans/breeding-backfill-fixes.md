@@ -80,7 +80,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `cd client && npx vitest run src/tests/LogBreedingView.test.ts`
   - Commit: `fix(20E-S1): breeding dates sent as UTC, no +2h drift on edit`
 
-- [ ] **Slice 2: Production data fix script** (problem 1 data; run once after Slice 1 is deployed)
+- [x] **Slice 2: Production data fix script** (problem 1 data; run once after Slice 1 is deployed) — `a8d7237` (tests + dev dry run; the production dry run is in the Handoff log: the script isn't deployed yet, so it was checked with read-only SQL)
   - Write service: a create/update whose raw `event_date` has no timezone designator adds `_event_date_no_tz: true` to the audit `new_values` (D1)
   - `server/scripts/fixBreedingEventTz.ts` (prod: `NODE_ENV=production node dist/scripts/fixBreedingEventTz.js …`; dev: `npx tsx server/scripts/fixBreedingEventTz.ts …`): `--dry-run` (default) / `--apply`, `--farm <code>`, `--offset-minutes 120`, `--since 2026-12-14`, `--deployed-at <ISO>` (required: when the Slice 1 client went live)
   - Rows to check: `breeding_events` with `created_at >= --since`. A save (audit `create`, or `update` whose `event_date` changed) is an **old-form save** if it is audited before `--deployed-at` or carries `_event_date_no_tz`. New-form saves store the instant the user meant.

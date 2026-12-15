@@ -225,10 +225,18 @@ export async function update(
         .where('farm_id', ctx.farmId)
         .first()
       const timings = await getBreedTimings(animal?.breed_type_id, ctx.farmId, ctx.trx)
-      Object.assign(
-        updates,
-        calcDates(eventType, changes.event_date ?? existing.event_date, timings)
+      const dates: Partial<Record<string, string | null>> = calcDates(
+        eventType,
+        changes.event_date ?? existing.event_date,
+        timings
       )
+      // A positive check's calving/dry-off came from the farmer or the service
+      // before it, not from its own date: keep them unless the patch sets them
+      if (eventType === 'preg_check_positive') {
+        delete dates.expected_calving
+        delete dates.expected_dry_off
+      }
+      Object.assign(updates, dates)
     }
     if ('sire_id' in changes) await assertValidSire(ctx, changes.sire_id)
     for (const [key, val] of Object.entries(changes)) {
