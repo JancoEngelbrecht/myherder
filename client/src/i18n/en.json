@@ -138,6 +138,30 @@
     "ewe": "Ewe",
     "ram": "Ram"
   },
+  "animalGroup": {
+    "phaseRow": "Group",
+    "statusRow": "Status",
+    "phases": {
+      "calf": "Calves",
+      "heifer": "Heifers",
+      "cow": "Cows",
+      "young_bull": "Young bulls",
+      "bull": "Bulls",
+      "lamb": "Lambs",
+      "ewe": "Ewes",
+      "ram": "Rams"
+    },
+    "status": {
+      "milk": "Milking",
+      "dry": "Dry",
+      "pregnant": "Pregnant"
+    },
+    "search": "Search tag or name",
+    "selected": "{n} selected",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "empty": "No animals found"
+  },
   "animalForm": {
     "titleAdd": "Add {species}",
     "titleEdit": "Edit {species}",

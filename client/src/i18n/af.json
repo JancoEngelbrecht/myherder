@@ -138,6 +138,30 @@
     "ewe": "Ooi",
     "ram": "Ram"
   },
+  "animalGroup": {
+    "phaseRow": "Groep",
+    "statusRow": "Status",
+    "phases": {
+      "calf": "Kalwers",
+      "heifer": "Verse",
+      "cow": "Koeie",
+      "young_bull": "Jong bulle",
+      "bull": "Bulle",
+      "lamb": "Lammers",
+      "ewe": "Ooie",
+      "ram": "Ramme"
+    },
+    "status": {
+      "milk": "Melk",
+      "dry": "Droog",
+      "pregnant": "Dragtig"
+    },
+    "search": "Soek tag of naam",
+    "selected": "{n} gekies",
+    "selectAll": "Kies almal",
+    "selectNone": "Kies geen",
+    "empty": "Geen diere gevind nie"
+  },
   "cowForm": {
     "titleAdd": "Voeg Koei by",
     "titleEdit": "Wysig Koei",

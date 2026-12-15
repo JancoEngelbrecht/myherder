@@ -13,9 +13,9 @@
 | Field         | Value              |
 | ------------- | ------------------ |
 | Status        | IN PROGRESS        |
-| Current slice | Slice 1            |
+| Current slice | Slice 3            |
 | Branch        | `phase-20c`        |
-| Last commit   | —                  |
+| Last commit   | 12300de (S1)       |
 | Last updated  | 2026-12-15         |
 | Blockers      | none (20B is DONE) |
 
@@ -62,7 +62,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 - [x] **Foundation: treatment-building logic in one service** — done by Phase 19.5: `server/services/writes/treatments.ts` owns create/remove (life phase, med validation, withdrawal dates, junction rows, audit, tombstones) for REST and sync. Batch create must reuse its row-building, not copy it.
 
-- [ ] **Slice 1: Batch create + delete API**
+- [x] **Slice 1: Batch create + delete API** — `12300de`
   - Files:
     - `server/migrations/043_add_treatment_batch_id.js`: nullable `batch_id` uuid + index `(farm_id, batch_id)`
     - `server/services/writes/treatments.ts`: `createBatch`, `deleteBatch` (one transaction, all-or-nothing; deleteBatch writes a tombstone per treatment)
@@ -75,7 +75,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - `server/tests/treatments-batch.test.js` (REST) + sync push of a whole batch (create + delete, tombstones) in the same file
   - Verify: 3 animals + R100 → 33.34 / 33.33 / 33.33; male + heifer get no milk withdrawal; cross-farm animal → 404; worker DELETE → 403; 501 ids → 400; same `batch_id` twice → no duplicates
 
-- [ ] **Slice 2: Group picker (reusable)**
+- [x] **Slice 2: Group picker (reusable)** — `PENDING`
   - Files:
     - `client/src/composables/useAnimalGroupFilter.ts` (new): pure logic; uses `computeLifePhase` (`utils/lifePhase.ts`, with `speciesStore.lifePhasesFor(animal)` and the breed type) + `isInMilkPhase` (`utils/inMilk.ts`). Selection model: group set from the chips, minus hand-unticked ids, plus hand-ticked ids; a chip change keeps hand-unticks only for animals still in the group
     - `components/molecules/ChipMultiSelect.vue` (new): one chip row, `v-model` array, per-chip counts (global `.chip` classes)
