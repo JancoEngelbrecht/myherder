@@ -312,3 +312,42 @@ describe('deleting a past-dated event via sync push', () => {
     expect((await animalRow(animalId)).status).toBe('pregnant')
   })
 })
+
+// ─── Slice 5: preg check prefill from the service before it ────────────────────
+
+describe.each(['rest', 'push'])('positive check takes the service before it (%s)', (via) => {
+  it('ignores an insemination dated after the check', async () => {
+    const animalId = await createAnimal()
+    const before = await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'ai_insemination',
+      event_date: '2026-03-01T08:00:00.000Z',
+    })
+    await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'ai_insemination',
+      event_date: '2026-09-01T08:00:00.000Z',
+    })
+    const check = await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'preg_check_positive',
+      event_date: '2026-04-10T08:00:00.000Z',
+    })
+    expect(day(check.expected_calving)).toBe(day(before.expected_calving))
+  })
+
+  it('no insemination before the check → no expected calving', async () => {
+    const animalId = await createAnimal()
+    await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'ai_insemination',
+      event_date: '2026-09-01T08:00:00.000Z',
+    })
+    const check = await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'preg_check_positive',
+      event_date: '2026-04-10T08:00:00.000Z',
+    })
+    expect(check.expected_calving).toBeNull()
+  })
+})

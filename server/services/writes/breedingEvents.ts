@@ -61,6 +61,9 @@ function noTzMarker(raw: unknown): { _event_date_no_tz?: true } {
   return legacy ? { _event_date_no_tz: true } : {}
 }
 
+const toMs = (value: unknown) =>
+  value instanceof Date ? value.getTime() : Date.parse(String(value))
+
 export function parseRow<T>(row: T): T {
   return decodeJson(row, jsonColumns)
 }
@@ -177,14 +180,19 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     autoDates.expected_calving = value.expected_calving
     autoDates.expected_dry_off = value.expected_dry_off || null
   } else if (value.event_type === 'preg_check_positive' && !autoDates.expected_calving) {
-    const latestInsem = await ctx
-      .trx(table)
-      .where('farm_id', ctx.farmId)
-      .where({ animal_id: value.animal_id })
-      .whereIn('event_type', INSEMINATION_TYPES)
-      .whereNotNull('expected_calving')
-      .orderBy('event_date', 'desc')
-      .first()
+    // The service before this check: a backfilled check must not take a later one.
+    // Compared as instants in JS (MySQL gives Dates, SQLite strings); few rows per cow.
+    const checkMs = toMs(value.event_date)
+    const latestInsem = (
+      await ctx
+        .trx(table)
+        .where('farm_id', ctx.farmId)
+        .where({ animal_id: value.animal_id })
+        .whereIn('event_type', INSEMINATION_TYPES)
+        .whereNotNull('expected_calving')
+    )
+      .filter((e) => toMs(e.event_date) <= checkMs)
+      .sort((a, b) => toMs(b.event_date) - toMs(a.event_date))[0]
     if (latestInsem) {
       autoDates.expected_calving = latestInsem.expected_calving
       autoDates.expected_dry_off = latestInsem.expected_dry_off

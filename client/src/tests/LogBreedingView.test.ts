@@ -92,6 +92,7 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
+import db from '../db/indexedDB'
 
 const api = _api as unknown as MockedApi
 
@@ -341,33 +342,68 @@ describe('LogBreedingView', () => {
     expect(mockReplace).not.toHaveBeenCalled()
   })
 
-  it('preg_check_positive prefills expected_calving from the latest insemination event', async () => {
-    // Seed the breedingEvents store with a prior insemination for cow-abc
-    const breedingStore = useBreedingEventsStore()
-    breedingStore.events = [
-      {
-        id: 'be-insem-1',
-        animal_id: 'cow-abc',
-        event_type: 'ai_insemination',
-        event_date: '2026-01-15',
-        expected_calving: '2026-10-25',
-      },
-    ]
+  describe('preg check prefill (Phase 20E: the service before the check)', () => {
+    const insem = (id: string, event_date: string, expected_calving: string) => ({
+      id,
+      animal_id: 'cow-abc',
+      event_type: 'ai_insemination',
+      event_date,
+      expected_calving,
+    })
 
-    const wrapper = createWrapper()
-    await flushPromises()
+    async function pregCheckFor(cached: any[], eventDate = '2026-04-10T08:00') {
+      vi.mocked(db.breedingEvents.where).mockReturnValue({
+        equals: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue(cached) }),
+      } as any)
+      const wrapper = createWrapper()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.form.event_date = eventDate
+      const buttons = wrapper.findAll('.event-type-btn')
+      await buttons[3].trigger('click') // preg_check_positive
+      vm.form.animal_id = 'cow-abc'
+      await flushPromises()
+      return wrapper
+    }
 
-    // Select preg_check_positive (index 3 in cattle)
-    const buttons = wrapper.findAll('.event-type-btn')
-    await buttons[3].trigger('click')
-    await flushPromises()
+    it('prefills from the cow’s cached insemination (not the paged list)', async () => {
+      useBreedingEventsStore().events = []
+      const wrapper = await pregCheckFor([insem('i1', '2026-01-15T08:00:00.000Z', '2026-10-25')])
+      expect((wrapper.vm as any).form.expected_calving).toBe('2026-10-25')
+      expect(wrapper.html()).toContain('breeding.form.expectedCalvingHint')
+    })
 
-    // Now set the animal — the watch fires and should prefill from the insemination above
-    ;(wrapper.vm as any).form.animal_id = 'cow-abc'
-    await flushPromises()
+    it('ignores an insemination dated after the check', async () => {
+      const wrapper = await pregCheckFor([
+        insem('i1', '2026-01-15T08:00:00.000Z', '2026-10-25'),
+        insem('i2', '2026-06-01T08:00:00.000Z', '2027-03-10'),
+      ])
+      expect((wrapper.vm as any).form.expected_calving).toBe('2026-10-25')
+    })
 
-    expect((wrapper.vm as any).form.expected_calving).toBe('2026-10-25')
+    it('no insemination before the check → empty, no hint', async () => {
+      const wrapper = await pregCheckFor([insem('i2', '2026-06-01T08:00:00.000Z', '2027-03-10')])
+      expect((wrapper.vm as any).form.expected_calving).toBe('')
+      expect(wrapper.html()).not.toContain('breeding.form.expectedCalvingHint')
+    })
+
+    it('follows a change of the check date, but keeps a date typed by hand', async () => {
+      const wrapper = await pregCheckFor([
+        insem('i1', '2026-01-15T08:00:00.000Z', '2026-10-25'),
+        insem('i2', '2026-06-01T08:00:00.000Z', '2027-03-10'),
+      ])
+      const vm = wrapper.vm as any
+      vm.form.event_date = '2026-07-15T08:00'
+      await flushPromises()
+      expect(vm.form.expected_calving).toBe('2027-03-10')
+
+      vm.form.expected_calving = '2027-04-01'
+      vm.form.event_date = '2026-04-10T08:00'
+      await flushPromises()
+      expect(vm.form.expected_calving).toBe('2027-04-01')
+    })
   })
+
   describe('Phase 20E: event date sent as UTC', () => {
     it('create posts the local form time as a UTC instant', async () => {
       const wrapper = createWrapper()

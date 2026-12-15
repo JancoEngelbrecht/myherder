@@ -75,6 +75,15 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     return fetchAll({ animal_id: cowId })
   }
 
+  /** The animal's cached events (sync keeps them complete), no request. */
+  async function cachedForCow(animalId: string): Promise<any[]> {
+    try {
+      return await db.breedingEvents.where('animal_id').equals(animalId).toArray()
+    } catch {
+      return []
+    }
+  }
+
   async function fetchUpcoming() {
     try {
       const { data } = await api.get('/breeding-events/upcoming')
@@ -317,6 +326,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     upcomingCount,
     fetchAll,
     fetchForCow,
+    cachedForCow,
     fetchUpcoming,
     createEvent,
     updateEvent,

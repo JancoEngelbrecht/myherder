@@ -336,18 +336,38 @@ const selectedCowBreed = computed(() => {
   return breedTypesStore.getById(cow.breed_type_id)
 })
 
-// Find the latest insemination's expected_calving for the selected cow
-function findLatestInsemCalving(cowId) {
-  if (!cowId) return null
+// The last expected calving this form filled in by itself
+let lastPrefill = ''
+
+// The selected cow's cached events (not the paged list, which may miss her)
+const cowEvents = ref<any[]>([])
+watch(
+  () => form.value.animal_id,
+  async (cowId) => {
+    // Another cow, another pregnancy: drop a date prefilled for the previous one
+    if (!editMode.value && form.value.expected_calving === lastPrefill) {
+      form.value.expected_calving = ''
+    }
+    const events = cowId ? await breedingStore.cachedForCow(cowId) : []
+    if (cowId === form.value.animal_id) cowEvents.value = events
+  },
+  { immediate: true }
+)
+
+// The cow's latest insemination on or before the check date (a backfilled check
+// must not take a later service), compared as instants
+function findLatestInsemCalving(beforeDate: string) {
+  const before = Date.parse(beforeDate)
+  if (Number.isNaN(before)) return null
   return (
-    breedingStore.events
+    cowEvents.value
       .filter(
         (e) =>
-          e.animal_id === cowId &&
           ['ai_insemination', 'bull_service', 'ram_service'].includes(e.event_type) &&
-          e.expected_calving
+          e.expected_calving &&
+          Date.parse(e.event_date) <= before
       )
-      .sort((a, b) => b.event_date.localeCompare(a.event_date))[0] ?? null
+      .sort((a, b) => Date.parse(b.event_date) - Date.parse(a.event_date))[0] ?? null
   )
 }
 
@@ -363,18 +383,20 @@ const computedDryOff = computed(() => {
 // Hint text showing where the pre-filled date came from
 const prefillSource = computed(() => {
   if (form.value.event_type !== 'preg_check_positive') return null
-  const insem = findLatestInsemCalving(form.value.animal_id)
+  const insem = findLatestInsemCalving(form.value.event_date)
   if (insem) return t('breeding.form.expectedCalvingHint')
   return null
 })
 
-// Pre-fill expected_calving from latest insemination when animal/event_type changes
+// Pre-fill expected_calving from that insemination when the animal, type, date or
+// the cow's events change. A date the farmer typed in is left alone.
 watch(
-  () => [form.value.animal_id, form.value.event_type],
-  ([cowId, eventType]) => {
+  () => [form.value.event_type, form.value.event_date, cowEvents.value] as const,
+  ([eventType, eventDate]) => {
     if (eventType !== 'preg_check_positive' || editMode.value) return
-    const insem = findLatestInsemCalving(cowId)
-    form.value.expected_calving = insem?.expected_calving ?? ''
+    if (form.value.expected_calving && form.value.expected_calving !== lastPrefill) return
+    lastPrefill = findLatestInsemCalving(eventDate)?.expected_calving ?? ''
+    form.value.expected_calving = lastPrefill
   }
 )
 

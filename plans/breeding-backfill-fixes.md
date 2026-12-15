@@ -99,7 +99,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `npm test -- --testPathPatterns=breedingEvents`
   - Commit: `fix(20E-S3): editing a preg check keeps its expected calving`
 
-- [ ] **Slice 4: Status follows the newest event; dead/sold untouched; audited** (problems 2, 3; D2–D4)
+- [x] **Slice 4: Status follows the newest event; dead/sold untouched; audited** (problems 2, 3; D2–D4) — `8e0de79`
   - Server `applyStatusTransition(ctx, animalId, eventType, eventDate, now)`:
     - read the animal (status, phase, species)
     - skip the status if the animal is `sold`/`dead`, or a later event of a `STATUS_TRANSITIONS` type exists (`event_date > this one`, same farm/animal, other id)
@@ -186,6 +186,9 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Slice 4 keeps the b3aecb4 heifer rule; dates compared in SQL against the stored row.
   - Slice 7: the offline fallback has no dismissed filter, dry-offs or needs-attention today; it now mirrors the server.
   - Slice 8: the banner's days-to-calving uses the same pregnancy event as the gestation card.
+- **S2:** the script recomputes heat/insemination expected dates only for rows whose time it moves (breed timings may have changed since); its own fix audit entries (`_fix`) never count as old-form saves, so a re-run leaves fixed rows alone.
+- **S4:** the animal audit entry's `new_values` carry `_breeding_event: { id, event_type }`; no entry (and no `updated_at` bump) when nothing changes, e.g. a calving on a dead cow already in the cow phase. The client mirror skips a write that changes nothing.
+- **S5:** the server filters the earlier insemination in JS by instant, not in SQL: MariaDB only compares a bound `…Z` string with a "truncated value" warning, and SQLite compares strings. The view reads the cow's events through a new store function `cachedForCow()` (Dexie), not straight from the DB. A date the farmer typed into expected calving is kept when the check date changes; a prefilled one is redone (and cleared when the cow changes).
 
 ## Handoff log
 
