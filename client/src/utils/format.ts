@@ -62,9 +62,9 @@ export function parseDisplayDate(text: string | null | undefined): string | null
 /**
  * Formats what the user typed as dd/mm/yyyy: slashes are inserted once the
  * next part starts, so backspacing over one never gets stuck. A separator typed
- * after a single digit pads it ("1/" → "01/").
+ * after a single digit pads it ("1/" → "01/") unless `pad` is false (deletions).
  */
-export function maskDisplayDate(raw: string): string {
+export function maskDisplayDate(raw: string, { pad = true } = {}): string {
   const segments = ['', '', '']
   const sizes = [2, 2, 4]
   let i = 0
@@ -76,7 +76,7 @@ export function maskDisplayDate(raw: string): string {
       }
       segments[i] += char
     } else if (/[/.\-\s]/.test(char) && i < 2 && segments[i].length > 0) {
-      segments[i] = segments[i].padStart(2, '0')
+      if (pad) segments[i] = segments[i].padStart(2, '0')
       i++
     }
   }

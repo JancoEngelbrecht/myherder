@@ -265,4 +265,30 @@ describe('DateInput', () => {
     await wrapper.setProps({ max: '2026-12-01' })
     expect((nativeInput(wrapper).element as HTMLInputElement).value).toBe('')
   })
+
+  it('sends a retyped date again even when the parent ignored the empty value', async () => {
+    // MilkRecordingView-style parent: no v-model, keeps its prop when '' arrives
+    const wrapper = mount(DateInput, { props: { modelValue: '2026-12-15' } })
+    await textInput(wrapper).setValue('15/12/202')
+    expect(lastEmitted(wrapper)).toBe('')
+    await textInput(wrapper).setValue('15/12/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-12-15')
+    expect(lastEmitted(wrapper, 'change')).toBe('2026-12-15')
+  })
+
+  it('does not re-pad or reshape a date when a digit is deleted mid-field', async () => {
+    const wrapper = mountInput({ modelValue: '2026-05-12' })
+    const el = textInput(wrapper).element as HTMLInputElement
+    el.value = '1/05/2026' // deleted the "2" of "12"
+    el.setSelectionRange(1, 1)
+    el.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward' }))
+    await wrapper.vm.$nextTick()
+    expect(el.value).toBe('1/05/2026')
+
+    el.value = '12/0/2026' // deleted the "5" of "05"
+    el.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward' }))
+    await wrapper.vm.$nextTick()
+    expect(el.value).toBe('12/0/2026')
+    expect(lastEmitted(wrapper)).toBe('')
+  })
 })

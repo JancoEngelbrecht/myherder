@@ -325,7 +325,7 @@ const routes: RouteRecordRaw[] = [
     path: '/admin/reports',
     name: 'reports',
     component: () => import('../views/admin/ReportsView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true },
+    meta: { form: true, requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/animals/:id/repro',

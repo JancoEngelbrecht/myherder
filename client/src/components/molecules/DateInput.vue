@@ -38,6 +38,9 @@ const textInput = ref<HTMLInputElement | null>(null)
 const errorId = `date-input-error-${useId()}`
 /** The model changed while a date was being retyped, but no change event went out yet. */
 let changePending = false
+/** Last value this field put in the model. A parent that ignores '' (MilkRecordingView)
+ *  keeps its prop, so compare with this, not the prop, or a retyped date is never sent. */
+let lastEmitted = props.modelValue
 
 type DateError = '' | 'incomplete' | 'invalid' | 'tooEarly' | 'tooLate' | 'required'
 
@@ -87,6 +90,7 @@ watchEffect(() => textInput.value?.setCustomValidity(messageFor(check(text.value
 watch(
   () => props.modelValue,
   (value) => {
+    lastEmitted = value
     if (value === check(text.value).iso) return
     text.value = toDisplayDate(value)
     touched.value = false
@@ -94,7 +98,8 @@ watch(
 )
 
 function commit(iso: string) {
-  if (iso === props.modelValue) return
+  if (iso === lastEmitted) return
+  lastEmitted = iso
   emit('update:modelValue', iso)
   // Like a native date input: change only for a usable date or a cleared field,
   // not while a date is being retyped (filter screens refetch on change)
@@ -108,8 +113,10 @@ function commit(iso: string) {
 
 function onInput(event: Event) {
   const el = event.target as HTMLInputElement
-  const pasted = parseDisplayDate(el.value)
-  const formatted = pasted ? toDisplayDate(pasted) : maskDisplayDate(el.value)
+  // Deleting mid-date must not re-pad or reshape the rest ("12/05" minus "2" ≠ "01/05")
+  const deleting = (event as InputEvent).inputType?.startsWith('delete') ?? false
+  const pasted = deleting ? null : parseDisplayDate(el.value)
+  const formatted = pasted ? toDisplayDate(pasted) : maskDisplayDate(el.value, { pad: !deleting })
   if (el.value !== formatted) {
     // Keep the caret after the same number of digits (rewriting the value moves it to the end)
     const caret = el.selectionStart ?? el.value.length

@@ -1,7 +1,7 @@
 # Phase 20A: Farmer Quick Wins — dd/mm/yyyy dates + inline medication
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN PROGRESS — decisions locked 2026-12-14
+> Status: IN REVIEW — decisions locked 2026-12-14
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md)
 
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
@@ -12,10 +12,10 @@
 
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
-| Status        | IN PROGRESS                                                               |
-| Current slice | Review                                                                    |
+| Status        | IN REVIEW                                                                 |
+| Current slice | — (all slices done, 3 review rounds)                                      |
 | Branch        | `phase-20a`                                                               |
-| Last commit   | `2b87bdf`                                                                 |
+| Last commit   | see Handoff log                                                           |
 | Last updated  | 2026-12-15                                                                |
 | Blockers      | None (Phase 19.5 merged and deployed; run the PLAN.md prerequisite check) |
 
@@ -23,7 +23,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 Two small, independent items (Part 0 already shipped with Phase 19.5). No migrations, no API changes.
 
-**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`, `AuditLogView.test.ts`, `MilkRecordingView.test.ts`) and `LogTreatmentView.test.ts`, `CLAUDE.md` (components table only), this plan file.
+**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`, `AuditLogView.test.ts`, `MilkRecordingView.test.ts`) and `LogTreatmentView.test.ts`, `CLAUDE.md` (components table only), `client/src/router/index.ts` (Reports route `meta.form` only, review round 3), this plan file.
 
 ### Scope
 
@@ -125,7 +125,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **P1-S2 `MilkRecordingView` isn't `v-model`:** milk entries are saved against the session date, so the view only takes complete, valid dates (`@update:model-value` ignores `''`); a half-typed date keeps the previous session and shows the field error. Replaces the old `@change="onDateChange"`.
 - **P1-S2 labels:** each replaced field got an `id` + `<label for>` where it had a visible label, and an `aria-label` in the compact filter rows (`AuditLogView` used `placeholder` for that, which would hide the dd/mm/yyyy hint). `DateInput` passes non-class attributes to its text field (`inheritAttrs: false`); its root class is `date-input-wrap` (MilkRecordingView already had a `.date-input` class, now `.session-date`). Filter widths went 140 → 150px to fit the calendar button.
 - **P2-S1 shared helpers:** `MedicationFormFields.vue` also exports `emptyMedicationForm()`, `toMedicationPayload()` and the `MedicationForm` type (second `<script>` block), so the admin screen and the quick-add dialog send the same body. It binds with `defineModel` and takes an `idPrefix` prop (ids stay `med-name`, `milk-hours`… on the admin screen). Text fields gained `maxlength` matching the Joi limits (name/ingredient 100, unit 20). New test `MedicationFormFields.test.ts`.
-- **P2-S2 wording and placement:** the option reads "New medication…" (`treatments.addNewMedication`), not "+ Add new medication", so it isn't confused with the existing "+ Add medication" row button; the dialog title reuses `medications.addTitle`. The dialog renders **outside** the treatment `<form>` (a nested form would submit the treatment). When "New medication…" is picked, the handler resets the select's DOM value as well as the model, because `v-model` doesn't re-sync a select during its own change event. Covered by tests in `LogTreatmentView.test.ts` (permission, cancel, row targeting + preview, server error, offline queue order) and `MedicationQuickAddDialog.test.ts`.
+- **P2-S2 wording and placement:** the option reads "+ New medication…" (`treatments.addNewMedication`), not "+ Add new medication", so it isn't confused with the existing "+ Add medication" row button; the dialog title reuses `medications.addTitle`. The dialog renders **outside** the treatment `<form>` (a nested form would submit the treatment). When "New medication…" is picked, the handler resets the select's DOM value as well as the model, because `v-model` doesn't re-sync a select during its own change event. Covered by tests in `LogTreatmentView.test.ts` (permission, cancel, row targeting + preview, server error, offline queue order) and `MedicationQuickAddDialog.test.ts`.
 - **Review round 1 fixes:**
   - `DateInput` sets `setCustomValidity()` on its text field whenever the text isn't a usable date (incomplete, impossible, outside `min`/`max`). A surrounding `<form>` won't submit: a half-typed dob or expected-calving date used to be saved as "no date" without a word.
   - `change` now fires only for a usable date or a cleared field, like a native date input, not when a date is being retyped. Filter screens no longer refetch without a filter mid-typing.
@@ -147,6 +147,11 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **Review round 2, not changed:**
   - The parent resets the model to `''` while the field holds half-typed text: same cause as the round 1 clear-filters case, and needs the same `clear()` method. In forms the field shows its error and blocks submit until the user clears or fixes it, so it can't save wrong data.
   - No focus trap in the quick-add dialog: `ConfirmDialog` has none either. Focus starts in the dialog (Escape works from there) and goes back to the select on close. A shared focus trap would be a separate change.
+- **Review round 3 fixes:**
+  - `DateInput` compares new values with the last value it emitted, not with the prop. `MilkRecordingView` keeps its prop when `''` arrives, so a date typed back to the same day was never sent and the cards stayed read-only.
+  - Deleting a digit mid-date no longer re-pads or reshapes the rest (`maskDisplayDate(raw, { pad: false })` for `delete*` input types; no paste-normalising then). "12/05/2026" minus the "2" stays "1/05/2026" instead of turning silently into 01/05.
+  - The `/admin/reports` route gets `meta.form` (two typed dates). The filter-only screens (animals, breeding events, milk history, audit log) stay without it: losing a half-typed filter on an app update costs nothing.
+- **Review round 3, not changed:** `MilkRecordingView`'s `today` is still worked out once when the screen opens, so a tab left open past midnight rejects the new day until it reloads. That was true before this branch, and the screen reloads on the next navigation anyway.
 
 ## Handoff log
 
@@ -163,4 +168,11 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 > - Notes / open questions: …
 > ```
 
-_No sessions yet._
+### 2026-12-15 — P1-S1 … P2-S2 + Release + review rounds 1–3 — DONE (IN REVIEW)
+
+- Done: plan check (fixed stale bits: datetime-local inputs exist and stay native; Owns; Joi field list; Release items vs protocol rule 6; offline-before-sync risk). All four slices, Release checklist, three independent auditor rounds with fixes (see Deviations).
+- Commit(s): `388d7d8` P1-S1, `14285b2` P1-S2, `3e31b31` P2-S1, `2b87bdf` P2-S2, `1cbfe6b` release docs, `33f2a3b` review 1, `e709d2b` review 2, plus the review 3 commit that carries this entry.
+- Tests: BE 844 pass (no server changes) / FE 965 pass; lint, vue-tsc and knip clean (knip shows only pre-existing items).
+- Next: orchestrator `/code-review`, then the manual phone checks below, then ship (push; `client/dist` is rebuilt by the pre-commit hook).
+- Manual checks still to do (not possible here): on a phone set to English (US), every date field shows dd/mm/yyyy and the calendar button opens the picker. Offline: add a medication inline, use it in a treatment, reconnect: both sync, medication first, and the withdrawal dates are right. Milk recording: clear the date box, check the cards lock, retype it, check they unlock.
+- Notes / open questions: for the orchestrator, MEMORY.md needs no change (no migration). Possible follow-ups: datetime-local inputs (LogBreeding/LogIssue/LogTreatment/Announcements) still show the phone's date order; `toLocaleString()` in SyncPanel/Settings/SystemHealth; a medication created offline and then a treatment saved online before the queue flushes gets a 404 (pre-existing pattern).

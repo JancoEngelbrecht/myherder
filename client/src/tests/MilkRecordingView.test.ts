@@ -375,4 +375,16 @@ describe('MilkRecordingView', () => {
     await dateInput.setValue('15/01/2026')
     expect(vm.dateFieldEmpty).toBe(false)
   })
+
+  it('unlocks the cards when the same date is typed back', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const dateInput = wrapper.find('.session-date .date-input-text')
+    const original = (dateInput.element as HTMLInputElement).value
+    await dateInput.setValue(original.slice(0, -1))
+    expect(vm.dateFieldEmpty).toBe(true)
+    await dateInput.setValue(original)
+    expect(vm.dateFieldEmpty).toBe(false)
+  })
 })

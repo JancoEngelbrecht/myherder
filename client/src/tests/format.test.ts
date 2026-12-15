@@ -145,4 +145,11 @@ describe('maskDisplayDate', () => {
   it('lets a trailing slash be deleted', () => {
     expect(maskDisplayDate('14')).toBe('14')
   })
+
+  describe('maskDisplayDate without padding (deletions)', () => {
+    it('keeps single-digit parts as they are', () => {
+      expect(maskDisplayDate('12/0/2026', { pad: false })).toBe('12/0/2026')
+      expect(maskDisplayDate('1/05/2026', { pad: false })).toBe('1/05/2026')
+    })
+  })
 })
