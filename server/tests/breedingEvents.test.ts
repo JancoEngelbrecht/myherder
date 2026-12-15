@@ -252,6 +252,86 @@ describe('PATCH /api/breeding-events/:id', () => {
   })
 })
 
+// ─── Calving makes a cow (Phase 20B) ────────────────────────────────────────
+
+describe('calving sets the cow life phase', () => {
+  const monthsAgo = (m) =>
+    new Date(Date.now() - m * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const animalRow = (id) => db('animals').where({ id }).first()
+
+  it('a calving makes a heifer a cow and sets her active', async () => {
+    const id = await createAnimal({ dob: monthsAgo(30), status: 'pregnant' })
+    const res = await postEvent({
+      animal_id: id,
+      event_type: 'calving',
+      event_date: '2026-02-20T08:00',
+    })
+    expect(res.status).toBe(201)
+    const row = await animalRow(id)
+    expect(row.life_phase_override).toBe('cow')
+    expect(row.status).toBe('active')
+  })
+
+  it('other events leave the phase alone', async () => {
+    const id = await createAnimal({ dob: monthsAgo(30) })
+    await postEvent({
+      animal_id: id,
+      event_type: 'preg_check_positive',
+      event_date: '2026-02-20T08:00',
+    })
+    expect((await animalRow(id)).life_phase_override).toBeNull()
+  })
+
+  it('editing an event into a calving makes her a cow', async () => {
+    const id = await createAnimal({ dob: monthsAgo(30) })
+    const evId = await createBreedingEvent(id, { event_type: 'heat_observed' })
+    const res = await request(app)
+      .patch(`/api/breeding-events/${evId}`)
+      .set('Authorization', adminToken())
+      .send({ event_type: 'calving' })
+    expect(res.status).toBe(200)
+    expect((await animalRow(id)).life_phase_override).toBe('cow')
+  })
+
+  it('deleting the calving does not turn her back into a heifer', async () => {
+    const id = await createAnimal({ dob: monthsAgo(30) })
+    const res = await postEvent({
+      animal_id: id,
+      event_type: 'calving',
+      event_date: '2026-02-20T08:00',
+    })
+    await request(app)
+      .delete(`/api/breeding-events/${res.body.id}`)
+      .set('Authorization', adminToken())
+      .expect(200)
+    expect((await animalRow(id)).life_phase_override).toBe('cow')
+  })
+
+  it('sheep: lambing (and a stray calving) leave the phase alone', async () => {
+    const sheep = await db('species').where({ code: 'sheep' }).first()
+    const id = await createAnimal({ dob: monthsAgo(20), species_id: sheep.id, status: 'pregnant' })
+    await postEvent({ animal_id: id, event_type: 'lambing', event_date: '2026-02-20T08:00' })
+    let row = await animalRow(id)
+    expect(row.status).toBe('active')
+    expect(row.life_phase_override).toBeNull()
+    await postEvent({ animal_id: id, event_type: 'calving', event_date: '2026-03-20T08:00' })
+    row = await animalRow(id)
+    expect(row.life_phase_override).toBeNull()
+  })
+
+  it('keeps a manual phase other than cow from being lost on non-calving events', async () => {
+    const id = await createAnimal({ dob: monthsAgo(30), life_phase_override: 'heifer' })
+    await postEvent({
+      animal_id: id,
+      event_type: 'ai_insemination',
+      event_date: '2026-02-20T08:00',
+    })
+    expect((await animalRow(id)).life_phase_override).toBe('heifer')
+    await postEvent({ animal_id: id, event_type: 'calving', event_date: '2026-11-20T08:00' })
+    expect((await animalRow(id)).life_phase_override).toBe('cow')
+  })
+})
+
 // ─── PATCH /api/breeding-events/:id/dismiss ─────────────────────────────────
 
 describe('PATCH /api/breeding-events/:id/dismiss', () => {

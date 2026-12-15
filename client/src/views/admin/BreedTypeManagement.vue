@@ -104,7 +104,9 @@
                 min="6"
                 max="48"
                 class="form-input"
+                aria-describedby="bt-heifer-hint"
               />
+              <p id="bt-heifer-hint" class="hint-text">{{ t('breedTypes.heiferMinMonthsHint') }}</p>
             </div>
             <div class="form-group">
               <label for="bt-ybull">{{ t('breedTypes.youngBullMinMonths') }}</label>
@@ -316,6 +318,12 @@ async function executeDelete() {
 <style scoped>
 .bt-content {
   padding-bottom: 100px;
+}
+
+.hint-text {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-top: 4px;
 }
 
 .form-card {

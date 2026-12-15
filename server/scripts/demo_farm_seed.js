@@ -469,7 +469,8 @@ async function main() {
         breed_type_id: AYRSHIRE_BREED_TYPE_ID,
         is_external: 0,
         purpose: sex === 'male' ? 'breeding' : 'dairy',
-        life_phase_override: null,
+        // A female is a cow once she has calved (Phase 20B); heifers and calves stay auto
+        life_phase_override: opts.cow ? 'cow' : null,
         is_dry: isDry ? 1 : 0,
         status_changed_at: opts.statusChangedAt || null,
         created_at: now,
@@ -498,7 +499,7 @@ async function main() {
     for (let i = 0; i < 45; i++) {
       const ageMonths = randInt(24, 84)
       const dob = addDays(TODAY, -ageMonths * 30.4)
-      const cow = makeCow('female', 'active', false, dob, FEMALE_NAMES[i])
+      const cow = makeCow('female', 'active', false, dob, FEMALE_NAMES[i], { cow: true })
       if (Math.random() < 0.4) cow.sire_id = pick(bullIds)
       milkingCows.push(cow)
     }
@@ -508,7 +509,7 @@ async function main() {
     for (let i = 0; i < 15; i++) {
       const ageMonths = randInt(30, 72)
       const dob = addDays(TODAY, -ageMonths * 30.4)
-      const cow = makeCow('female', 'pregnant', false, dob, FEMALE_NAMES[45 + i])
+      const cow = makeCow('female', 'pregnant', false, dob, FEMALE_NAMES[45 + i], { cow: true })
       if (Math.random() < 0.4) cow.sire_id = pick(bullIds)
       pregnantCows.push(cow)
     }
@@ -518,7 +519,7 @@ async function main() {
     for (let i = 0; i < 8; i++) {
       const ageMonths = randInt(36, 72)
       const dob = addDays(TODAY, -ageMonths * 30.4)
-      const cow = makeCow('female', 'active', true, dob, FEMALE_NAMES[60 + i])
+      const cow = makeCow('female', 'active', true, dob, FEMALE_NAMES[60 + i], { cow: true })
       if (Math.random() < 0.4) cow.sire_id = pick(bullIds)
       dryCows.push(cow)
     }
@@ -552,6 +553,7 @@ async function main() {
       const dob = addDays(TODAY, -ageMonths * 30.4)
       const soldDate = addDays(TODAY, -randInt(30, 300))
       makeCow('female', 'sold', false, dob, FEMALE_NAMES[91 + i], {
+        cow: true,
         statusChangedAt: isoDatetime(soldDate),
       })
     }
@@ -562,6 +564,7 @@ async function main() {
       const dob = addDays(TODAY, -ageMonths * 30.4)
       const deadDate = addDays(TODAY, -randInt(30, 300))
       makeCow('female', 'dead', false, dob, FEMALE_NAMES[95 + i], {
+        cow: true,
         statusChangedAt: isoDatetime(deadDate),
       })
     }

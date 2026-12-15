@@ -59,7 +59,9 @@ const animalQuerySchema = Joi.object({
 // ── Routes ──────────────────────────────────────────────────────
 
 // ── Life-phase SQL CASE expression ───
-// Mirrors client-side computeLifePhase() logic using breed-specific thresholds
+// Mirrors computeLifePhase() (server/helpers/lifePhase.ts) using breed-specific thresholds.
+// Female cattle are calf → heifer by age; only life_phase_override = 'cow' (set by a
+// calving, or by hand) makes a cow.
 // Species-aware: uses lamb/ewe/ram for sheep, calf/heifer/cow/young_bull/bull for cattle
 // Portable: uses DATEDIFF on MySQL, julianday on SQLite
 function lifePhaseSql() {
@@ -80,13 +82,12 @@ function lifePhaseSql() {
     END
     ELSE CASE
       WHEN c.dob IS NULL AND c.sex = 'male' THEN 'bull'
-      WHEN c.dob IS NULL THEN 'cow'
+      WHEN c.dob IS NULL THEN 'heifer'
       WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'calf'
       WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.young_bull_min_months, 15) THEN 'young_bull'
       WHEN c.sex = 'male' THEN 'bull'
       WHEN ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'calf'
-      WHEN ${ageMonths} < COALESCE(bt.heifer_min_months, 15) THEN 'heifer'
-      ELSE 'cow'
+      ELSE 'heifer'
     END
   END`
 }

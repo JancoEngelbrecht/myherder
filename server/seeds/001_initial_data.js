@@ -2812,4 +2812,26 @@ exports.seed = async function (knex) {
   } finally {
     if (isSQLite) await knex.raw('PRAGMA ignore_check_constraints = OFF')
   }
+
+  await markSeededCows(knex, DEFAULT_FARM_ID)
+}
+
+/**
+ * A female is a cow once she has calved (Phase 20B). Seeds insert rows directly,
+ * bypassing the calving write, so mark them here: every seeded female with a
+ * calving event, plus the adult herd (older than 30 months).
+ */
+async function markSeededCows(knex, farmId) {
+  const cutoff = new Date()
+  cutoff.setMonth(cutoff.getMonth() - 30)
+  const calved = knex('breeding_events')
+    .where('farm_id', farmId)
+    .where('event_type', 'calving')
+    .select('animal_id')
+  await knex('animals')
+    .where('farm_id', farmId)
+    .where('sex', 'female')
+    .whereNull('life_phase_override')
+    .where((q) => q.whereIn('id', calved).orWhere('dob', '<', cutoff.toISOString().slice(0, 10)))
+    .update({ life_phase_override: 'cow' })
 }

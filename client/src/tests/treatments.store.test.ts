@@ -36,7 +36,14 @@ vi.mock('../db/indexedDB', () => ({
         }))
       ),
     },
-    animals: { get: vi.fn().mockResolvedValue({ id: 'cow-1', sex: 'female', tag_number: 'T1' }) },
+    animals: {
+      get: vi.fn().mockResolvedValue({
+        id: 'cow-1',
+        sex: 'female',
+        tag_number: 'T1',
+        life_phase_override: 'cow',
+      }),
+    },
     breedTypes: { get: vi.fn().mockResolvedValue(null) },
   },
 }))

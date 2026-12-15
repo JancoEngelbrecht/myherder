@@ -22,6 +22,8 @@ async function createAnimal(overrides = {}) {
     tag_number: `T-COW-${id.slice(0, 6)}`,
     sex: 'female',
     status: 'active',
+    // Default fixture is a milking cow: a female is a cow only once she has calved
+    life_phase_override: overrides.sex === 'male' ? null : 'cow',
     ...overrides,
   })
   return id
@@ -145,7 +147,7 @@ describe('POST /api/treatments', () => {
   it('stores null milk withdrawal for a heifer (non-milking life phase)', async () => {
     // 10-month-old female = heifer with default thresholds
     const dob = new Date(Date.now() - 10 * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    const heiferId = await createAnimal({ sex: 'female', dob })
+    const heiferId = await createAnimal({ sex: 'female', dob, life_phase_override: null })
     const medId = await createMedication({ withdrawal_milk_hours: 48, withdrawal_meat_days: 7 })
 
     const res = await postTreatment({
@@ -161,10 +163,25 @@ describe('POST /api/treatments', () => {
     expect(res.body.withdrawal_end_meat).not.toBeNull()
   })
 
-  it('stores milk withdrawal for an adult animal', async () => {
-    // 20-month-old female = cow (past heiferMin=15)
-    const dob = new Date(Date.now() - 20 * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    const adultId = await createAnimal({ sex: 'female', dob })
+  it('stores null milk withdrawal for a 30-month female that never calved (heifer)', async () => {
+    const dob = new Date(Date.now() - 30 * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const heiferId = await createAnimal({ sex: 'female', dob, life_phase_override: null })
+    const medId = await createMedication({ withdrawal_milk_hours: 48, withdrawal_meat_days: 3 })
+
+    const res = await postTreatment({
+      animal_id: heiferId,
+      medications: [{ medication_id: medId }],
+      treatment_date: '2026-01-15T10:00:00.000Z',
+    })
+
+    expect(res.status).toBe(201)
+    expect(res.body.withdrawal_end_milk).toBeNull()
+    expect(res.body.withdrawal_end_meat).not.toBeNull()
+  })
+
+  it('stores milk withdrawal for a 14-month female that calved (cow phase)', async () => {
+    const dob = new Date(Date.now() - 14 * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const adultId = await createAnimal({ sex: 'female', dob, life_phase_override: 'cow' })
     const medId = await createMedication({ withdrawal_milk_hours: 48 })
 
     const res = await postTreatment({
@@ -345,9 +362,9 @@ describe('GET /api/treatments/withdrawal', () => {
   })
 
   it('excludes heifer (by age) from milk withdrawal results', async () => {
-    // A 10-month-old female with default breed thresholds is a heifer (calfMax=6, heiferMin=15)
+    // A 10-month-old female that never calved is a heifer (past calfMax=6)
     const dob = new Date(Date.now() - 10 * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    const heifer = await createAnimal({ sex: 'female', dob })
+    const heifer = await createAnimal({ sex: 'female', dob, life_phase_override: null })
     const med = await createMedication({ withdrawal_milk_hours: 999, withdrawal_meat_days: 30 })
     await postTreatment({
       animal_id: heifer,

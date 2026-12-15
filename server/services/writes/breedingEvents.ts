@@ -57,19 +57,42 @@ async function assertValidSire(ctx: WriteContext, sireId: string | null | undefi
   if (sire.sex !== 'male') throw new DomainError(400, 'Sire must be a male animal')
 }
 
+/** True unless the animal belongs to a sheep species (no species = cattle). */
+async function isCattle(ctx: WriteContext, animalId: string) {
+  const row = await ctx
+    .trx('animals as a')
+    .leftJoin('species as sp', 'a.species_id', 'sp.id')
+    .where('a.id', animalId)
+    .where('a.farm_id', ctx.farmId)
+    .select('sp.code')
+    .first()
+  return row?.code !== 'sheep'
+}
+
+/**
+ * Side effects of a breeding event on its animal: the status transition, and a
+ * calving makes a cattle female a cow (life_phase_override = 'cow'). Runs in the
+ * write transaction for REST and sync push alike. Deleting the calving later does
+ * not undo the phase; an admin can change it in the animal form.
+ */
 async function applyStatusTransition(
   ctx: WriteContext,
   animalId: string,
   eventType: string,
   now: string
 ) {
+  const changes: Record<string, string> = {}
   const status = STATUS_TRANSITIONS[eventType]
-  if (!status) return
+  if (status) changes.status = status
+  if (eventType === 'calving' && (await isCattle(ctx, animalId))) {
+    changes.life_phase_override = 'cow'
+  }
+  if (Object.keys(changes).length === 0) return
   await ctx
     .trx('animals')
     .where({ id: animalId })
     .where('farm_id', ctx.farmId)
-    .update({ status, updated_at: now })
+    .update({ ...changes, updated_at: now })
 }
 
 export async function create(ctx: WriteContext, input: Record<string, unknown>) {

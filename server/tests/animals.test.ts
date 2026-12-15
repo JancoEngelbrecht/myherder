@@ -838,3 +838,58 @@ describe('GET /api/animals — yield_min / yield_max filter', () => {
     expect(ids).not.toContain(noMilkId)
   })
 })
+
+// ─── Life phase (Phase 20B: calving makes a cow) ─────────────────────────────
+
+describe('GET /api/animals — life_phase filter (heifer until calved)', () => {
+  const prefix = `LP${randomUUID().slice(0, 6)}`
+  const dob = (months) =>
+    new Date(Date.now() - months * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  let calf, oldHeifer, noDobHeifer, calved, bull
+
+  beforeAll(async () => {
+    calf = await createAnimal({ tag_number: `${prefix}-1`, dob: dob(3) })
+    oldHeifer = await createAnimal({ tag_number: `${prefix}-2`, dob: dob(30) })
+    noDobHeifer = await createAnimal({ tag_number: `${prefix}-3`, dob: null })
+    calved = await createAnimal({
+      tag_number: `${prefix}-4`,
+      dob: dob(14),
+      life_phase_override: 'cow',
+    })
+    bull = await createAnimal({ tag_number: `${prefix}-5`, dob: dob(30), sex: 'male' })
+  })
+
+  async function idsFor(phase) {
+    const res = await request(app)
+      .get(`/api/animals?search=${prefix}&life_phase=${phase}`)
+      .set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    return res.body.map((a) => a.id).sort()
+  }
+
+  it('heifer = every uncalved female past calf age, with or without dob', async () => {
+    expect(await idsFor('heifer')).toEqual([oldHeifer, noDobHeifer].sort())
+  })
+
+  it('cow = only the calved female', async () => {
+    expect(await idsFor('cow')).toEqual([calved])
+  })
+
+  it('calf and bull are unchanged', async () => {
+    expect(await idsFor('calf')).toEqual([calf])
+    expect(await idsFor('bull')).toEqual([bull])
+  })
+})
+
+describe('POST /api/animals/batch — phase Cow', () => {
+  it('adds every animal of the batch as a cow', async () => {
+    const tags = [`BC-${randomUUID().slice(0, 6)}`, `BC-${randomUUID().slice(0, 6)}`]
+    const res = await request(app)
+      .post('/api/animals/batch')
+      .set('Authorization', adminToken())
+      .send({ defaults: { sex: 'female', status: 'active', life_phase_override: 'cow' }, tags })
+    expect(res.status).toBe(201)
+    const rows = await db('animals').whereIn('tag_number', tags).select('life_phase_override')
+    expect(rows.map((r) => r.life_phase_override)).toEqual(['cow', 'cow'])
+  })
+})

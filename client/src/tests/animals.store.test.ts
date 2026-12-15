@@ -342,8 +342,8 @@ describe('computeLifePhase', () => {
     ).toBe('heifer')
   })
 
-  it('returns cow/bull when no dob', () => {
-    expect(computeLifePhase({ sex: 'female' })).toBe('cow')
+  it('returns heifer/bull when no dob (a female is a cow only once she calved)', () => {
+    expect(computeLifePhase({ sex: 'female' })).toBe('heifer')
     expect(computeLifePhase({ sex: 'male' })).toBe('bull')
   })
 
@@ -358,9 +358,14 @@ describe('computeLifePhase', () => {
     expect(computeLifePhase({ sex: 'female', dob })).toBe('heifer')
   })
 
-  it('returns cow for mature female', () => {
+  it('returns heifer for a mature female that never calved', () => {
     const dob = new Date(Date.now() - 600 * 24 * 60 * 60 * 1000).toISOString() // ~20 months
-    expect(computeLifePhase({ sex: 'female', dob })).toBe('cow')
+    expect(computeLifePhase({ sex: 'female', dob })).toBe('heifer')
+  })
+
+  it('returns cow once calving set the override, at any age', () => {
+    const dob = new Date(Date.now() - 425 * 24 * 60 * 60 * 1000).toISOString() // ~14 months
+    expect(computeLifePhase({ sex: 'female', dob, life_phase_override: 'cow' })).toBe('cow')
   })
 
   it('uses breed-specific thresholds when provided', () => {
@@ -431,9 +436,17 @@ describe('computeLifePhase', () => {
     expect(computeLifePhase({ sex: 'female', dob }, null, CATTLE_PHASES)).toBe('heifer')
   })
 
-  it('returns cattle cow with species config for 20-month female', () => {
+  it('returns cattle heifer with species config for an uncalved 20-month female', () => {
     const dob = new Date(Date.now() - 600 * 24 * 60 * 60 * 1000).toISOString()
-    expect(computeLifePhase({ sex: 'female', dob }, null, CATTLE_PHASES)).toBe('cow')
+    expect(computeLifePhase({ sex: 'female', dob }, null, CATTLE_PHASES)).toBe('heifer')
+    expect(computeLifePhase({ sex: 'female' }, null, CATTLE_PHASES)).toBe('heifer')
+  })
+
+  it('uses the breed bull age as the young bull → bull boundary in the species path', () => {
+    const dob = new Date(Date.now() - 396 * 24 * 60 * 60 * 1000).toISOString() // ~13 months
+    const breedType = { young_bull_min_months: 12 }
+    expect(computeLifePhase({ sex: 'male', dob }, breedType, CATTLE_PHASES)).toBe('bull')
+    expect(computeLifePhase({ sex: 'male', dob }, null, CATTLE_PHASES)).toBe('young_bull')
   })
 
   it('override still applies to species-aware path', () => {

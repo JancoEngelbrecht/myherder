@@ -269,7 +269,7 @@ describe('GET /api/analytics/withdrawal-days', () => {
   })
 
   it('calculates withdrawal days from treatment to withdrawal_end_milk', async () => {
-    const animalId = await createAnimal()
+    const animalId = await createAnimal({ life_phase_override: 'cow' }) // milked = calved
     const medId = await createMedication()
     await createTreatment(animalId, medId, {
       treatment_date: '2020-10-01T10:00:00.000Z',

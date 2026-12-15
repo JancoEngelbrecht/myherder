@@ -52,7 +52,7 @@ function change(entityType, action, data, extra = {}) {
 beforeAll(async () => {
   await db.migrate.latest()
   await seedUsers(db)
-  cowId = await insertAnimal()
+  cowId = await insertAnimal({ life_phase_override: 'cow' }) // calved, so milked
   bullId = await insertAnimal({ sex: 'male' })
   medId = randomUUID()
   await db('medications').insert({
@@ -234,6 +234,21 @@ describe('sync: breeding events', () => {
     expect((await db('animals').where({ id }).first()).status).toBe('pregnant')
   })
 
+  it('makes a heifer a cow for an offline calving', async () => {
+    const id = await insertAnimal({ dob: '2024-01-01', status: 'pregnant' })
+    const res = await push([
+      change('breedingEvents', 'create', {
+        animal_id: id,
+        event_type: 'calving',
+        event_date: today(),
+      }),
+    ])
+    expect(res.body.results[0].status).toBe('applied')
+    const row = await db('animals').where({ id }).first()
+    expect(row.life_phase_override).toBe('cow')
+    expect(row.status).toBe('active')
+  })
+
   it('refuses a breeding event for a male animal', async () => {
     const res = await push([
       change('breedingEvents', 'create', {
@@ -267,7 +282,7 @@ describe('sync: breeding events', () => {
 
 describe('sync: milk records', () => {
   it('auto-discards offline milk from an animal on withdrawal', async () => {
-    const id = await insertAnimal()
+    const id = await insertAnimal({ life_phase_override: 'cow' })
     await request(app)
       .post('/api/treatments')
       .set('Authorization', adminToken())

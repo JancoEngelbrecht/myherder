@@ -189,7 +189,14 @@ describe('MilkRecordingView', () => {
       if (url === '/animals')
         return Promise.resolve({
           data: [
-            { id: 'cow-1', tag_number: '001', name: 'Letty', sex: 'female', status: 'active' },
+            {
+              id: 'cow-1',
+              tag_number: '001',
+              name: 'Letty',
+              sex: 'female',
+              status: 'active',
+              life_phase_override: 'cow',
+            },
           ],
         })
       if (url === '/treatments/withdrawal')
@@ -234,7 +241,14 @@ describe('MilkRecordingView', () => {
       if (url === '/animals')
         return Promise.resolve({
           data: [
-            { id: 'cow-2', tag_number: '002', name: 'Daisy', sex: 'female', status: 'active' },
+            {
+              id: 'cow-2',
+              tag_number: '002',
+              name: 'Daisy',
+              sex: 'female',
+              status: 'active',
+              life_phase_override: 'cow',
+            },
           ],
         })
       if (url === '/treatments/withdrawal')
@@ -279,7 +293,14 @@ describe('MilkRecordingView', () => {
       if (url === '/animals')
         return Promise.resolve({
           data: [
-            { id: 'cow-3', tag_number: '003', name: 'Bella', sex: 'female', status: 'active' },
+            {
+              id: 'cow-3',
+              tag_number: '003',
+              name: 'Bella',
+              sex: 'female',
+              status: 'active',
+              life_phase_override: 'cow',
+            },
           ],
         })
       if (url === '/treatments/withdrawal')

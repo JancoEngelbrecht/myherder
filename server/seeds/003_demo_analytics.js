@@ -27,10 +27,12 @@ exports.seed = async function (knex) {
   const workerId = workerRow.id
   const reporters = [adminId, workerId]
 
-  // Milkable cows: match the daily-kpis "expected" criteria (active/pregnant, not dry)
+  // Milkable cows: match the daily-kpis "expected" criteria (in milk: calved cows
+  // that are active/pregnant, not dry; seed 001 sets their cow phase)
   const milkingCows = await knex('animals')
     .whereNull('deleted_at')
     .where('sex', 'female')
+    .where('life_phase_override', 'cow')
     .whereIn('status', ['active', 'pregnant'])
     .where('is_dry', false)
     .select('id', 'tag_number', 'name', 'breed', 'status')
@@ -882,10 +884,31 @@ exports.seed = async function (knex) {
       if (isSQLite) await knex.raw('PRAGMA ignore_check_constraints = OFF')
     }
   }
+  await markSeededCows(knex, DEFAULT_FARM_ID)
 
   console.log(`[demo-analytics] Seeded:`)
   console.log(`  ${milkRecords.length.toLocaleString()} milk records`)
   console.log(`  ${healthIssues.length} health issues`)
   console.log(`  ${treatments.length} treatments (${treatmentMeds.length} medication links)`)
   console.log(`  ${breedingEvents.length} breeding events (historical cycles)`)
+}
+
+/**
+ * A female is a cow once she has calved (Phase 20B). Seeds insert rows directly,
+ * bypassing the calving write, so mark them here: every seeded female with a
+ * calving event, plus the adult herd (older than 30 months).
+ */
+async function markSeededCows(knex, farmId) {
+  const cutoff = new Date()
+  cutoff.setMonth(cutoff.getMonth() - 30)
+  const calved = knex('breeding_events')
+    .where('farm_id', farmId)
+    .where('event_type', 'calving')
+    .select('animal_id')
+  await knex('animals')
+    .where('farm_id', farmId)
+    .where('sex', 'female')
+    .whereNull('life_phase_override')
+    .where((q) => q.whereIn('id', calved).orWhere('dob', '<', cutoff.toISOString().slice(0, 10)))
+    .update({ life_phase_override: 'cow' })
 }

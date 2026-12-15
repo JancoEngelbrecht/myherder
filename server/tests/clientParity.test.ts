@@ -46,3 +46,88 @@ describe('code slug: client copy matches server', () => {
     expect(clientToCode(name)).toBe(serverToCode(name))
   })
 })
+
+// ── Life phase (Phase 20B): one case table for both mirrors ─────────────
+describe('life phase: client copy matches server', () => {
+  const { computeLifePhase: serverPhase } = require('../helpers/lifePhase')
+  const { computeLifePhase: clientPhase } = require('../../client/src/utils/lifePhase')
+
+  // species.config.life_phases as seeded by migration 035
+  const CATTLE = {
+    female: [
+      { code: 'calf', maxMonths: 6 },
+      { code: 'heifer', minMonths: 6 },
+      { code: 'cow', minMonths: 15 },
+    ],
+    male: [
+      { code: 'calf', maxMonths: 6 },
+      { code: 'young_bull', minMonths: 6 },
+      { code: 'bull', minMonths: 15 },
+    ],
+  }
+  const SHEEP = {
+    female: [
+      { code: 'lamb', maxMonths: 6 },
+      { code: 'ewe', minMonths: 6 },
+    ],
+    male: [
+      { code: 'lamb', maxMonths: 6 },
+      { code: 'ram', minMonths: 6 },
+    ],
+  }
+  const dob = (months) =>
+    new Date(Date.now() - months * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const JERSEY = { calf_max_months: 4, heifer_min_months: 14, young_bull_min_months: 12 }
+
+  // [label, animal, breedType, species, expected]
+  const cases = [
+    ['3-month female calf', { sex: 'female', dob: dob(3) }, null, 'cattle', 'calf'],
+    ['10-month female', { sex: 'female', dob: dob(10) }, null, 'cattle', 'heifer'],
+    ['30-month female, never calved', { sex: 'female', dob: dob(30) }, null, 'cattle', 'heifer'],
+    ['8-year female, never calved', { sex: 'female', dob: dob(96) }, null, 'cattle', 'heifer'],
+    ['female without dob', { sex: 'female', dob: null }, null, 'cattle', 'heifer'],
+    [
+      '14-month female that calved',
+      { sex: 'female', dob: dob(14), life_phase_override: 'cow' },
+      null,
+      'cattle',
+      'cow',
+    ],
+    [
+      'manual heifer override on an old female',
+      { sex: 'female', dob: dob(60), life_phase_override: 'heifer' },
+      null,
+      'cattle',
+      'heifer',
+    ],
+    [
+      '5-month female, breed calf max 4',
+      { sex: 'female', dob: dob(5) },
+      JERSEY,
+      'cattle',
+      'heifer',
+    ],
+    ['3-month male', { sex: 'male', dob: dob(3) }, null, 'cattle', 'calf'],
+    ['10-month male', { sex: 'male', dob: dob(10) }, null, 'cattle', 'young_bull'],
+    ['13-month male, breed bull at 12', { sex: 'male', dob: dob(13) }, JERSEY, 'cattle', 'bull'],
+    ['30-month male', { sex: 'male', dob: dob(30) }, null, 'cattle', 'bull'],
+    ['male without dob', { sex: 'male', dob: null }, null, 'cattle', 'bull'],
+    ['3-month ewe lamb', { sex: 'female', dob: dob(3) }, null, 'sheep', 'lamb'],
+    ['10-month ewe', { sex: 'female', dob: dob(10) }, null, 'sheep', 'ewe'],
+    ['30-month ewe', { sex: 'female', dob: dob(30) }, null, 'sheep', 'ewe'],
+    ['ewe without dob', { sex: 'female', dob: null }, null, 'sheep', 'ewe'],
+    ['10-month ram', { sex: 'male', dob: dob(10) }, null, 'sheep', 'ram'],
+  ]
+
+  it.each(cases)('%s', (_label, animal, breedType, species, expected) => {
+    const speciesCode = species === 'sheep' ? 'sheep' : null
+    expect(serverPhase(animal, breedType, speciesCode)).toBe(expected)
+    if (species === 'sheep') {
+      expect(clientPhase(animal, breedType, SHEEP)).toBe(expected)
+    } else {
+      // Both client paths: species config walk and the legacy cattle fallback
+      expect(clientPhase(animal, breedType, CATTLE)).toBe(expected)
+      expect(clientPhase(animal, breedType, null)).toBe(expected)
+    }
+  })
+})
