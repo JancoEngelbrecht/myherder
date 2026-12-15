@@ -10,6 +10,7 @@ const { withWrite } = require('../services/writes/context')
 const {
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
+  ALERT_CLEARED_BY,
   breedingQuerySchema,
 } = require('../helpers/breedingSchemas')
 
@@ -47,6 +48,28 @@ function breedingQuery(farmId) {
 
 const parseJsonFields = breedingWrites.parseRow
 
+// Alert type raised by each expected-date column
+const ALERT_FOR_COLUMN = {
+  expected_next_heat: 'heat',
+  expected_preg_check: 'preg_check',
+  expected_calving: 'calving',
+  expected_dry_off: 'dry_off',
+}
+
+// An alert from `be` clears once the animal has a later event (event_date >) of the
+// alert's clearing set: a heat alert after a positive check, a calving alert once
+// the calving is logged, a backfilled old insemination followed by its calving.
+function whereNotReplaced(q, alertType) {
+  return q.whereNotExists(function () {
+    this.select(db.raw('1'))
+      .from('breeding_events as later')
+      .whereRaw('later.farm_id = be.farm_id')
+      .whereRaw('later.animal_id = be.animal_id')
+      .whereRaw('later.event_date > be.event_date')
+      .whereIn('later.event_type', ALERT_CLEARED_BY[alertType])
+  })
+}
+
 // ── Routes ────────────────────────────────────────────────────────────────────
 
 // GET /api/breeding-events/upcoming — events with alert dates in the next 14 days
@@ -54,6 +77,7 @@ const parseJsonFields = breedingWrites.parseRow
 // - heats/calvings/pregChecks/dryOffs: upcoming items within their lookahead window
 // - needsAttention: overdue items from the past 30 days with is_overdue flag
 // - All categories exclude dismissed events and deduplicate to latest event per cow
+// - An alert clears once a later event replaces it (whereNotReplaced)
 router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) => {
   try {
     const today = new Date().toISOString().slice(0, 10)
@@ -79,6 +103,7 @@ router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) =>
         .where(`be.${dateCol}`, '>=', from)
         .where(`be.${dateCol}`, '<=', to)
         .orderBy(`be.${dateCol}`, 'asc')
+      whereNotReplaced(q, ALERT_FOR_COLUMN[dateCol])
       if (extraFilters) extraFilters(q)
       return q
     }

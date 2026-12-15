@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useBreedingEventsStore } from '../stores/breedingEvents'
+import { useBreedingEventsStore, deriveUpcoming } from '../stores/breedingEvents'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
@@ -23,6 +23,7 @@ vi.mock('../db/indexedDB', () => ({
     animals: {
       get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
+      toArray: vi.fn().mockResolvedValue([]),
     },
     breedingEvents: {
       bulkPut: vi.fn().mockResolvedValue(undefined),
@@ -230,6 +231,111 @@ describe('useBreedingEventsStore', () => {
       expect(store.upcoming.heats).toEqual([])
       expect(store.upcoming.dryOffs).toEqual([])
       expect(store.upcoming.needsAttention).toEqual([])
+    })
+  })
+
+  // Phase 20E Slice 7 — same cases as server/tests/breedingUpcoming.test.ts
+  describe('offline upcoming (deriveUpcoming)', () => {
+    const NOW = Date.parse('2026-12-15T10:00:00.000Z')
+    const dateIn = (n: number) => new Date(NOW + n * 86400000).toISOString().slice(0, 10)
+    const at = (n: number) => new Date(NOW + n * 86400000).toISOString()
+    const cow = (id: string, status = 'active') => ({ id, tag_number: `T-${id}`, status })
+    const ev = (id: string, animal_id: string, event_type: string, n: number, extra = {}) => ({
+      id,
+      animal_id,
+      event_type,
+      event_date: at(n),
+      ...extra,
+    })
+    function alertsFor(result: any, animalId: string) {
+      const out: string[] = []
+      for (const key of ['heats', 'calvings', 'pregChecks', 'dryOffs']) {
+        for (const r of result[key]) if (r.animal_id === animalId) out.push(`${key}:${r.id}`)
+      }
+      for (const r of result.needsAttention) {
+        if (r.animal_id === animalId) out.push(`overdue-${r.alert_type}:${r.id}`)
+      }
+      return out.sort()
+    }
+
+    it('a lone insemination raises its alerts, with the animal’s tag', () => {
+      const events = [
+        ev('i', 'a', 'ai_insemination', -25, {
+          expected_next_heat: dateIn(-4),
+          expected_preg_check: dateIn(3),
+          expected_calving: dateIn(258),
+        }),
+      ]
+      const result = deriveUpcoming(events, [cow('a')], NOW)
+      expect(alertsFor(result, 'a')).toEqual(['overdue-heat:i', 'pregChecks:i'])
+      expect(result.needsAttention[0]).toMatchObject({ tag_number: 'T-a', is_overdue: true })
+    })
+
+    it('insemination + later positive check: calving (and dry-off) from the check only', () => {
+      const events = [
+        ev('i', 'a', 'ai_insemination', -25, {
+          expected_next_heat: dateIn(-4),
+          expected_preg_check: dateIn(3),
+          expected_calving: dateIn(5),
+          expected_dry_off: dateIn(2),
+        }),
+        ev('c', 'a', 'preg_check_positive', -1, {
+          expected_calving: dateIn(10),
+          expected_dry_off: dateIn(-3),
+        }),
+      ]
+      expect(alertsFor(deriveUpcoming(events, [cow('a', 'pregnant')], NOW), 'a')).toEqual([
+        'calvings:c',
+        'overdue-dry_off:c',
+      ])
+    })
+
+    it('insemination + later calving: no calving alert', () => {
+      const events = [
+        ev('i', 'a', 'ai_insemination', -286, { expected_calving: dateIn(-3) }),
+        ev('k', 'a', 'calving', -2),
+      ]
+      expect(alertsFor(deriveUpcoming(events, [cow('a')], NOW), 'a')).toEqual([])
+    })
+
+    it('a later heat clears a preg-check alert but not a calving alert', () => {
+      const events = [
+        ev('i', 'a', 'ai_insemination', -30, {
+          expected_preg_check: dateIn(-2),
+          expected_calving: dateIn(8),
+        }),
+        ev('h', 'a', 'heat_observed', -1, { expected_next_heat: dateIn(20) }),
+      ]
+      expect(alertsFor(deriveUpcoming(events, [cow('a')], NOW), 'a')).toEqual(['calvings:i'])
+    })
+
+    it('dismissed events, dry-offs of animals not pregnant and uncached animals are left out', () => {
+      const events = [
+        ev('d', 'a', 'ai_insemination', -25, {
+          expected_next_heat: dateIn(-4),
+          dismissed_at: at(-1),
+        }),
+        ev('p', 'b', 'preg_check_positive', -100, { expected_dry_off: dateIn(3) }),
+        ev('x', 'gone', 'ai_insemination', -25, { expected_next_heat: dateIn(-4) }),
+      ]
+      const result = deriveUpcoming(events, [cow('a'), cow('b', 'dry')], NOW)
+      expect(alertsFor(result, 'a')).toEqual([])
+      expect(alertsFor(result, 'b')).toEqual([])
+      expect(alertsFor(result, 'gone')).toEqual([])
+    })
+
+    it('fetchUpcoming falls back to it when the request fails', async () => {
+      api.get.mockRejectedValue(new Error('Network'))
+      ;(db.breedingEvents.toArray as any).mockResolvedValueOnce([
+        ev('i', 'a', 'ai_insemination', -25, {
+          event_date: new Date(Date.now() - 25 * 86400000).toISOString(),
+          expected_next_heat: new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10),
+        }),
+      ])
+      ;(db.animals.toArray as any).mockResolvedValueOnce([cow('a')])
+      const store = useBreedingEventsStore()
+      await store.fetchUpcoming()
+      expect(store.upcoming.needsAttention.map((r: any) => r.alert_type)).toEqual(['heat'])
     })
   })
 

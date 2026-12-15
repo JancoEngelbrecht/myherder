@@ -121,7 +121,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: the two test files
   - Commit: `fix(20E-S5): preg check calving date from the service before it`
 
-- [ ] **Slice 6: Calf dob from the calving; visible "now" default** (problem 5 + the screenshot)
+- [x] **Slice 6: Calf dob from the calving; visible "now" default** (problem 5 + the screenshot) — `8c34ce2`
   - `goRegisterOffspring`: `dob` = local date of the saved event (`form.event_date.slice(0, 10)` captured at save)
   - Date field hint: while `event_date` is still the untouched default, show `breeding.form.dateIsNow` ("Now: change the date for a past event" / af: "Nou: verander die datum vir 'n vorige geleentheid") under the field. The hint goes away once the user changes it
   - i18n: `breeding.form.dateIsNow` in both files
@@ -189,6 +189,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 - **S2:** the script recomputes heat/insemination expected dates only for rows whose time it moves (breed timings may have changed since); its own fix audit entries (`_fix`) never count as old-form saves, so a re-run leaves fixed rows alone.
 - **S4:** the animal audit entry's `new_values` carry `_breeding_event: { id, event_type }`; no entry (and no `updated_at` bump) when nothing changes, e.g. a calving on a dead cow already in the cow phase. The client mirror skips a write that changes nothing.
 - **S5:** the server filters the earlier insemination in JS by instant, not in SQL: MariaDB only compares a bound `…Z` string with a "truncated value" warning, and SQLite compares strings. The view reads the cow's events through a new store function `cachedForCow()` (Dexie), not straight from the DB. A date the farmer typed into expected calving is kept when the check date changes; a prefilled one is redone (and cleared when the cow changes).
+- **S7:** the offline fallback is a pure exported function `deriveUpcoming(events, animals, now)` in the store (tested directly). It fills `tag_number`/`animal_name` from the cached animal (pulled rows have no joins) and leaves out events of animals not in the cache (the server's inner join). The client `latestPerCow` now keeps the newest row by the alert's date column, like the server (it used `event_date`). Dismissed later events still clear an alert (they are real events; only their own alert was dismissed).
 
 ## Handoff log
 

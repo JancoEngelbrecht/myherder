@@ -219,6 +219,15 @@ describe('breeding status transitions: client copy matches server', () => {
     expect(client).toEqual(server)
   })
 
+  it('clears each alert with the same later events', () => {
+    const { ALERT_CLEARED_BY: server } = require('../helpers/breedingSchemas')
+    const { ALERT_CLEARED_BY: client } = require('../../client/src/config/breedingEventTypes')
+    expect(Object.keys(client).sort()).toEqual(Object.keys(server).sort())
+    for (const key of Object.keys(server)) {
+      expect([...client[key]].sort()).toEqual([...server[key]].sort())
+    }
+  })
+
   it('uses the same events that make a calf a heifer', () => {
     const { HEIFER_EVENTS: server } = require('../helpers/breedingSchemas')
     const { HEIFER_EVENTS: client } = require('../../client/src/config/breedingEventTypes')

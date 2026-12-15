@@ -40,6 +40,27 @@ export const VALID_EVENT_TYPES = [
 ] as const
 export type ValidEventType = (typeof VALID_EVENT_TYPES)[number]
 
+// Phase 20E: an alert raised by an event's expected date clears once the animal
+// has a LATER event (event_date >) of one of these types; a later positive check
+// brings its own calving/dry-off dates. Keys are the alert types of /upcoming.
+// Mirrored in client/src/config/breedingEventTypes.ts (clientParity test).
+const CYCLE_EVENTS = [
+  'ai_insemination',
+  'bull_service',
+  'ram_service',
+  'preg_check_positive',
+  'preg_check_negative',
+  'calving',
+  'lambing',
+  'abortion',
+]
+export const ALERT_CLEARED_BY: Readonly<Record<string, readonly string[]>> = {
+  heat: [...VALID_EVENT_TYPES],
+  preg_check: ['heat_observed', ...CYCLE_EVENTS],
+  calving: CYCLE_EVENTS,
+  dry_off: [...CYCLE_EVENTS, 'dry_off'],
+}
+
 // Birth event types that produce offspring
 export const BIRTH_EVENT_TYPES = ['calving', 'lambing'] as const
 
@@ -126,6 +147,7 @@ export const breedingQuerySchema: ObjectSchema = Joi.object({
 module.exports = {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
+  ALERT_CLEARED_BY,
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
   SERVICE_EVENT_TYPES,

@@ -27,6 +27,28 @@ export const HEIFER_EVENTS: readonly string[] = [
   'preg_check_positive',
 ]
 
+/**
+ * An alert raised by an event's expected date clears once the animal has a later
+ * event of one of these types (offline fallback of /upcoming). Mirrors
+ * ALERT_CLEARED_BY in server/helpers/breedingSchemas.ts (clientParity test).
+ */
+const CYCLE_EVENTS = [
+  'ai_insemination',
+  'bull_service',
+  'ram_service',
+  'preg_check_positive',
+  'preg_check_negative',
+  'calving',
+  'lambing',
+  'abortion',
+]
+export const ALERT_CLEARED_BY: Readonly<Record<string, readonly string[]>> = {
+  heat: ['heat_observed', ...CYCLE_EVENTS, 'dry_off'],
+  preg_check: ['heat_observed', ...CYCLE_EVENTS],
+  calving: CYCLE_EVENTS,
+  dry_off: [...CYCLE_EVENTS, 'dry_off'],
+}
+
 export const BREEDING_EVENT_TYPES = [
   { code: 'heat_observed', emoji: '🔥', icon: 'flame', sort: 0, species: null },
   { code: 'ai_insemination', emoji: '🧬', icon: 'syringe', sort: 1, species: null },

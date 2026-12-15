@@ -7,17 +7,115 @@ import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
-import { STATUS_TRANSITIONS, HEIFER_EVENTS } from '../config/breedingEventTypes'
+import { STATUS_TRANSITIONS, HEIFER_EVENTS, ALERT_CLEARED_BY } from '../config/breedingEventTypes'
 
 const FINAL_STATUSES = ['sold', 'dead']
 
-/** Keep only the latest event per animal, sorted by the given date field */
+const DAY_MS = 86400000
+// Same windows as GET /api/breeding-events/upcoming
+const UPCOMING_HEAT_DAYS = 7
+const UPCOMING_CALVING_DAYS = 14
+const OVERDUE_LOOKBACK_DAYS = 30
+
+// Alert type raised by each expected-date column (as the server)
+const ALERT_COLUMNS = [
+  ['heat', 'expected_next_heat'],
+  ['preg_check', 'expected_preg_check'],
+  ['calving', 'expected_calving'],
+  ['dry_off', 'expected_dry_off'],
+] as const
+
+/** Keep only the latest row per animal (by the date field), sorted by it — as the server */
 function latestPerCow(arr: any[], field: string): any[] {
   const map: Record<string, any> = {}
   for (const e of arr) {
-    if (!map[e.animal_id] || e.event_date > map[e.animal_id].event_date) map[e.animal_id] = e
+    if (!map[e.animal_id] || e[field] > map[e.animal_id][field]) map[e.animal_id] = e
   }
   return Object.values(map).sort((a, b) => (a[field] || '').localeCompare(b[field] || ''))
+}
+
+/**
+ * Offline mirror of GET /api/breeding-events/upcoming over the cached events and
+ * animals: same windows, dismissed events left out, dry-offs only for pregnant
+ * animals, and an alert clears once the animal has a later event of the alert's
+ * ALERT_CLEARED_BY set (Phase 20E).
+ */
+export function deriveUpcoming(events: any[], animals: any[], now = Date.now()) {
+  const day = (offset: number) => new Date(now + offset * DAY_MS).toISOString().slice(0, 10)
+  const today = day(0)
+  const animalById = new Map(animals.filter((a) => !a.deleted_at).map((a) => [a.id, a]))
+  const byAnimal: Record<string, any[]> = {}
+  for (const e of events) (byAnimal[e.animal_id] ??= []).push(e)
+
+  const replaced = (e: any, alertType: string) => {
+    const at = Date.parse(e.event_date)
+    const clearedBy = ALERT_CLEARED_BY[alertType]
+    return byAnimal[e.animal_id].some(
+      (o) => o.id !== e.id && clearedBy.includes(o.event_type) && Date.parse(o.event_date) > at
+    )
+  }
+
+  const result = { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] } as {
+    heats: any[]
+    calvings: any[]
+    pregChecks: any[]
+    dryOffs: any[]
+    needsAttention: any[]
+  }
+  const upcomingKey = {
+    heat: 'heats',
+    preg_check: 'pregChecks',
+    calving: 'calvings',
+    dry_off: 'dryOffs',
+  }
+  const upcomingDays = {
+    heat: UPCOMING_HEAT_DAYS,
+    preg_check: UPCOMING_HEAT_DAYS,
+    calving: UPCOMING_CALVING_DAYS,
+    dry_off: UPCOMING_CALVING_DAYS,
+  }
+  const overdueFrom = day(-OVERDUE_LOOKBACK_DAYS)
+  const yesterday = day(-1)
+
+  for (const [alertType, field] of ALERT_COLUMNS) {
+    const rows = events
+      .filter((e) => {
+        const animal = animalById.get(e.animal_id)
+        if (!animal || e.dismissed_at || !e[field]) return false
+        if (alertType === 'dry_off' && animal.status !== 'pregnant') return false
+        return !replaced(e, alertType)
+      })
+      .map((e) => {
+        const animal = animalById.get(e.animal_id)
+        return {
+          ...e,
+          tag_number: e.tag_number ?? animal.tag_number,
+          animal_name: e.animal_name ?? animal.name ?? null,
+          animal_status: animal.status,
+        }
+      })
+    const date = (e: any) => String(e[field]).slice(0, 10)
+    const ahead = day(upcomingDays[alertType])
+    result[upcomingKey[alertType]] = latestPerCow(
+      rows.filter((e) => date(e) >= today && date(e) <= ahead),
+      field
+    )
+    for (const e of latestPerCow(
+      rows.filter((e) => date(e) >= overdueFrom && date(e) <= yesterday),
+      field
+    )) {
+      result.needsAttention.push({
+        ...e,
+        alert_type: alertType,
+        alert_date: e[field],
+        is_overdue: true,
+      })
+    }
+  }
+  result.needsAttention.sort((a, b) =>
+    String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? ''))
+  )
+  return result
 }
 
 export const useBreedingEventsStore = defineStore('breedingEvents', () => {
@@ -93,26 +191,12 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       upcoming.dryOffs = data.dryOffs ?? []
       upcoming.needsAttention = data.needsAttention ?? []
     } catch {
-      // Offline: derive from cached events
-      const today = new Date().toISOString().slice(0, 10)
-      const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
-      const in14 = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
-
-      const all = await db.breedingEvents.toArray()
-      const inRange = (date: string, from: string, to: string) => date && date >= from && date <= to
-
-      upcoming.heats = latestPerCow(
-        all.filter((e: any) => inRange(e.expected_next_heat, today, in7)),
-        'expected_next_heat'
-      )
-      upcoming.calvings = latestPerCow(
-        all.filter((e: any) => inRange(e.expected_calving, today, in14)),
-        'expected_calving'
-      )
-      upcoming.pregChecks = latestPerCow(
-        all.filter((e: any) => inRange(e.expected_preg_check, today, in7)),
-        'expected_preg_check'
-      )
+      // Offline: the same rules over the cached events and animals
+      const [events, animals] = await Promise.all([
+        db.breedingEvents.toArray(),
+        db.animals.toArray(),
+      ])
+      Object.assign(upcoming, deriveUpcoming(events, animals))
     }
   }
 
