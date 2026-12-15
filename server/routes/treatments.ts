@@ -224,12 +224,18 @@ router.get('/withdrawal', authorize('can_log_treatments'), async (req, res, next
   }
 })
 
-// GET /api/treatments/:id
+// GET /api/treatments/:id — batch_size = animals treated together (only when part of a batch)
 router.get('/:id', authorize('can_log_treatments'), async (req, res, next) => {
   try {
     const row = await treatmentQuery(req.farmId).where('t.id', req.params.id).first()
     if (!row) return res.status(404).json({ error: 'Treatment not found' })
     const [enriched] = await enrichWithMedications([row], req.farmId)
+    if (row.batch_id) {
+      const [{ total }] = await db('treatments')
+        .where({ farm_id: req.farmId, batch_id: row.batch_id })
+        .count('id as total')
+      enriched.batch_size = Number(total)
+    }
     res.json(enriched)
   } catch (err) {
     next(err)
@@ -243,6 +249,36 @@ router.post('/', authorize('can_log_treatments'), async (req, res, next) => {
     const result = await treatmentQuery(req.farmId).where('t.id', row.id).first()
     const [enriched] = await enrichWithMedications([result], req.farmId)
     res.status(created ? 201 : 200).json(enriched)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/treatments/batch — treat a group: one treatment per animal, cost split evenly.
+// Client ids make a retry converge on the same records; same batch_id twice = same batch.
+router.post('/batch', authorize('can_log_treatments'), async (req, res, next) => {
+  try {
+    const { created, batchId } = await withWrite(req, (ctx) =>
+      treatmentWrites.createBatch(ctx, req.body)
+    )
+    const rows = await treatmentQuery(req.farmId).where('t.batch_id', batchId)
+    res.status(created ? 201 : 200).json({
+      batch_id: batchId,
+      count: rows.length,
+      treatments: await enrichWithMedications(rows, req.farmId),
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// DELETE /api/treatments/batch/:batchId — undo a whole batch, admin only
+router.delete('/batch/:batchId', requireAdmin, async (req, res, next) => {
+  try {
+    const { count } = await withWrite(req, (ctx) =>
+      treatmentWrites.removeBatch(ctx, req.params.batchId)
+    )
+    res.json({ message: 'Batch deleted', count })
   } catch (err) {
     next(err)
   }

@@ -23,6 +23,8 @@ export const createSchema = Joi.object({
   id: Joi.string().uuid(),
   animal_id: Joi.string().uuid().required(),
   health_issue_id: Joi.string().uuid().allow(null),
+  // Set by 'treat a group' (createBatch, or the same field on each queued offline create)
+  batch_id: Joi.string().uuid().allow(null),
   medications: Joi.array()
     .items(
       Joi.object({
@@ -39,53 +41,98 @@ export const createSchema = Joi.object({
   notes: Joi.string().max(2000).allow('', null),
 })
 
+export const MAX_BATCH = 500
+
+const medicationsSchema = Joi.array()
+  .items(
+    Joi.object({
+      medication_id: Joi.string().uuid().required(),
+      dosage: Joi.string().max(50).allow('', null),
+    })
+  )
+  .min(1)
+  .required()
+
+export const batchSchema = Joi.object({
+  batch_id: Joi.string().uuid().required(),
+  // Client ids let the offline fallback queue the very same records
+  treatments: Joi.array()
+    .items(Joi.object({ id: Joi.string().uuid(), animal_id: Joi.string().uuid().required() }))
+    .min(1)
+    .max(MAX_BATCH)
+    .required(),
+  medications: medicationsSchema,
+  total_cost: Joi.number().precision(2).min(0).allow(null),
+  treatment_date: Joi.string().isoDate().required(),
+  is_vet_visit: Joi.boolean().truthy(1).falsy(0),
+  vet_name: Joi.string().max(100).allow('', null),
+  notes: Joi.string().max(2000).allow('', null),
+})
+
+/** Breed types and species looked up once per id (a batch asks for the same few). */
+type LookupCache = { breeds: Map<string, any>; species: Map<string, string | null> }
+const newCache = (): LookupCache => ({ breeds: new Map(), species: new Map() })
+
 /** Milk withdrawal never applies to males or non-milking life phases. */
-async function skipsMilkWithdrawal(ctx: WriteContext, animal: Record<string, any>) {
+async function skipsMilkWithdrawal(
+  ctx: WriteContext,
+  animal: Record<string, any>,
+  cache: LookupCache = newCache()
+) {
   if (animal.sex === 'male') return true
-  const breedType = animal.breed_type_id
-    ? await ctx
-        .trx('breed_types')
-        .where('id', animal.breed_type_id)
-        .where('farm_id', ctx.farmId)
-        .first()
-    : null
-  const species = animal.species_id
-    ? await ctx.trx('species').where('id', animal.species_id).select('code').first()
-    : null
-  return NON_MILKING_PHASES.has(computeLifePhase(animal, breedType, species?.code))
+  let breedType = null
+  if (animal.breed_type_id) {
+    if (!cache.breeds.has(animal.breed_type_id)) {
+      cache.breeds.set(
+        animal.breed_type_id,
+        (await ctx
+          .trx('breed_types')
+          .where('id', animal.breed_type_id)
+          .where('farm_id', ctx.farmId)
+          .first()) ?? null
+      )
+    }
+    breedType = cache.breeds.get(animal.breed_type_id)
+  }
+  let speciesCode: string | null = null
+  if (animal.species_id) {
+    if (!cache.species.has(animal.species_id)) {
+      const species = await ctx.trx('species').where('id', animal.species_id).select('code').first()
+      cache.species.set(animal.species_id, species?.code ?? null)
+    }
+    speciesCode = cache.species.get(animal.species_id) ?? null
+  }
+  return NON_MILKING_PHASES.has(computeLifePhase(animal, breedType, speciesCode))
 }
 
-export async function create(ctx: WriteContext, input: Record<string, unknown>) {
-  assertAllowed(ctx, { permission: PERMISSION })
-  const value = validate(createSchema, input)
-
-  const existing = await findExistingForCreate(ctx, table, value.id, 'administered_by')
-  if (existing) return { created: false, row: existing }
-
-  const animal = await findAnimal(ctx, value.animal_id)
-  if (value.health_issue_id) {
-    await findInFarm(ctx, 'health_issues', value.health_issue_id, 'Health issue not found')
-  }
-
-  const medIds = value.medications.map((item: any) => item.medication_id)
+/** Active medications of the farm by id; 404 when one is missing or inactive. */
+async function loadMedications(ctx: WriteContext, medications: Array<{ medication_id: string }>) {
+  const medIds = medications.map((item) => item.medication_id)
   const medRows = await ctx
     .trx('medications')
     .where('farm_id', ctx.farmId)
     .whereIn('id', medIds)
     .where('is_active', true)
-  const medMap = new Map(medRows.map((m: any) => [m.id, m]))
+  const medMap = new Map<string, any>(medRows.map((m: any) => [m.id, m]))
   for (const id of medIds) {
     if (!medMap.has(id)) throw new DomainError(404, `Medication not found or inactive: ${id}`)
   }
+  return medMap
+}
 
-  // Treatment withdrawal = latest end date across all medications
-  const skipMilk = await skipsMilkWithdrawal(ctx, animal)
+/** Treatment withdrawal = latest end date across all medications. */
+function withdrawalEnds(
+  treatmentDate: string,
+  medications: Array<{ medication_id: string }>,
+  medMap: Map<string, any>,
+  skipMilk: boolean
+) {
   let maxMilk: Date | null = null
   let maxMeat: Date | null = null
-  for (const id of medIds) {
-    const med: any = medMap.get(id)
+  for (const { medication_id } of medications) {
+    const med = medMap.get(medication_id)
     const { withdrawalEndMilk, withdrawalEndMeat } = calcWithdrawalDates(
-      value.treatment_date,
+      treatmentDate,
       med.withdrawal_milk_hours,
       med.withdrawal_milk_days,
       med.withdrawal_meat_hours,
@@ -95,41 +142,194 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
       maxMilk = withdrawalEndMilk
     if (withdrawalEndMeat && (!maxMeat || withdrawalEndMeat > maxMeat)) maxMeat = withdrawalEndMeat
   }
+  return {
+    milk: (maxMilk as Date | null)?.toISOString() ?? null,
+    meat: (maxMeat as Date | null)?.toISOString() ?? null,
+  }
+}
 
-  const now = new Date().toISOString()
+interface TreatmentFields {
+  id?: string
+  animal_id: string
+  health_issue_id?: string | null
+  batch_id?: string | null
+  medications: Array<{ medication_id: string; dosage?: string | null }>
+  cost?: number | null
+  treatment_date: string
+  is_vet_visit?: boolean
+  vet_name?: string | null
+  notes?: string | null
+}
+
+/** The one place a treatment row and its junction rows are built (single + batch). */
+function buildRows(
+  ctx: WriteContext,
+  value: TreatmentFields,
+  ends: { milk: string | null; meat: string | null },
+  now: string
+) {
   const primary = value.medications[0]
   const row = {
     id: value.id || randomUUID(),
     farm_id: ctx.farmId,
     animal_id: value.animal_id,
     health_issue_id: value.health_issue_id ?? null,
+    batch_id: value.batch_id ?? null,
     // First medication stays on the row — list queries inner-join on it
     medication_id: primary.medication_id,
     administered_by: ctx.user.id,
     dosage: primary.dosage || null,
     cost: value.cost ?? null,
     treatment_date: value.treatment_date,
-    withdrawal_end_milk: maxMilk?.toISOString() ?? null,
-    withdrawal_end_meat: maxMeat?.toISOString() ?? null,
+    withdrawal_end_milk: ends.milk,
+    withdrawal_end_meat: ends.meat,
     is_vet_visit: value.is_vet_visit ?? false,
     vet_name: value.vet_name || null,
     notes: value.notes || null,
     created_at: now,
     updated_at: now,
   }
-  await ctx.trx(table).insert(row)
-  for (const item of value.medications) {
-    await ctx.trx('treatment_medications').insert({
-      id: randomUUID(),
-      treatment_id: row.id,
-      medication_id: item.medication_id,
-      dosage: item.dosage || null,
-    })
+  const junctions = value.medications.map((item) => ({
+    id: randomUUID(),
+    treatment_id: row.id,
+    medication_id: item.medication_id,
+    dosage: item.dosage || null,
+  }))
+  return { row, junctions }
+}
+
+export async function create(ctx: WriteContext, input: Record<string, unknown>) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const value = validate(createSchema, input) as TreatmentFields
+
+  const existing = await findExistingForCreate(ctx, table, value.id, 'administered_by')
+  if (existing) return { created: false, row: existing }
+
+  const animal = await findAnimal(ctx, value.animal_id)
+  if (value.health_issue_id) {
+    await findInFarm(ctx, 'health_issues', value.health_issue_id, 'Health issue not found')
   }
+
+  const medMap = await loadMedications(ctx, value.medications)
+  const ends = withdrawalEnds(
+    value.treatment_date,
+    value.medications,
+    medMap,
+    await skipsMilkWithdrawal(ctx, animal)
+  )
+  const { row, junctions } = buildRows(ctx, value, ends, new Date().toISOString())
+  await ctx.trx(table).insert(row)
+  for (const junction of junctions) await ctx.trx('treatment_medications').insert(junction)
   await audit(ctx, 'create', AUDIT_TYPE, row.id, {
     newValues: { ...row, medications: value.medications },
   })
   return { created: true, row }
+}
+
+/** Split a total over n animals in cents; the remainder goes on the first. */
+export function splitCost(total: number | null | undefined, n: number): Array<number | null> {
+  if (total === null || total === undefined) return Array(n).fill(null)
+  const cents = Math.round(total * 100)
+  const share = Math.floor(cents / n)
+  const remainder = cents - share * n
+  return Array.from({ length: n }, (_, i) => (share + (i === 0 ? remainder : 0)) / 100)
+}
+
+async function insertChunks(ctx: WriteContext, tableName: string, rows: any[], size: number) {
+  for (let i = 0; i < rows.length; i += size) {
+    await ctx.trx(tableName).insert(rows.slice(i, i + size))
+  }
+}
+
+/**
+ * "Treat a group": one treatment per animal, same medications and date, the total
+ * cost split evenly. One transaction (the caller's), all or nothing. Idempotent:
+ * a retry with the same batch_id returns the batch that already exists.
+ */
+export async function createBatch(ctx: WriteContext, input: Record<string, unknown>) {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const value = validate(batchSchema, input) as any
+
+  const animalIds: string[] = value.treatments.map((t: any) => t.animal_id)
+  if (new Set(animalIds).size !== animalIds.length) {
+    throw new DomainError(400, 'The same animal is listed twice')
+  }
+  const clientIds: string[] = value.treatments.map((t: any) => t.id).filter(Boolean)
+  if (new Set(clientIds).size !== clientIds.length) {
+    throw new DomainError(400, 'The same treatment id is listed twice')
+  }
+
+  const existing = await ctx
+    .trx(table)
+    .where({ batch_id: value.batch_id, farm_id: ctx.farmId })
+    .select('id')
+  if (existing.length) {
+    return { created: false, batchId: value.batch_id, count: existing.length }
+  }
+  if (clientIds.length) {
+    const taken = await ctx.trx(table).whereIn('id', clientIds).first('id')
+    if (taken) throw new DomainError(409, 'Id already in use')
+  }
+
+  const animals: any[] = []
+  for (let i = 0; i < animalIds.length; i += 200) {
+    animals.push(
+      ...(await ctx
+        .trx('animals')
+        .whereIn('id', animalIds.slice(i, i + 200))
+        .where('farm_id', ctx.farmId)
+        .whereNull('deleted_at'))
+    )
+  }
+  const byId = new Map(animals.map((a) => [a.id, a]))
+  if (animalIds.some((id) => !byId.has(id))) throw new DomainError(404, 'Animal not found')
+
+  const medMap = await loadMedications(ctx, value.medications)
+  const costs = splitCost(value.total_cost, animalIds.length)
+  const cache = newCache()
+  const now = new Date().toISOString()
+  const rows: any[] = []
+  const junctions: any[] = []
+  for (const [i, item] of value.treatments.entries()) {
+    const ends = withdrawalEnds(
+      value.treatment_date,
+      value.medications,
+      medMap,
+      await skipsMilkWithdrawal(ctx, byId.get(item.animal_id), cache)
+    )
+    const built = buildRows(
+      ctx,
+      {
+        id: item.id,
+        animal_id: item.animal_id,
+        batch_id: value.batch_id,
+        medications: value.medications,
+        cost: costs[i],
+        treatment_date: value.treatment_date,
+        is_vet_visit: value.is_vet_visit,
+        vet_name: value.vet_name,
+        notes: value.notes,
+      },
+      ends,
+      now
+    )
+    rows.push(built.row)
+    junctions.push(...built.junctions)
+  }
+  await insertChunks(ctx, table, rows, 50)
+  await insertChunks(ctx, 'treatment_medications', junctions, 100)
+  // One audit entry for the whole batch (not one per animal)
+  await audit(ctx, 'create', 'treatment_batch', value.batch_id, {
+    newValues: {
+      batch_id: value.batch_id,
+      count: rows.length,
+      treatment_date: value.treatment_date,
+      total_cost: value.total_cost ?? null,
+      medications: value.medications,
+      animal_ids: animalIds,
+    },
+  })
+  return { created: true, batchId: value.batch_id, count: rows.length }
 }
 
 export async function update(): Promise<never> {
@@ -146,6 +346,24 @@ export async function remove(ctx: WriteContext, id: string) {
   await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
 }
 
+/** Undo a batch: delete every treatment of it (admin only). A tombstone per row lets other phones drop them. */
+export async function removeBatch(ctx: WriteContext, batchId: string) {
+  assertAllowed(ctx, { adminOnly: true })
+  const rows = await ctx.trx(table).where({ batch_id: batchId, farm_id: ctx.farmId }).select('id')
+  if (!rows.length) throw new DomainError(404, 'Batch not found')
+  const ids: string[] = rows.map((r: any) => r.id)
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200)
+    await ctx.trx('treatment_medications').whereIn('treatment_id', chunk).delete()
+    await ctx.trx(table).whereIn('id', chunk).where('farm_id', ctx.farmId).delete()
+  }
+  for (const id of ids) await recordTombstone(ctx, entityType, id)
+  await audit(ctx, 'delete', 'treatment_batch', batchId, {
+    oldValues: { batch_id: batchId, count: ids.length, treatment_ids: ids },
+  })
+  return { count: ids.length }
+}
+
 module.exports = {
   entityType,
   table,
@@ -153,7 +371,11 @@ module.exports = {
   jsonColumns,
   readPermission,
   createSchema,
+  batchSchema,
   create,
+  createBatch,
+  splitCost,
   update,
   remove,
+  removeBatch,
 }

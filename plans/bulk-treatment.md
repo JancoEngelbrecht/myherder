@@ -1,8 +1,8 @@
 # Phase 20C: Bulk treatment by group + batch undo
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: NOT STARTED — decisions locked 2026-12-14
-> Depends on: [20B Melk](melk-calving-phase.md) (Melk status chip + calving-based phases)
+> Status: IN PROGRESS — decisions locked 2026-12-14; plan checked 2026-12-15 (20B shipped as `0fe5ed4`)
+> Depends on: [20B Melk](melk-calving-phase.md) (DONE: computed Melk, calving-based phases)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first; batch undo needs delete tombstones
 > Siblings: [20A Quick wins](farmer-quick-wins.md) · [20D Breeding alerts](breeding-push-alerts.md)
 
@@ -10,27 +10,33 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value                                                                              |
-| ------------- | ---------------------------------------------------------------------------------- |
-| Status        | NOT STARTED                                                                        |
-| Current slice | —                                                                                  |
-| Branch        | `phase-20c`                                                                        |
-| Last commit   | —                                                                                  |
-| Last updated  | —                                                                                  |
-| Blockers      | Phase 19.5 unified write path (done on `feat/unified-write-path`) — merge it first |
+| Field         | Value              |
+| ------------- | ------------------ |
+| Status        | IN PROGRESS        |
+| Current slice | Slice 1            |
+| Branch        | `phase-20c`        |
+| Last commit   | —                  |
+| Last updated  | 2026-12-15         |
+| Blockers      | none (20B is DONE) |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
+
+**Owns** (stage only these): `server/migrations/043_add_treatment_batch_id.js`, `server/services/writes/treatments.ts`, `server/routes/treatments.ts`, `client/src/services/offlineWrite.ts` (new batch-create helper only), `client/src/stores/treatments.ts`, `client/src/db/indexedDB.ts`, `client/src/composables/useAnimalGroupFilter.ts`, `client/src/composables/useToast.ts`, `components/molecules/{ChipMultiSelect,ToastMessage}.vue`, `components/organisms/AnimalGroupPicker.vue`, `LogTreatmentView.vue`, `TreatmentDetailView.vue`, `client/src/i18n/{en,af}.json`, help topic (`config/helpTopicData.ts`, `HelpLibraryView.vue`), `CLAUDE.md` (API + components notes only), `server/tests/architecture.test.ts` only if needed, related tests, this plan file.
 
 **Rules**
 
 - Group chips in two rows. Ticks within a row add animals together; ticks across rows narrow the selection:
-  - Life phase: Calves · Heifers · Cows · Young bulls · Bulls
+  - Life phase: Calves · Heifers · Cows · Young bulls · Bulls (**cattle**). A sheep farm gets Lambs · Ewes · Rams: the chip codes come from the farm species' `life_phases` (`speciesStore.farmSpecies`), the labels from i18n `animalGroup` plurals
   - Status: Melk · Droog · Dragtig
+    - **Melk** = `isInMilk()` (female, phase cow/ewe, status active/pregnant/sick), so a pregnant or sick cow in milk is both Melk and Dragtig
+    - **Droog** = status `dry`; **Dragtig** = status `pregnant`
+    - Melk and Droog show only when the `milkRecording` flag is on (same gate as the Melk badge); Dragtig always
+  - A row with no chip ticked doesn't narrow. No chip ticked at all = no group selection (the list stays for hand-picking)
 - Individual animals can be unticked after group selection
-- Sold, dead and deleted animals are never included
+- Sold, dead and deleted animals are never included (the picker's list excludes them; the server accepts any live animal of the farm)
 - Total cost is split evenly per animal, rounded to cents; the remainder goes on the first animal
 - Each animal gets its own withdrawal dates (same rules as a single treatment)
-- Undo = delete the whole batch, **admin only**, works offline
+- Undo = delete the whole batch, **admin only**, works offline. Rows of the batch still unsent in the queue are dropped from the queue instead of deleted on the server
 
 ### Scope
 
@@ -60,16 +66,18 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - Files:
     - `server/migrations/043_add_treatment_batch_id.js`: nullable `batch_id` uuid + index `(farm_id, batch_id)`
     - `server/services/writes/treatments.ts`: `createBatch`, `deleteBatch` (one transaction, all-or-nothing; deleteBatch writes a tombstone per treatment)
-    - `server/routes/treatments.ts`:
-      - `POST /api/treatments/batch` (`can_log_treatments`). Body `{ batch_id, animal_ids[1..500], treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. 404 if any animal is missing or belongs to another farm. A retry with the same `batch_id` returns the existing batch (idempotent).
+    - `server/routes/treatments.ts` (261 lines; thin handlers via `withWrite(req, (ctx) => treatmentWrites.x(ctx, …))`, like the existing POST/DELETE):
+      - `POST /api/treatments/batch` (`can_log_treatments`). Body `{ batch_id, treatments: [{ id, animal_id }] (1..500), treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. Client ids per treatment let the offline fallback queue the same records. 404 if any animal is missing or belongs to another farm. A retry with the same `batch_id` returns the existing batch (idempotent).
       - `DELETE /api/treatments/batch/:batchId` (`requireAdmin`): deletes treatments + `treatment_medications`, one audit entry
-    - `server/services/writes/treatments.ts`: accept `batch_id` in the create schema (REST and sync push share it — there is no separate sync field list any more)
-    - `server/tests/treatments-batch.test.js`
+    - `server/services/writes/treatments.ts`: add optional `batch_id` (uuid) to `createSchema` (REST and sync push share it; there is no separate sync field list any more). `createBatch` must reuse the same per-animal row building as `create()` (`skipsMilkWithdrawal`, medication validation, withdrawal dates, junction rows). Extract a private helper rather than copy it. Register the batch routes **before** `GET /:id` / `DELETE /:id` so `/batch` isn't read as an id.
+    - Route note: `POST /batch` and `DELETE /batch/:batchId` can't collide with `POST /` / `DELETE /:id` (different path shape), so ordering is not critical; keep them above `/:id` anyway.
+    - `GET /api/treatments/:id` returns `batch_size` (rows sharing the `batch_id`) when `batch_id` is set (used by Slice 4).
+    - `server/tests/treatments-batch.test.js` (REST) + sync push of a whole batch (create + delete, tombstones) in the same file
   - Verify: 3 animals + R100 → 33.34 / 33.33 / 33.33; male + heifer get no milk withdrawal; cross-farm animal → 404; worker DELETE → 403; 501 ids → 400; same `batch_id` twice → no duplicates
 
 - [ ] **Slice 2: Group picker (reusable)**
   - Files:
-    - `client/src/composables/useAnimalGroupFilter.ts` (new): pure logic; uses `computeLifePhase` + `isInMilk`
+    - `client/src/composables/useAnimalGroupFilter.ts` (new): pure logic; uses `computeLifePhase` (`utils/lifePhase.ts`, with `speciesStore.lifePhasesFor(animal)` and the breed type) + `isInMilkPhase` (`utils/inMilk.ts`). Selection model: group set from the chips, minus hand-unticked ids, plus hand-ticked ids; a chip change keeps hand-unticks only for animals still in the group
     - `components/molecules/ChipMultiSelect.vue` (new): one chip row, `v-model` array, per-chip counts (global `.chip` classes)
     - `components/organisms/AnimalGroupPicker.vue` (new): two `ChipMultiSelect` rows, search, tick list, "N selected", select all/none; `v-model` = animal id array
     - tests: composable truth table + picker interaction
@@ -78,12 +86,15 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - [ ] **Slice 3: Bulk mode in the treatment form — online + offline**
   - Files:
     - `LogTreatmentView.vue`: "One animal / Many animals" toggle; bulk mode shows `AnimalGroupPicker`, hides the health-issue link, labels cost "Total cost, split across N (R x each)"
+    - `client/src/services/offlineWrite.ts`: add `writeThroughCreateBatch({ entityType, creates: [{ id, data }], request })`, the create twin of the existing `writeThroughBatch` (which only queues updates). Online → one request; offline or any network failure → each record is queued as its own `create` with its client id. **Stores never call `enqueue` directly.**
     - `client/src/stores/treatments.ts`:
-      - `createBatch()`: generates `batch_id`, tries `POST /treatments/batch`; on offline error writes N local treatments (local withdrawal calc, same as single create) to Dexie and enqueues N `treatments` creates carrying `batch_id`
-      - `removeBatch(batchId)`: online → DELETE; offline → `dequeueByEntityId` for unsynced rows, enqueue deletes for synced ones
-    - `client/src/db/indexedDB.ts`: `batch_id` index (schema version 13)
-    - `components/molecules/ToastMessage.vue`: optional action button ("Undo"), extending the existing toast
-    - i18n (en + af)
+      - `createBatch()`: generates `batch_id` + one client uuid per animal, computes each row's cost share and local withdrawal (`maxWithdrawalDates` / `NON_MILKING_PHASES` from `client/src/utils/withdrawal.ts`, same as single create), writes the rows to Dexie, then `writeThroughCreateBatch` → `POST /treatments/batch` (body carries the client ids so a retry converges)
+      - `removeBatch(batchId)`: online → `DELETE /treatments/batch/:id`; offline → `writeThrough({ action: 'delete' })` per treatment. Queue compaction already drops create+delete pairs that never synced, so unsynced rows never reach the server.
+    - `client/src/db/indexedDB.ts`: `batch_id` index on `treatments` (**schema version 14**; current is 13)
+    - `client/src/composables/useToast.ts` `show()` gains an optional `action: { label, onClick }`; `components/molecules/ToastMessage.vue` renders it as a button (today it only shows text)
+    - i18n (en + af): `animalGroup.*` (phase plurals, Melk/Droog/Dragtig, counts, select all/none), `treatments.bulk*`
+    - Help topic "Treat a group" moves here from Release (`config/helpTopicData.ts`, `HelpLibraryView.vue`, i18n `help.topics`)
+    - `removeBatch`: rows with unsent changes (`hasPending`) go through per-row `writeThrough` delete (queue compaction drops them); the rest go in one `DELETE /treatments/batch/:id` online, or per-row queued deletes offline
   - Verify: online save of 50 → 1 request + Undo toast (admin only); offline save of 50 → 50 queued, synced on reconnect; offline Undo before sync → queue emptied, nothing reaches the server
 
 - [ ] **Slice 4: Batch info on treatment detail**
@@ -97,11 +108,11 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - [ ] CLAUDE.md: batch endpoints, components (`ChipMultiSelect`, `AnimalGroupPicker`)
 - [ ] MEMORY.md: latest migration 043
 - [ ] Full test suites, lint, typecheck, knip; rebuild `client/dist`
-- [ ] Help topic "Treat a group" (en + af)
+- [ ] Help topic "Treat a group" (en + af) — built in Slice 3
 
 ### Risks & Open Questions
 
-- **Sync push size:** an offline batch of 500 = 500 queue items. Check the `/api/sync/push` body limit and `syncManager` chunking before Slice 3.
+- **Sync push size:** the server accepts max 100 changes per push and `pushChanges()` sends one slice of 100 per sync cycle. An offline batch of 500 therefore syncs over 5 cycles; other phones briefly see part of the batch. Acceptable, but Slice 3's test must cover a 150-animal offline batch (2 cycles).
 - **Batch undo relies on delete tombstones reaching other phones.** Covered by Phase 19.5: `treatments.remove()` writes a `sync_tombstones` row for every hard delete. Slice 1 adds a test that an incremental pull after `DELETE /treatments/batch/:id` returns a tombstone for every deleted treatment.
 
 ---
@@ -110,7 +121,12 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 > Anything built differently from this plan, and why. An agent must record a deviation here **before** committing it. Unrecorded deviations are treated as bugs in review.
 
-_None yet._
+- **Plan check 2026-12-15 (plan fixed, no code yet):**
+  - 20B is DONE; blocker cleared. Chips: Melk is computed (`isInMilkPhase`), not a status; Melk/Droog hide when `milkRecording` is off; life-phase chips follow the farm species (sheep: Lambs/Ewes/Rams).
+  - The plan said "register batch routes before `/:id`": harmless either way (different path shape); kept as a tidy-up.
+  - `removeBatch` must handle batch rows still unsent in the queue (added).
+  - `GET /:id` `batch_size` moved into Slice 1 (server) so Slice 4 is UI only.
+  - Owns extended: help topic files, CLAUDE.md. Plan file itself holds the user's earlier uncommitted edits; they ride along in the first plan commit.
 
 ## Handoff log
 
