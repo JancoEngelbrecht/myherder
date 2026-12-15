@@ -12,10 +12,10 @@
 
 | Field         | Value              |
 | ------------- | ------------------ |
-| Status        | IN PROGRESS        |
-| Current slice | Slice 4            |
+| Status        | IN REVIEW          |
+| Current slice | all slices done    |
 | Branch        | `phase-20c`        |
-| Last commit   | 48e3471 (S2)       |
+| Last commit   | S4 (see Handoff)   |
 | Last updated  | 2026-12-15         |
 | Blockers      | none (20B is DONE) |
 
@@ -83,7 +83,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests: composable truth table + picker interaction
   - Verify: Young bulls + Bulls → both groups; Cows + Droog → only dry cows; a manual untick survives chip changes for animals still in the selection
 
-- [x] **Slice 3: Bulk mode in the treatment form — online + offline** — `S3HASH`
+- [x] **Slice 3: Bulk mode in the treatment form — online + offline** — `1d017c8`
   - Files:
     - `LogTreatmentView.vue`: "One animal / Many animals" toggle; bulk mode shows `AnimalGroupPicker`, hides the health-issue link, labels cost "Total cost, split across N (R x each)"
     - `client/src/services/offlineWrite.ts`: add `writeThroughCreateBatch({ entityType, creates: [{ id, data }], request })`, the create twin of the existing `writeThroughBatch` (which only queues updates). Online → one request; offline or any network failure → each record is queued as its own `create` with its client id. **Stores never call `enqueue` directly.**
@@ -97,7 +97,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - `removeBatch`: rows with unsent changes (`hasPending`) go through per-row `writeThrough` delete (queue compaction drops them); the rest go in one `DELETE /treatments/batch/:id` online, or per-row queued deletes offline
   - Verify: online save of 50 → 1 request + Undo toast (admin only); offline save of 50 → 50 queued, synced on reconnect; offline Undo before sync → queue emptied, nothing reaches the server
 
-- [ ] **Slice 4: Batch info on treatment detail**
+- [x] **Slice 4: Batch info on treatment detail** — `S4HASH`
   - Files: `TreatmentDetailView.vue`: "Part of a batch of N animals" + admin "Delete whole batch" via `ConfirmDialog`; `GET /api/treatments/:id` returns `batch_size` when `batch_id` is set
   - Verify: confirm → all N gone, return to list; non-admin sees info, no button
 
@@ -105,10 +105,10 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 ## Release
 
-- [ ] CLAUDE.md: batch endpoints, components (`ChipMultiSelect`, `AnimalGroupPicker`)
-- [ ] MEMORY.md: latest migration 043
-- [ ] Full test suites, lint, typecheck, knip; rebuild `client/dist`
-- [ ] Help topic "Treat a group" (en + af) — built in Slice 3
+- [x] CLAUDE.md: batch endpoints, components (`ChipMultiSelect`, `AnimalGroupPicker`)
+- [ ] MEMORY.md: latest migration 043 (orchestrator: sub-plans may not edit MEMORY.md)
+- [x] Full test suites, lint, typecheck, knip; rebuild `client/dist` (pre-commit hook)
+- [x] Help topic "Treat a group" (en + af) — built in Slice 3
 
 ### Risks & Open Questions
 

@@ -649,6 +649,9 @@
     "updateAfterForm": "New version ready — it installs when you leave this screen"
   },
   "treatmentDetail": {
+    "batchInfo": "Part of a batch of {n} animals",
+    "deleteBatch": "Delete whole batch",
+    "deleteBatchConfirm": "Permanently delete all {n} treatments of this batch?",
     "title": "Treatment",
     "withdrawal": "Withdrawal",
     "details": "Details",

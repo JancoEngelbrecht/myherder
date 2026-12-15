@@ -115,6 +115,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `PUT /api/milk-records/:id` — update litres/discard; owner or admin only
 - `DELETE /api/milk-records/:id` — admin only
 - `GET /api/treatments?animal_id=X` — with medication/user names joined; `GET /api/treatments/withdrawal` — latest per cow on withdrawal; POST auto-calculates `withdrawal_end_milk`/`withdrawal_end_meat`
+- `POST /api/treatments/batch` — "treat a group" (`can_log_treatments`); body `{ batch_id, treatments: [{ id?, animal_id }] (1..500), treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. One treatment per animal in one transaction (all-or-nothing), each with its own withdrawal dates; `total_cost` split in cents, remainder on the first animal; same `batch_id` again returns the existing batch (200, else 201); 404 if an animal or medication is missing/other farm. Returns `{ batch_id, count, treatments[] }`. `DELETE /api/treatments/batch/:batchId` — admin only; deletes the whole batch + a sync tombstone per treatment, one audit entry. `GET /api/treatments/:id` adds `batch_size` when `batch_id` is set. Treatment rows carry nullable `batch_id` (migration 043); queued offline creates send it per row through the normal create path
 - `GET/POST /api/health-issues`, `PATCH /api/health-issues/:id/status`, `DELETE /api/health-issues/:id`
 - `affected_teats` stored as JSON string in SQLite — always `JSON.parse()` when reading
 - `GET /api/issue-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if `code` referenced in `health_issues`; `code` is immutable slug auto-generated from `name`
@@ -184,12 +185,12 @@ Two locales: `en.json` and `af.json` in `client/src/i18n/`. Locale persisted to 
 
 All frontend components live under `client/src/components/` in atomic tiers:
 
-| Tier          | Path                    | Contents                                                                                                                                |
-| ------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                              |
-| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog |
-| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard                                                                                                        |
-| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                       |
+| Tier          | Path                    | Contents                                                                                                                                                                               |
+| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                                                                             |
+| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ChipMultiSelect** (one row of toggle chips), **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog |
+| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard, **AnimalGroupPicker** (group chips + tick list, `v-model` = animal ids; logic in `composables/useAnimalGroupFilter.ts`)                              |
+| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                                                                      |
 
 **Rules:**
 

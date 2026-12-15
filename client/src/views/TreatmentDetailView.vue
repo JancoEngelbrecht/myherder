@@ -28,6 +28,23 @@
           </RouterLink>
         </div>
 
+        <!-- Part of a batch ("treat a group") -->
+        <div v-if="treatment.batch_id" class="card batch-card" data-test="batch-info">
+          <p class="batch-text">
+            <AppIcon name="users" :size="16" />
+            {{ t('treatmentDetail.batchInfo', { n: treatment.batch_size ?? 1 }) }}
+          </p>
+          <button
+            v-if="authStore.isAdmin"
+            class="btn-danger btn-icon-label"
+            data-test="delete-batch"
+            @click="showBatchDialog = true"
+          >
+            <AppIcon name="trash-2" :size="16" />
+            {{ t('treatmentDetail.deleteBatch') }}
+          </button>
+        </div>
+
         <!-- Medications -->
         <div class="card">
           <h3 class="section-label">{{ t('treatments.medications') }}</h3>
@@ -110,6 +127,16 @@
     </div>
 
     <ConfirmDialog
+      :show="showBatchDialog"
+      :message="t('treatmentDetail.deleteBatchConfirm', { n: treatment?.batch_size ?? 1 })"
+      :confirm-label="t('cowDetail.deleteYes')"
+      :cancel-label="t('cowDetail.deleteNo')"
+      :loading="deleting"
+      @confirm="handleDeleteBatch"
+      @cancel="showBatchDialog = false"
+    />
+
+    <ConfirmDialog
       :show="showDeleteDialog"
       :message="t('treatmentDetail.deleteConfirm')"
       :confirm-label="t('cowDetail.deleteYes')"
@@ -142,6 +169,7 @@ const treatment = ref(null)
 const loading = ref(true)
 const error = ref('')
 const showDeleteDialog = ref(false)
+const showBatchDialog = ref(false)
 const deleting = ref(false)
 
 const isMilkActive = computed(
@@ -173,6 +201,19 @@ function confirmDelete() {
   showDeleteDialog.value = true
 }
 
+async function handleDeleteBatch() {
+  deleting.value = true
+  try {
+    await treatmentsStore.removeBatch(treatment.value.batch_id)
+    router.back()
+  } catch {
+    error.value = t('common.error')
+    showBatchDialog.value = false
+  } finally {
+    deleting.value = false
+  }
+}
+
 async function handleDelete() {
   deleting.value = true
   try {
@@ -188,6 +229,13 @@ async function handleDelete() {
 </script>
 
 <style scoped>
+.batch-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-weight: 600;
+}
 .center-spinner {
   display: flex;
   justify-content: center;

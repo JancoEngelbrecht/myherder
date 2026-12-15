@@ -649,6 +649,9 @@
     "updateAfterForm": "Nuwe weergawe gereed — dit word geïnstalleer wanneer jy hierdie skerm verlaat"
   },
   "treatmentDetail": {
+    "batchInfo": "Deel van 'n groep van {n} diere",
+    "deleteBatch": "Vee hele groep uit",
+    "deleteBatchConfirm": "Vee al {n} behandelings van hierdie groep permanent uit?",
     "title": "Behandeling",
     "withdrawal": "Onttrekking",
     "details": "Besonderhede",

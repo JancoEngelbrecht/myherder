@@ -226,4 +226,46 @@ describe('TreatmentDetailView', () => {
       .filter((b) => b.text().toLowerCase().includes('delete'))
     expect(workerDeleteButtons.length).toBe(0)
   })
+
+  describe('batch', () => {
+    const BATCH = { ...MOCK_TREATMENT, batch_id: 'batch-1', batch_size: 12 }
+
+    it('shows the batch info and a delete button to an admin', async () => {
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(BATCH)
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(wrapper.find('[data-test="batch-info"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="delete-batch"]').exists()).toBe(true)
+    })
+
+    it('shows the info but no button to a worker', async () => {
+      authStore.user = { id: 'user-2', role: 'worker', permissions: [] }
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(BATCH)
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(wrapper.find('[data-test="batch-info"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="delete-batch"]').exists()).toBe(false)
+    })
+
+    it('shows no batch block for a single treatment', async () => {
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_TREATMENT)
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(wrapper.find('[data-test="batch-info"]').exists()).toBe(false)
+    })
+
+    it('confirming removes the whole batch and goes back', async () => {
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(BATCH)
+      treatmentsStore.removeBatch = vi.fn().mockResolvedValue({ count: 12 })
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      await wrapper.find('[data-test="delete-batch"]').trigger('click')
+      const dialogs = wrapper.findAllComponents({ name: 'ConfirmDialog' })
+      expect(dialogs[0].props('show')).toBe(true)
+      dialogs[0].vm.$emit('confirm')
+      await flushPromises()
+      expect(treatmentsStore.removeBatch).toHaveBeenCalledWith('batch-1')
+      expect(mockRouter.back).toHaveBeenCalled()
+    })
+  })
 })

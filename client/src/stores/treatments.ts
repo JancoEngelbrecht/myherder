@@ -313,7 +313,14 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     } catch (err) {
       // Fall back to cached data if available
       const cached = treatments.value.find((t) => t.id === id)
-      if (cached) return cached
+      if (cached) {
+        // Offline: count the batch from the phone's own copy
+        if (cached.batch_id && cached.batch_size == null) {
+          const size = await db.treatments.where('batch_id').equals(cached.batch_id).count()
+          return { ...cached, batch_size: size }
+        }
+        return cached
+      }
       error.value = extractApiError(err)
       throw err
     } finally {
