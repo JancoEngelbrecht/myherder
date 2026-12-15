@@ -9,114 +9,7 @@
           {{ editing ? $t('medications.editTitle') : $t('medications.addTitle') }}
         </h3>
         <form @submit.prevent="save">
-          <div class="form-group">
-            <label for="med-name">{{ $t('medications.name') }} *</label>
-            <input
-              id="med-name"
-              v-model="form.name"
-              class="form-input"
-              required
-              :placeholder="$t('medications.namePlaceholder')"
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="med-ingredient">{{ $t('medications.activeIngredient') }}</label>
-            <input
-              id="med-ingredient"
-              v-model="form.active_ingredient"
-              class="form-input"
-              :placeholder="$t('medications.activeIngredientPlaceholder')"
-            />
-          </div>
-
-          <div class="form-group">
-            <label>{{ $t('medications.withdrawalMilk') }} *</label>
-            <div class="withdrawal-inputs">
-              <div class="input-unit">
-                <input
-                  id="milk-hours"
-                  v-model.number="form.withdrawal_milk_hours"
-                  type="number"
-                  min="0"
-                  class="form-input"
-                  required
-                />
-                <span class="unit-label">{{ $t('medications.hours') }}</span>
-              </div>
-              <div class="input-unit">
-                <input
-                  id="milk-days"
-                  v-model.number="form.withdrawal_milk_days"
-                  type="number"
-                  min="0"
-                  class="form-input"
-                  required
-                />
-                <span class="unit-label">{{ $t('medications.days') }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label>{{ $t('medications.withdrawalMeat') }} *</label>
-            <div class="withdrawal-inputs">
-              <div class="input-unit">
-                <input
-                  id="meat-hours"
-                  v-model.number="form.withdrawal_meat_hours"
-                  type="number"
-                  min="0"
-                  class="form-input"
-                  required
-                />
-                <span class="unit-label">{{ $t('medications.hours') }}</span>
-              </div>
-              <div class="input-unit">
-                <input
-                  id="meat-days"
-                  v-model.number="form.withdrawal_meat_days"
-                  type="number"
-                  min="0"
-                  class="form-input"
-                  required
-                />
-                <span class="unit-label">{{ $t('medications.days') }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label for="med-dosage">{{ $t('medications.defaultDosage') }}</label>
-              <div class="input-unit">
-                <input
-                  id="med-dosage"
-                  v-model.number="form.default_dosage"
-                  type="number"
-                  min="0"
-                  step="any"
-                  class="form-input"
-                  placeholder="0"
-                />
-                <span v-if="form.unit" class="unit-label">{{ form.unit }}</span>
-              </div>
-            </div>
-            <div class="form-group">
-              <label for="med-unit">{{ $t('medications.unit') }}</label>
-              <input
-                id="med-unit"
-                v-model="form.unit"
-                class="form-input"
-                placeholder="e.g. ml, mg"
-              />
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label for="med-notes">{{ $t('common.notes') }}</label>
-            <textarea id="med-notes" v-model="form.notes" class="form-input" rows="2" />
-          </div>
+          <MedicationFormFields v-model="form" />
 
           <p v-if="formError" class="form-error">{{ formError }}</p>
 
@@ -273,6 +166,11 @@ import { useMedicationsStore } from '../../stores/medications'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
+import MedicationFormFields, {
+  emptyMedicationForm,
+  toMedicationPayload,
+  type MedicationForm,
+} from '../../components/molecules/MedicationFormFields.vue'
 import SearchInput from '../../components/atoms/SearchInput.vue'
 import PaginationBar from '../../components/atoms/PaginationBar.vue'
 import { useI18n } from 'vue-i18n'
@@ -324,28 +222,13 @@ const deactivating = ref(false)
 const deleteTarget = ref(null)
 const deleting = ref(false)
 
-function emptyForm() {
-  return {
-    name: '',
-    active_ingredient: '',
-    withdrawal_milk_hours: 0,
-    withdrawal_milk_days: 0,
-    withdrawal_meat_hours: 0,
-    withdrawal_meat_days: 0,
-    default_dosage: null,
-    unit: '',
-    notes: '',
-    is_active: true,
-  }
-}
-
-const form = ref(emptyForm())
+const form = ref<MedicationForm>(emptyMedicationForm())
 
 onMounted(loadMedications)
 
 function openAdd() {
   editing.value = null
-  form.value = emptyForm()
+  form.value = emptyMedicationForm()
   formError.value = ''
   showForm.value = true
 }
@@ -377,21 +260,7 @@ async function save() {
   saving.value = true
   formError.value = ''
   try {
-    const payload = {
-      name: form.value.name,
-      active_ingredient: form.value.active_ingredient || null,
-      withdrawal_milk_hours: form.value.withdrawal_milk_hours,
-      withdrawal_milk_days: form.value.withdrawal_milk_days,
-      withdrawal_meat_hours: form.value.withdrawal_meat_hours,
-      withdrawal_meat_days: form.value.withdrawal_meat_days,
-      default_dosage:
-        form.value.default_dosage != null && form.value.default_dosage !== ''
-          ? form.value.default_dosage
-          : null,
-      unit: form.value.unit || null,
-      notes: form.value.notes || null,
-      is_active: form.value.is_active ?? true,
-    }
+    const payload = toMedicationPayload(form.value)
     if (editing.value) {
       await store.update(editing.value.id, payload)
     } else {
@@ -454,34 +323,6 @@ async function doDelete() {
   margin: 0 0 16px;
   font-size: 1rem;
   font-weight: 600;
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.withdrawal-inputs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.input-unit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.input-unit .form-input {
-  flex: 1;
-}
-
-.unit-label {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  white-space: nowrap;
 }
 
 .form-actions {

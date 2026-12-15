@@ -13,9 +13,9 @@
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                               |
-| Current slice | P2-S1                                                                     |
+| Current slice | P2-S2                                                                     |
 | Branch        | `phase-20a`                                                               |
-| Last commit   | `388d7d8`                                                                 |
+| Last commit   | `14285b2`                                                                 |
 | Last updated  | 2026-12-15                                                                |
 | Blockers      | None (Phase 19.5 merged and deployed; run the PLAN.md prerequisite check) |
 
@@ -74,7 +74,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
     - an invalid or impossible date (31/02/2026) shows the error state and emits `''`
   - Verify: tests cover typing, paste of `14/12/2026` and `2026-12-14`, invalid dates, min/max, the picker path and clearing
 
-- [x] **Slice 2: Replace all 13 inputs** — _(this commit)_
+- [x] **Slice 2: Replace all 13 inputs** — `14285b2`
   - Files: `AnimalFormView.vue:69`, `AnimalListView.vue:190,197`, `BreedingEventsView.vue:81,88`, `LogBreedingView.vue:124`, `MilkHistoryView.vue:10,15` (keep `@change="resetAndFetch"`), `MilkRecordingView.vue:11`, `admin/AuditLogView.vue:64,72`, `admin/ReportsView.vue:30,34`
   - Also check that `formatDate()` in `utils/format.ts` and its display sites render dd/mm/yyyy
   - Depends on: Slice 1
@@ -84,7 +84,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 
 ## Part 2 — Add medication while treating
 
-- [ ] **Slice 1: Shared medication fields**
+- [x] **Slice 1: Shared medication fields** — _(this commit)_
   - Files: `components/molecules/MedicationFormFields.vue` (new), extracted from `admin/MedicationManagement.vue`, which now uses it
   - Verify: MedicationManagement create/edit unchanged (existing tests green)
 
@@ -124,6 +124,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **P1-S2 numeric `toLocaleDateString()` sites:** besides `formatDate()`, three places printed numeric dates in the phone's order (12/14/2026 on English (US)): the withdrawal banner date in `components/molecules/MilkEntryCard.vue`, the milk discard reason in `MilkRecordingView.vue`, and the farm creation date in `views/super/FarmDetailView.vue`. They now use `formatDate()`. `MilkEntryCard.vue` and `FarmDetailView.vue` are outside **Owns**, added for this. The local month-name formatters in `BreedingEventCard`, `AnimalReproView` and `AnnouncementsView` are unambiguous and left alone.
 - **P1-S2 `MilkRecordingView` isn't `v-model`:** milk entries are saved against the session date, so the view only takes complete, valid dates (`@update:model-value` ignores `''`); a half-typed date keeps the previous session and shows the field error. Replaces the old `@change="onDateChange"`.
 - **P1-S2 labels:** each replaced field got an `id` + `<label for>` where it had a visible label, and an `aria-label` in the compact filter rows (`AuditLogView` used `placeholder` for that, which would hide the dd/mm/yyyy hint). `DateInput` passes non-class attributes to its text field (`inheritAttrs: false`); its root class is `date-input-wrap` (MilkRecordingView already had a `.date-input` class, now `.session-date`). Filter widths went 140 → 150px to fit the calendar button.
+- **P2-S1 shared helpers:** `MedicationFormFields.vue` also exports `emptyMedicationForm()`, `toMedicationPayload()` and the `MedicationForm` type (second `<script>` block), so the admin screen and the quick-add dialog send the same body. It binds with `defineModel` and takes an `idPrefix` prop (ids stay `med-name`, `milk-hours`… on the admin screen). Text fields gained `maxlength` matching the Joi limits (name/ingredient 100, unit 20). New test `MedicationFormFields.test.ts`.
 
 ## Handoff log
 
