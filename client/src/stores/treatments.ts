@@ -3,7 +3,9 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { writeThrough } from '../services/offlineWrite'
+import { writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
+import { hasPending, isOfflineError } from '../services/syncManager'
+import { splitCost } from '../utils/splitCost'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
 import { computeLifePhase } from './animals'
@@ -179,6 +181,126 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     return treatment
   }
 
+  /**
+   * "Treat a group": one treatment per animal, the total cost split in cents (remainder
+   * on the first). Online = one request (POST /treatments/batch). Offline = every record
+   * is queued as its own create carrying the same batch_id, with the same client ids.
+   */
+  async function createBatch(data: {
+    animal_ids: string[]
+    medications: any[]
+    treatment_date: string
+    total_cost: number | null
+    is_vet_visit?: boolean
+    vet_name?: string | null
+    notes?: string | null
+  }) {
+    const batchId = uuidv4()
+    const medications = JSON.parse(JSON.stringify(data.medications))
+    const costs = splitCost(data.total_cost, data.animal_ids.length)
+    const creates = data.animal_ids.map((animalId, i) => {
+      const id = uuidv4()
+      return {
+        id,
+        data: {
+          id,
+          animal_id: animalId,
+          batch_id: batchId,
+          medications,
+          treatment_date: data.treatment_date,
+          cost: costs[i],
+          is_vet_visit: data.is_vet_visit ?? false,
+          vet_name: data.vet_name || null,
+          notes: data.notes || null,
+        },
+      }
+    })
+    const { result, queued } = await writeThroughCreateBatch({
+      entityType: 'treatments',
+      creates,
+      request: async () =>
+        (
+          await api.post('/treatments/batch', {
+            batch_id: batchId,
+            treatments: creates.map((c) => ({ id: c.id, animal_id: c.data.animal_id })),
+            medications,
+            total_cost: data.total_cost,
+            treatment_date: data.treatment_date,
+            is_vet_visit: data.is_vet_visit ?? false,
+            vet_name: data.vet_name || null,
+            notes: data.notes || null,
+          })
+        ).data,
+    })
+    const rows: any[] = queued
+      ? await Promise.all(creates.map((c) => buildLocalTreatment(c.data)))
+      : result.treatments
+    await db.treatments.bulkPut(rows)
+    treatments.value.unshift(...rows)
+    return { batchId, count: rows.length, queued }
+  }
+
+  /**
+   * Undo a batch (admin). Rows still unsent in the queue are dropped from it (the
+   * queue folds create+delete); the rest go in one DELETE online, or as queued
+   * deletes offline.
+   */
+  async function removeBatch(batchId: string) {
+    const rows: any[] = await db.treatments.where('batch_id').equals(batchId).toArray()
+    const known = new Set(rows.map((r) => r.id))
+    for (const t of treatments.value) if (t.batch_id === batchId) known.add(t.id)
+    const ids = [...known]
+    const unsent = new Set<string>()
+    for (const id of ids) if (await hasPending('treatments', id)) unsent.add(id)
+
+    const backup = treatments.value.filter((t) => t.batch_id === batchId)
+    treatments.value = treatments.value.filter((t) => t.batch_id !== batchId)
+    try {
+      // The queue entry's own delete can't reach the server; no request is made for these
+      const dropUnsent = (id: string) =>
+        writeThrough({
+          entityType: 'treatments',
+          action: 'delete',
+          id,
+          data: { id },
+          request: () => api.delete(`/treatments/${id}`),
+        })
+      for (const id of unsent) await dropUnsent(id)
+
+      const sent = ids.filter((id) => !unsent.has(id))
+      if (sent.length) {
+        try {
+          await api.delete(`/treatments/batch/${batchId}`)
+        } catch (err: any) {
+          if (err?.response?.status === 404) {
+            // Already gone on the server (unsent rows never reached it)
+          } else if (isOfflineError(err)) {
+            // Offline: queue a delete per row. Hand writeThrough the error we just got so
+            // it queues at once instead of trying (and timing out) once per row.
+            for (const id of sent) {
+              await writeThrough({
+                entityType: 'treatments',
+                action: 'delete',
+                id,
+                data: { id },
+                request: async () => {
+                  throw err
+                },
+              })
+            }
+          } else {
+            throw err
+          }
+        }
+      }
+      await db.treatments.bulkDelete(ids)
+    } catch (err) {
+      treatments.value.unshift(...backup)
+      throw err
+    }
+    return { count: ids.length }
+  }
+
   async function fetchOne(id: string) {
     loadingOne.value = true
     error.value = null
@@ -237,6 +359,8 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     fetchOne,
     remove,
     create,
+    createBatch,
+    removeBatch,
     getCowTreatments,
     getById,
   }

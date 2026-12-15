@@ -4,14 +4,51 @@
 
     <div class="content">
       <form @submit.prevent="submit">
-        <!-- Cow selector -->
+        <!-- One animal / many animals -->
         <div class="form-group">
+          <div
+            class="filter-chips filter-chips-wrap"
+            role="group"
+            :aria-label="$t('treatments.modeLabel')"
+          >
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: !bulk }"
+              :aria-pressed="!bulk"
+              data-test="mode-one"
+              @click="bulk = false"
+            >
+              {{ $t('treatments.modeOne') }}
+            </button>
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: bulk }"
+              :aria-pressed="bulk"
+              data-test="mode-many"
+              @click="bulk = true"
+            >
+              {{ $t('treatments.modeMany') }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Cow selector -->
+        <div v-if="!bulk" class="form-group">
           <label>{{ animalLabel }} *</label>
           <AnimalSearchDropdown
             v-model="form.animal_id"
             :placeholder="$t('treatments.cowPlaceholder', { animal: animalLabel })"
             :error="errors.animal_id"
           />
+        </div>
+
+        <!-- Group picker (bulk mode) -->
+        <div v-else class="form-group">
+          <label>{{ animalPlural }} *</label>
+          <AnimalGroupPicker v-model="selectedIds" />
+          <span v-if="errors.animals" class="field-error">{{ errors.animals }}</span>
         </div>
 
         <!-- Medications list (one row per medication) -->
@@ -102,7 +139,11 @@
 
         <!-- Cost (per visit, not per medication) -->
         <div class="form-group">
-          <label for="cost">{{ $t('treatments.cost') }}</label>
+          <label for="cost">{{
+            bulk
+              ? $t('treatments.bulkCost', { n: selectedIds.length, each: eachCost })
+              : $t('treatments.cost')
+          }}</label>
           <input
             id="cost"
             v-model.number="form.cost"
@@ -133,7 +174,7 @@
         </div>
 
         <!-- Link to health issue (optional, shown when cow is selected) -->
-        <div v-if="form.animal_id && openIssues.length" class="form-group">
+        <div v-if="!bulk && form.animal_id && openIssues.length" class="form-group">
           <label for="health-issue">{{ $t('healthIssues.linkIssue') }}</label>
           <select id="health-issue" v-model="form.health_issue_id" class="form-input">
             <option value="">{{ $t('healthIssues.noLinkIssue') }}</option>
@@ -194,15 +235,19 @@ import { useIssueTypesStore } from '../stores/issueTypes'
 import { formatDate, formatDateTime } from '../utils/format'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
+import AnimalGroupPicker from '../components/organisms/AnimalGroupPicker.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import DateTimeInput from '../components/molecules/DateTimeInput.vue'
 import MedicationQuickAddDialog from '../components/molecules/MedicationQuickAddDialog.vue'
 import { useAuthStore } from '../stores/auth'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
+import { useToast } from '../composables/useToast'
+import { splitCost } from '../utils/splitCost'
 
 const { t } = useI18n()
-const { singular: animalLabel } = useSpeciesTerms()
+const { singular: animalLabel, plural: animalPlural } = useSpeciesTerms()
+const { show: showToast } = useToast()
 const route = useRoute()
 const router = useRouter()
 const medicationsStore = useMedicationsStore()
@@ -261,6 +306,18 @@ const openIssues = computed(() => {
   return healthIssuesStore
     .getAnimalIssues(form.value.animal_id)
     .filter((i) => i.status === 'open' || i.status === 'treating')
+})
+
+// "Many animals" mode: treat a group in one save
+const MAX_BATCH = 500
+const bulk = ref(false)
+const selectedIds = ref<string[]>([])
+// Cost per animal for the label (the first animal may carry one extra cent)
+const eachCost = computed(() => {
+  const total = form.value.cost === '' ? 0 : Number(form.value.cost)
+  const n = selectedIds.value.length
+  if (!n || Number.isNaN(total)) return '0.00'
+  return Number(splitCost(total, n).at(-1) ?? 0).toFixed(2)
 })
 
 const errors = ref<Record<string, string>>({})
@@ -359,9 +416,13 @@ async function submit() {
   errors.value = {}
   submitError.value = ''
 
-  // Validate animal is selected
+  // Validate animal(s) are selected
   const cowId = form.value.animal_id?.toString().trim() || ''
-  if (!cowId) {
+  if (bulk.value) {
+    if (!selectedIds.value.length) errors.value.animals = t('common.required')
+    else if (selectedIds.value.length > MAX_BATCH)
+      errors.value.animals = t('treatments.bulkTooMany', { max: MAX_BATCH })
+  } else if (!cowId) {
     errors.value.animal_id = t('common.required')
   }
 
@@ -377,6 +438,10 @@ async function submit() {
   if (Object.keys(errors.value).length) return
 
   submitting.value = true
+  if (bulk.value) {
+    await submitBulk(validMeds)
+    return
+  }
   const payload = {
     animal_id: cowId,
     health_issue_id: form.value.health_issue_id || null,
@@ -397,6 +462,44 @@ async function submit() {
     submitError.value = resolveError(extractApiError(err), t)
   } finally {
     submitting.value = false
+  }
+}
+
+async function submitBulk(validMeds: MedRow[]) {
+  try {
+    const { batchId, count, queued } = await treatmentsStore.createBatch({
+      animal_ids: [...selectedIds.value],
+      medications: validMeds.map((m) => ({
+        medication_id: m.medication_id.toString().trim(),
+        dosage: m.dosage?.toString().trim() || null,
+      })),
+      treatment_date: new Date(form.value.treatment_date).toISOString(),
+      total_cost: form.value.cost !== '' ? Number(form.value.cost) : null,
+      is_vet_visit: form.value.is_vet_visit,
+      vet_name: form.value.vet_name || null,
+      notes: form.value.notes || null,
+    })
+    // Undo is for admins only (deleting a treatment is an admin action)
+    showToast(
+      t(queued ? 'treatments.bulkSavedOffline' : 'treatments.bulkSaved', { n: count }),
+      'success',
+      authStore.isAdmin ? 12000 : 4000,
+      authStore.isAdmin ? { label: t('treatments.undo'), onClick: () => undoBatch(batchId) } : null
+    )
+    router.replace(backRoute)
+  } catch (err) {
+    submitError.value = resolveError(extractApiError(err), t)
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function undoBatch(batchId: string) {
+  try {
+    await treatmentsStore.removeBatch(batchId)
+    showToast(t('treatments.bulkUndone'), 'success')
+  } catch (err) {
+    showToast(resolveError(extractApiError(err), t), 'error')
   }
 }
 </script>

@@ -13,9 +13,9 @@
 | Field         | Value              |
 | ------------- | ------------------ |
 | Status        | IN PROGRESS        |
-| Current slice | Slice 3            |
+| Current slice | Slice 4            |
 | Branch        | `phase-20c`        |
-| Last commit   | 12300de (S1)       |
+| Last commit   | 48e3471 (S2)       |
 | Last updated  | 2026-12-15         |
 | Blockers      | none (20B is DONE) |
 
@@ -75,7 +75,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - `server/tests/treatments-batch.test.js` (REST) + sync push of a whole batch (create + delete, tombstones) in the same file
   - Verify: 3 animals + R100 → 33.34 / 33.33 / 33.33; male + heifer get no milk withdrawal; cross-farm animal → 404; worker DELETE → 403; 501 ids → 400; same `batch_id` twice → no duplicates
 
-- [x] **Slice 2: Group picker (reusable)** — `PENDING`
+- [x] **Slice 2: Group picker (reusable)** — `48e3471`
   - Files:
     - `client/src/composables/useAnimalGroupFilter.ts` (new): pure logic; uses `computeLifePhase` (`utils/lifePhase.ts`, with `speciesStore.lifePhasesFor(animal)` and the breed type) + `isInMilkPhase` (`utils/inMilk.ts`). Selection model: group set from the chips, minus hand-unticked ids, plus hand-ticked ids; a chip change keeps hand-unticks only for animals still in the group
     - `components/molecules/ChipMultiSelect.vue` (new): one chip row, `v-model` array, per-chip counts (global `.chip` classes)
@@ -83,7 +83,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests: composable truth table + picker interaction
   - Verify: Young bulls + Bulls → both groups; Cows + Droog → only dry cows; a manual untick survives chip changes for animals still in the selection
 
-- [ ] **Slice 3: Bulk mode in the treatment form — online + offline**
+- [x] **Slice 3: Bulk mode in the treatment form — online + offline** — `S3HASH`
   - Files:
     - `LogTreatmentView.vue`: "One animal / Many animals" toggle; bulk mode shows `AnimalGroupPicker`, hides the health-issue link, labels cost "Total cost, split across N (R x each)"
     - `client/src/services/offlineWrite.ts`: add `writeThroughCreateBatch({ entityType, creates: [{ id, data }], request })`, the create twin of the existing `writeThroughBatch` (which only queues updates). Online → one request; offline or any network failure → each record is queued as its own `create` with its client id. **Stores never call `enqueue` directly.**
@@ -127,6 +127,10 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - `removeBatch` must handle batch rows still unsent in the queue (added).
   - `GET /:id` `batch_size` moved into Slice 1 (server) so Slice 4 is UI only.
   - Owns extended: help topic files, CLAUDE.md. Plan file itself holds the user's earlier uncommitted edits; they ride along in the first plan commit.
+- **S1:** a batch writes ONE audit entry (`treatment_batch`) on create as well as delete, not one per animal. `POST /batch` answers `{ batch_id, count, treatments[] }` (rows joined like `GET /treatments`). MariaDB showed rows of one batch share a `created_at` second, so tests key by animal, not order.
+- **S3 Dexie:** v7–v13 now declare a `SCHEMA_V13` without `batch_id`; only v14 declares it. All versions used to share one schema object, and Dexie only builds a new index on upgrade when the previous version's declared schema lacks it.
+- **S3 extra files:** `client/src/utils/splitCost.ts` (client copy of the server split, parity-tested in `server/tests/clientParity.test.ts`), `client/src/tests/treatmentsBatchOffline.test.ts` (real fake-indexeddb queue + `pushChanges`).
+- **S3 offline undo of synced rows:** if the batch DELETE fails offline, `removeBatch` queues a delete per row passing `writeThrough` the error it already got, so no second request per row is attempted.
 
 ## Handoff log
 

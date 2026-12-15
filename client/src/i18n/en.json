@@ -513,6 +513,15 @@
     "empty": "No medications added yet"
   },
   "treatments": {
+    "modeLabel": "How many animals",
+    "modeOne": "One animal",
+    "modeMany": "Many animals",
+    "bulkCost": "Total cost (R), split across {n} (R{each} each)",
+    "bulkTooMany": "Choose at most {max} animals at a time",
+    "bulkSaved": "Treatment saved for {n} animals",
+    "bulkSavedOffline": "Saved on this phone for {n} animals. It will sync when you are online.",
+    "bulkUndone": "Batch removed",
+    "undo": "Undo",
     "logTitle": "Log Treatment",
     "cow": "Cow",
     "cowPlaceholder": "Search for {animal} by tag or name...",
@@ -1341,6 +1350,33 @@
           "Linking a treatment to a health issue helps track which treatments resolved which problems.",
           "The cost field helps with financial analytics — you can see treatment spending trends.",
           "You can add extra medications to a treatment if multiple drugs were used."
+        ]
+      },
+      "treat-group": {
+        "title": "Treating a Group",
+        "what": "Give the same treatment to many animals and record it in one save.",
+        "when": "When you dose a whole group, for example every dry cow or all the calves.",
+        "flow": {
+          "startTreatment": "Go to Log Treatment",
+          "chooseMany": "Tap Many animals",
+          "pickGroup": "Tick group chips, then untick or add single animals",
+          "selectMedication": "Choose the medication and dosage",
+          "enterCost": "Enter the total cost for the whole group",
+          "save": "Save",
+          "splitAndWithdrawal": "Cost is split per animal and each animal gets its own withdrawal dates"
+        },
+        "steps": [
+          "Open 'Log Treatment' and tap 'Many animals'.",
+          "Tick a group chip (for example Cows). Ticks in the same row add animals together; ticks in the other row narrow the choice, so Cows + Dry gives only dry cows.",
+          "Untick any animal that should be left out, or search and tick extra ones.",
+          "Choose the medication, dosage and date. Enter the total cost for the whole group.",
+          "Tap Save. Each animal gets its own treatment with its own withdrawal dates, and the cost is split evenly."
+        ],
+        "next": "If you saved by mistake, tap Undo on the message that appears (admins only), or open any treatment of the batch and choose Delete whole batch. It works offline too.",
+        "tips": [
+          "Sold and dead animals are never included.",
+          "The cost is split in cents. The odd cent goes on the first animal.",
+          "Males and heifers get no milk withdrawal, the same as a single treatment."
         ]
       },
       "withdrawal-periods": {

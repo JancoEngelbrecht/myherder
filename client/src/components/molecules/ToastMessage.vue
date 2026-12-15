@@ -15,6 +15,15 @@
         @click="dismiss(toast.id)"
       >
         <span class="toast-msg">{{ toast.message }}</span>
+        <button
+          v-if="toast.action"
+          type="button"
+          class="toast-action"
+          data-test="toast-action"
+          @click.stop="runAction(toast)"
+        >
+          {{ toast.action.label }}
+        </button>
         <button class="toast-close" :aria-label="t('common.dismiss')">&times;</button>
       </div>
     </TransitionGroup>
@@ -27,6 +36,11 @@ import { useToast } from '../../composables/useToast'
 
 const { t } = useI18n()
 const { toasts, dismiss } = useToast()
+
+function runAction(toast) {
+  dismiss(toast.id)
+  toast.action.onClick()
+}
 </script>
 
 <style scoped>
@@ -79,6 +93,19 @@ const { toasts, dismiss } = useToast()
 .toast-msg {
   flex: 1;
   line-height: 1.3;
+}
+
+.toast-action {
+  background: none;
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius-full);
+  padding: 4px 12px;
+  min-height: 32px;
+  width: auto;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
 }
 
 .toast-close {

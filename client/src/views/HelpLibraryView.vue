@@ -47,6 +47,7 @@ const categories: { key: string; adminOnly?: boolean; topics: HelpTopic[] }[] = 
     topics: [
       { slug: 'logging-health-issue', icon: 'stethoscope' },
       { slug: 'adding-treatment', icon: 'pill' },
+      { slug: 'treat-group', icon: 'users' },
       { slug: 'withdrawal-periods', icon: 'clock' },
       { slug: 'resolving-health-issue', icon: 'check-circle' },
     ],

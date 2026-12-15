@@ -511,3 +511,116 @@ describe('LogTreatmentView — add medication inline', () => {
     wrapper.unmount()
   })
 })
+
+// ── Treat a group (Phase 20C) ───────────────────────────────────────────────
+
+describe('LogTreatmentView — many animals', () => {
+  const pickerStub = {
+    name: 'AnimalGroupPicker',
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    template: '<div class="group-picker-stub" />',
+  }
+
+  async function bulkWrapper() {
+    const wrapper = createWrapper({
+      global: { stubs: { ...stubs, AnimalGroupPicker: pickerStub } },
+    })
+    await flushPromises()
+    await wrapper.find('[data-test="mode-many"]').trigger('click')
+    return wrapper
+  }
+
+  async function pick(wrapper, ids: string[]) {
+    wrapper.findComponent({ name: 'AnimalGroupPicker' }).vm.$emit('update:modelValue', ids)
+    await flushPromises()
+  }
+
+  it('toggles between one animal and the group picker, and hides the health-issue link', async () => {
+    const wrapper = createWrapper({
+      global: { stubs: { ...stubs, AnimalGroupPicker: pickerStub } },
+    })
+    await flushPromises()
+    expect(wrapper.find('.cow-search-dropdown').exists()).toBe(true)
+    expect(wrapper.find('.group-picker-stub').exists()).toBe(false)
+
+    await wrapper.find('[data-test="mode-many"]').trigger('click')
+    expect(wrapper.find('.cow-search-dropdown').exists()).toBe(false)
+    expect(wrapper.find('.group-picker-stub').exists()).toBe(true)
+
+    await wrapper.find('[data-test="mode-one"]').trigger('click')
+    expect(wrapper.find('.cow-search-dropdown').exists()).toBe(true)
+  })
+
+  it('labels the cost with the number of animals and the share each', async () => {
+    const wrapper = await bulkWrapper()
+    await pick(wrapper, ['a', 'b', 'c'])
+    await wrapper.find('#cost').setValue(100)
+    // i18n mock returns keys, so check the label's source values instead
+    expect((wrapper.vm as any).eachCost).toBe('33.33')
+  })
+
+  it('blocks save when no animal is chosen', async () => {
+    const wrapper = await bulkWrapper()
+    ;(wrapper.vm as any).form.medications[0].medication_id = 'med-1'
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.find('.field-error').exists()).toBe(true)
+  })
+
+  it('blocks more than 500 animals', async () => {
+    const wrapper = await bulkWrapper()
+    ;(wrapper.vm as any).form.medications[0].medication_id = 'med-1'
+    await pick(
+      wrapper,
+      Array.from({ length: 501 }, (_, i) => `a${i}`)
+    )
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('saves the group with one request and offers Undo to an admin', async () => {
+    loginAs('admin')
+    api.post.mockImplementation(async (_url, body: any) => ({
+      data: {
+        treatments: body.treatments.map((t: any) => ({ ...t, batch_id: body.batch_id })),
+      },
+    }))
+    const { useToast } = await import('../composables/useToast')
+    useToast().toasts.value = []
+    const wrapper = await bulkWrapper()
+    ;(wrapper.vm as any).form.medications[0].medication_id = 'med-1'
+    await pick(wrapper, ['a', 'b'])
+    await wrapper.find('#cost').setValue(10)
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const [url, body] = api.post.mock.calls[0]
+    expect(url).toBe('/treatments/batch')
+    expect(body.treatments.map((t: any) => t.animal_id)).toEqual(['a', 'b'])
+    expect(body.total_cost).toBe(10)
+    expect(mockReplace).toHaveBeenCalled()
+    const toast = useToast().toasts.value.at(-1)
+    expect(toast.type).toBe('success')
+    expect(toast.action).toBeTruthy()
+  })
+
+  it('gives a worker no Undo button', async () => {
+    loginAs('worker', ['can_log_treatments'])
+    api.post.mockImplementation(async (_url, body: any) => ({
+      data: { treatments: body.treatments.map((t: any) => ({ ...t, batch_id: body.batch_id })) },
+    }))
+    const { useToast } = await import('../composables/useToast')
+    useToast().toasts.value = []
+    const wrapper = await bulkWrapper()
+    ;(wrapper.vm as any).form.medications[0].medication_id = 'med-1'
+    await pick(wrapper, ['a'])
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(useToast().toasts.value.at(-1).action).toBeNull()
+  })
+})

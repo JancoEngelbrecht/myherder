@@ -39,3 +39,22 @@ describe('useToast', () => {
     vi.useRealTimers()
   })
 })
+
+describe('useToast action', () => {
+  it('keeps an optional action button definition', () => {
+    const { show, toasts } = useToast()
+    toasts.value = []
+    const onClick = vi.fn()
+    show('Saved', 'success', 0, { label: 'Undo', onClick })
+    expect(toasts.value[0].action.label).toBe('Undo')
+    toasts.value[0].action.onClick()
+    expect(onClick).toHaveBeenCalled()
+  })
+
+  it('has no action by default', () => {
+    const { show, toasts } = useToast()
+    toasts.value = []
+    show('Hi')
+    expect(toasts.value[0].action).toBeNull()
+  })
+})

@@ -86,6 +86,17 @@ export const helpTopics = {
       { label: t(`help.topics.${s}.flow.withdrawalCalc`), type: 'system', icon: '⏳' },
     ],
   },
+  'treat-group': {
+    getSteps: (t, s) => [
+      { label: t(`help.topics.${s}.flow.startTreatment`), type: 'action', icon: '💊' },
+      { label: t(`help.topics.${s}.flow.chooseMany`), type: 'action', icon: '🐄' },
+      { label: t(`help.topics.${s}.flow.pickGroup`), type: 'action', icon: '✅' },
+      { label: t(`help.topics.${s}.flow.selectMedication`), type: 'action', icon: '💊' },
+      { label: t(`help.topics.${s}.flow.enterCost`), type: 'action', icon: '💰' },
+      { label: t(`help.topics.${s}.flow.save`), type: 'action', icon: '✅' },
+      { label: t(`help.topics.${s}.flow.splitAndWithdrawal`), type: 'system', icon: '⏳' },
+    ],
+  },
   'withdrawal-periods': {
     getSteps: (t, s) => [
       { label: t(`help.topics.${s}.flow.treatmentRecorded`), type: 'system', icon: '💊' },

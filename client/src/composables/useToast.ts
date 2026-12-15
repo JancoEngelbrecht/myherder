@@ -4,9 +4,10 @@ const toasts = ref([])
 let nextId = 0
 
 export function useToast() {
-  function show(message, type = 'error', duration = 4000) {
+  // action = { label, onClick }: shows a button in the toast (e.g. Undo)
+  function show(message, type = 'error', duration = 4000, action = null) {
     const id = ++nextId
-    toasts.value.push({ id, message, type })
+    toasts.value.push({ id, message, type, action })
     if (duration > 0) setTimeout(() => dismiss(id), duration)
     return id
   }

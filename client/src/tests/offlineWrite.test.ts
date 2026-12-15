@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
+import { writeThrough, writeThroughBatch, writeThroughCreateBatch } from '../services/offlineWrite'
 import { enqueue, hasPending, isOfflineError } from '../services/syncManager'
 
 vi.mock('../services/syncManager', () => ({
@@ -115,5 +115,45 @@ describe('writeThroughBatch', () => {
       { dismissed_at: 'D' },
       { baseUpdatedAt: 'T2' }
     )
+  })
+})
+
+describe('writeThroughCreateBatch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocked(hasPending).mockResolvedValue(false)
+    mocked(isOfflineError).mockImplementation((err: any) => !err.response)
+  })
+
+  const creates = [
+    { id: 't-1', data: { id: 't-1', batch_id: 'b' } },
+    { id: 't-2', data: { id: 't-2', batch_id: 'b' } },
+  ]
+
+  it('one request, nothing queued, when online', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: true })
+    const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
+    expect(out).toEqual({ result: { ok: true }, queued: false })
+    expect(enqueue).not.toHaveBeenCalled()
+  })
+
+  it('queues each record as its own create with its client id when offline', async () => {
+    const request = vi.fn().mockRejectedValue(new Error('Network Error'))
+    const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
+    expect(out.queued).toBe(true)
+    expect(enqueue).toHaveBeenCalledTimes(2)
+    expect(enqueue).toHaveBeenCalledWith('treatments', 'create', 't-2', creates[1].data)
+  })
+
+  it('throws server errors instead of queueing', async () => {
+    const err = Object.assign(new Error('Bad'), { response: { status: 400 } })
+    await expect(
+      writeThroughCreateBatch({
+        entityType: 'treatments',
+        creates,
+        request: vi.fn().mockRejectedValue(err),
+      })
+    ).rejects.toThrow('Bad')
+    expect(enqueue).not.toHaveBeenCalled()
   })
 })

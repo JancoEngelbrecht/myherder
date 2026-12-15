@@ -40,6 +40,33 @@ export async function writeThrough<T>(
 }
 
 /**
+ * Create twin of writeThroughBatch: one REST call that creates several records
+ * (e.g. "treat a group"). Offline, or on any network failure, each record is
+ * queued as its own create with its client id, so a request the server did
+ * receive converges on the same records instead of duplicating them.
+ */
+export async function writeThroughCreateBatch<T>(options: {
+  entityType: string
+  creates: Array<{ id: string; data: Record<string, unknown> }>
+  request: () => Promise<T>
+}): Promise<{ result: T | null; queued: boolean }> {
+  const { entityType, creates, request } = options
+  // Fresh client ids never have queued changes, but stay consistent with writeThrough
+  const pending = await Promise.all(creates.map((c) => hasPending(entityType, c.id)))
+  if (!pending.some(Boolean)) {
+    try {
+      return { result: await request(), queued: false }
+    } catch (err) {
+      if (!isOfflineError(err)) throw err
+    }
+  }
+  for (const create of creates) {
+    await enqueue(entityType, 'create', create.id, create.data)
+  }
+  return { result: null, queued: true }
+}
+
+/**
  * Batch form for one REST call covering several records (e.g. dismiss-batch).
  * Offline — or when any record has unsent changes — each record is queued as
  * its own update so sync applies them individually.

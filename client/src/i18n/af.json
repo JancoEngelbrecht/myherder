@@ -513,6 +513,15 @@
     "empty": "Geen medikasie nog bygevoeg nie"
   },
   "treatments": {
+    "modeLabel": "Hoeveel diere",
+    "modeOne": "Een dier",
+    "modeMany": "Baie diere",
+    "bulkCost": "Totale koste (R), verdeel oor {n} (R{each} elk)",
+    "bulkTooMany": "Kies hoogstens {max} diere op 'n slag",
+    "bulkSaved": "Behandeling gestoor vir {n} diere",
+    "bulkSavedOffline": "Op hierdie foon gestoor vir {n} diere. Dit sinkroniseer wanneer jy aanlyn is.",
+    "bulkUndone": "Groep verwyder",
+    "undo": "Ontdoen",
     "logTitle": "Teken Behandeling aan",
     "cow": "Koei",
     "cowPlaceholder": "Soek {animal} op oornommer of naam...",
@@ -1317,6 +1326,33 @@
           "Die koppeling van 'n behandeling aan 'n gesondheidskwessie help om na te spoor watter behandelings watter probleme opgelos het.",
           "Die kosteveld help met finansiële analise — jy kan behandelingsbestedingtendense sien.",
           "Jy kan ekstra medikasie by 'n behandeling voeg as veelvoudige middels gebruik is."
+        ]
+      },
+      "treat-group": {
+        "title": "'n Groep Behandel",
+        "what": "Gee dieselfde behandeling aan baie diere en teken dit in een slag aan.",
+        "when": "Wanneer jy 'n hele groep doseer, byvoorbeeld al die droë koeie of al die kalwers.",
+        "flow": {
+          "startTreatment": "Gaan na Teken Behandeling Aan",
+          "chooseMany": "Tik Baie diere",
+          "pickGroup": "Kies groepknoppies, haal dan enkele diere af of voeg by",
+          "selectMedication": "Kies die medikasie en dosis",
+          "enterCost": "Voer die totale koste vir die hele groep in",
+          "save": "Stoor",
+          "splitAndWithdrawal": "Koste word per dier verdeel en elke dier kry sy eie onttrekkingsdatums"
+        },
+        "steps": [
+          "Maak 'Teken Behandeling Aan' oop en tik 'Baie diere'.",
+          "Kies 'n groepknoppie (byvoorbeeld Koeie). Keuses in dieselfde ry tel saam; keuses in die ander ry maak die keuse kleiner, so Koeie + Droog gee net droë koeie.",
+          "Haal enige dier af wat uitgelaat moet word, of soek en kies ekstra diere.",
+          "Kies die medikasie, dosis en datum. Voer die totale koste vir die hele groep in.",
+          "Tik Stoor. Elke dier kry sy eie behandeling met sy eie onttrekkingsdatums, en die koste word eweredig verdeel."
+        ],
+        "next": "As jy per ongeluk gestoor het, tik Ontdoen op die boodskap wat verskyn (net admins), of maak enige behandeling van die groep oop en kies Vee hele groep uit. Dit werk ook sonder internet.",
+        "tips": [
+          "Verkoopte en dooie diere word nooit ingesluit nie.",
+          "Die koste word in sent verdeel. Die oorblywende sent gaan op die eerste dier.",
+          "Manlike diere en verse kry geen melkonttrekking nie, dieselfde as 'n enkele behandeling."
         ]
       },
       "withdrawal-periods": {

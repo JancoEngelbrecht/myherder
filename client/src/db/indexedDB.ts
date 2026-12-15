@@ -6,7 +6,8 @@ const CURRENT_SCHEMA = {
   animals: 'id, tag_number, name, status, sex, updated_at',
   auth: 'key',
   medications: 'id, name, is_active, updated_at',
-  treatments: 'id, animal_id, medication_id, treatment_date, withdrawal_end_milk, updated_at',
+  treatments:
+    'id, animal_id, medication_id, treatment_date, withdrawal_end_milk, batch_id, updated_at',
   healthIssues: 'id, animal_id, issue_type, status, observed_at, updated_at',
   milkRecords: 'id, animal_id, session, recording_date, updated_at',
   breedingEvents:
@@ -21,6 +22,13 @@ const CURRENT_SCHEMA = {
   species: 'id, code, is_active',
 }
 
+// Schema as of v13 (before treatments.batch_id). Dexie only creates an index on upgrade
+// when the previous version's declared schema lacks it, so v7–v13 must NOT see batch_id.
+const SCHEMA_V13 = {
+  ...CURRENT_SCHEMA,
+  treatments: 'id, animal_id, medication_id, treatment_date, withdrawal_end_milk, updated_at',
+}
+
 // Dexie instance with one typed table per schema key. Row shapes stay `any`
 // for now — this only tells TypeScript which tables exist.
 type AppDb = Dexie & { [K in keyof typeof CURRENT_SCHEMA]: Table<any, any> }
@@ -33,19 +41,21 @@ let currentDbName = 'myherder_db'
 function createDb(dbName: string): AppDb {
   const instance = new Dexie(dbName) as AppDb
   // Keep v7 as baseline (matches previously deployed version)
-  instance.version(7).stores(CURRENT_SCHEMA)
+  instance.version(7).stores(SCHEMA_V13)
   // v8: added attempts index on syncQueue
-  instance.version(8).stores(CURRENT_SCHEMA)
+  instance.version(8).stores(SCHEMA_V13)
   // v9: added featureFlags table
-  instance.version(9).stores(CURRENT_SCHEMA)
+  instance.version(9).stores(SCHEMA_V13)
   // v10: compound index [entityType+id] on syncQueue
-  instance.version(10).stores(CURRENT_SCHEMA)
+  instance.version(10).stores(SCHEMA_V13)
   // v11: added species table
-  instance.version(11).stores(CURRENT_SCHEMA)
+  instance.version(11).stores(SCHEMA_V13)
   // v12: animals table (post cow-rename)
-  instance.version(12).stores(CURRENT_SCHEMA)
+  instance.version(12).stores(SCHEMA_V13)
   // v13: syncConflicts table (visible clashes instead of silently dropped edits)
-  instance.version(13).stores(CURRENT_SCHEMA)
+  instance.version(13).stores(SCHEMA_V13)
+  // v14: batch_id index on treatments ("treat a group")
+  instance.version(14).stores(CURRENT_SCHEMA)
   return instance
 }
 

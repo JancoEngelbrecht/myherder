@@ -178,3 +178,19 @@ describe('breeding status transitions: client copy matches server', () => {
     expect(client).toEqual(server)
   })
 })
+
+describe('treatment batch cost split: client copy matches server', () => {
+  const { splitCost: serverSplit } = require('../services/writes/treatments')
+  const { splitCost: clientSplit } = require('../../client/src/utils/splitCost')
+  it.each([
+    [100, 3],
+    [0.1, 3],
+    [90, 3],
+    [1000, 500],
+    [0.01, 7],
+    [null, 4],
+    [250.55, 6],
+  ])('R%p over %p animals', (total, n) => {
+    expect(clientSplit(total, n)).toEqual(serverSplit(total, n))
+  })
+})
