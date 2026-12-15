@@ -146,7 +146,7 @@ const stubs = {
   },
 }
 
-function createWrapper() {
+function createWrapper(options: Record<string, unknown> = {}) {
   api.get.mockImplementation((url) => {
     if (url === '/medications')
       return Promise.resolve({ data: MEDICATIONS, headers: { 'x-total-count': '2' } })
@@ -167,7 +167,7 @@ function createWrapper() {
     return Promise.resolve({ data: [] })
   })
 
-  return mount(LogTreatmentView, { global: { stubs } })
+  return mount(LogTreatmentView, { global: { stubs }, ...options })
 }
 
 beforeEach(() => {
@@ -493,5 +493,20 @@ describe('LogTreatmentView — add medication inline', () => {
     expect([treatType, treatAction]).toEqual(['treatments', 'create'])
     expect((treatData as any).medications[0].medication_id).toBe(medId)
     vi.mocked(syncManager.isOfflineError).mockReturnValue(false)
+  })
+
+  it('returns focus to the select that opened the dialog', async () => {
+    loginAs('admin')
+    const wrapper = createWrapper({ attachTo: document.body })
+    await flushPromises()
+
+    const select = wrapper.find('.med-select')
+    await select.setValue('__add_new__')
+    await flushPromises()
+    await wrapper.find('.dialog .btn-secondary').trigger('click')
+    await flushPromises()
+
+    expect(document.activeElement).toBe(select.element)
+    wrapper.unmount()
   })
 })

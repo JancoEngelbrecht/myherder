@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Date field that always reads dd/mm/yyyy, whatever the phone's locale.
 // v-model stays ISO 'YYYY-MM-DD' ('' while empty, incomplete or invalid).
-import { ref, computed, watch, useAttrs } from 'vue'
+import { ref, computed, watch, watchEffect, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
 import { toDisplayDate, parseDisplayDate, maskDisplayDate } from '../../utils/format'
@@ -47,15 +47,16 @@ function check(value: string): { iso: string; error: DateError } {
   return { iso, error: '' }
 }
 
-const state = computed(() => {
+const state = computed<{ iso: string; error: DateError }>(() => {
   const result = check(text.value)
   // Incomplete text only counts as an error once the user has left the field
   if (result.error === 'incomplete') return { ...result, error: touched.value ? 'invalid' : '' }
   return result
 })
 
-const errorMessage = computed(() => {
-  switch (state.value.error) {
+function messageFor(error: DateError) {
+  switch (error) {
+    case 'incomplete':
     case 'invalid':
       return t('dateInput.invalid')
     case 'tooEarly':
@@ -65,6 +66,14 @@ const errorMessage = computed(() => {
     default:
       return ''
   }
+}
+
+const errorMessage = computed(() => messageFor(state.value.error))
+
+// Any text that isn't a usable date makes the field invalid for the browser, so a
+// surrounding <form> won't submit (the model is '' then, and a save would drop the date)
+watchEffect(() => textInput.value?.setCustomValidity(messageFor(check(text.value).error)), {
+  flush: 'post',
 })
 
 // Parent changed the value (reset, prefill): show it, unless it's what we already hold
@@ -80,7 +89,9 @@ watch(
 function commit(iso: string) {
   if (iso === props.modelValue) return
   emit('update:modelValue', iso)
-  emit('change', iso)
+  // Like a native date input: change only for a usable date or a cleared field,
+  // not while a date is being retyped (filter screens refetch on change)
+  if (iso || !text.value) emit('change', iso)
 }
 
 function onInput(event: Event) {
@@ -139,6 +150,7 @@ function openPicker() {
         :aria-invalid="state.error ? 'true' : undefined"
         @input="onInput"
         @blur="onBlur"
+        @invalid="touched = true"
       />
       <button
         type="button"

@@ -194,4 +194,34 @@ describe('DateInput', () => {
     expect(textInput(wrapper).attributes('aria-label')).toBe('From')
     expect(textInput(wrapper).classes()).not.toContain('filter-date-input')
   })
+
+  it('does not emit change while a date is being retyped', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await textInput(wrapper).setValue('14/12/20')
+    expect(lastEmitted(wrapper)).toBe('')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    await textInput(wrapper).setValue('14/12/2025')
+    expect(lastEmitted(wrapper, 'change')).toBe('2025-12-14')
+  })
+
+  it('marks the text field invalid for the browser while the text is not a usable date', async () => {
+    const wrapper = mountInput({ max: '2026-12-15' })
+    const el = textInput(wrapper).element as HTMLInputElement
+    expect(el.checkValidity()).toBe(true) // empty is fine unless required
+    for (const bad of ['14/1', '31/02/2026', '16/12/2026']) {
+      await textInput(wrapper).setValue(bad)
+      expect(el.checkValidity()).toBe(false)
+    }
+    await textInput(wrapper).setValue('14/12/2026')
+    expect(el.checkValidity()).toBe(true)
+  })
+
+  it('shows the error text when the browser blocks a submit', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('14/1')
+    expect(wrapper.find('.date-input-error').exists()).toBe(false)
+    ;(textInput(wrapper).element as HTMLInputElement).checkValidity() // fires 'invalid'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.date-input-error').text()).toBe('dateInput.invalid')
+  })
 })

@@ -146,6 +146,7 @@ import AppHeader from '../../components/organisms/AppHeader.vue'
 import PaginationBar from '../../components/atoms/PaginationBar.vue'
 import DateInput from '../../components/molecules/DateInput.vue'
 import api from '../../services/api'
+import { formatDateTime } from '../../utils/format'
 
 const { t } = useI18n()
 
@@ -261,8 +262,7 @@ function toggleExpanded(id) {
 }
 
 function formatDate(iso) {
-  if (!iso) return ''
-  return new Date(iso).toLocaleString()
+  return iso ? formatDateTime(iso) : ''
 }
 
 function formatJson(obj) {

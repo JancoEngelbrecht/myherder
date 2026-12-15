@@ -126,6 +126,16 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **P1-S2 labels:** each replaced field got an `id` + `<label for>` where it had a visible label, and an `aria-label` in the compact filter rows (`AuditLogView` used `placeholder` for that, which would hide the dd/mm/yyyy hint). `DateInput` passes non-class attributes to its text field (`inheritAttrs: false`); its root class is `date-input-wrap` (MilkRecordingView already had a `.date-input` class, now `.session-date`). Filter widths went 140 → 150px to fit the calendar button.
 - **P2-S1 shared helpers:** `MedicationFormFields.vue` also exports `emptyMedicationForm()`, `toMedicationPayload()` and the `MedicationForm` type (second `<script>` block), so the admin screen and the quick-add dialog send the same body. It binds with `defineModel` and takes an `idPrefix` prop (ids stay `med-name`, `milk-hours`… on the admin screen). Text fields gained `maxlength` matching the Joi limits (name/ingredient 100, unit 20). New test `MedicationFormFields.test.ts`.
 - **P2-S2 wording and placement:** the option reads "New medication…" (`treatments.addNewMedication`), not "+ Add new medication", so it isn't confused with the existing "+ Add medication" row button; the dialog title reuses `medications.addTitle`. The dialog renders **outside** the treatment `<form>` (a nested form would submit the treatment). When "New medication…" is picked, the handler resets the select's DOM value as well as the model, because `v-model` doesn't re-sync a select during its own change event. Covered by tests in `LogTreatmentView.test.ts` (permission, cancel, row targeting + preview, server error, offline queue order) and `MedicationQuickAddDialog.test.ts`.
+- **Review round 1 fixes:**
+  - `DateInput` sets `setCustomValidity()` on its text field whenever the text isn't a usable date (incomplete, impossible, outside `min`/`max`). A surrounding `<form>` won't submit: a half-typed dob or expected-calving date used to be saved as "no date" without a word.
+  - `change` now fires only for a usable date or a cleared field, like a native date input, not when a date is being retyped. Filter screens no longer refetch without a filter mid-typing.
+  - `MilkRecordingView` `today` (and so `max`) uses the local date. It used UTC, which blocked today's date between 00:00 and 02:00 in SA.
+  - `AuditLogView` timestamps use `formatDateTime()`.
+  - The quick-add dialog returns focus to the select that opened it.
+- **Review round 1, not changed:**
+  - Clearing filters while a `DateInput` holds half-typed text (model already `''`) leaves that text showing. Vue sees no model change, so the field can't tell. The field keeps showing its error state, so it can't pass for an applied filter. A fix needs a `clear()` method on every filter screen; not worth it for 20A.
+  - `toLocaleString()` in `SyncPanel`, `SettingsView` and `SystemHealthView` (sync/system timestamps, not farm records) is left for a follow-up.
+  - The quick-add dialog has its own overlay CSS rather than sharing `ConfirmDialog`'s, because both are scoped. Sharing it means a global style change.
 
 ## Handoff log
 

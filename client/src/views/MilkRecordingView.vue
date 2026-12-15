@@ -125,7 +125,9 @@ function roundToQuarter() {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
-const today = new Date().toISOString().slice(0, 10)
+// Local calendar date (toISOString is UTC: before 02:00 in SA it gives yesterday)
+const now = new Date()
+const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 const selectedDate = ref(today)
 const selectedTime = ref(roundToQuarter())
 const searchQuery = ref('')

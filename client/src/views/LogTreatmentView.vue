@@ -183,13 +183,13 @@
     <MedicationQuickAddDialog
       :show="quickAddRow !== null"
       @saved="onMedicationAdded"
-      @cancel="quickAddRow = null"
+      @cancel="closeQuickAdd"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { maxWithdrawalDates } from '../utils/withdrawal'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -222,6 +222,15 @@ const medications = computed(() => medicationsStore.medications)
 const ADD_NEW_MED = '__add_new__'
 const canAddMedication = computed(() => authStore.hasPermission('can_manage_medications'))
 const quickAddRow = ref<number | null>(null)
+let quickAddSelect: HTMLSelectElement | null = null
+
+function closeQuickAdd() {
+  quickAddRow.value = null
+  // Back to the select that opened it (keyboard users land where they were)
+  const select = quickAddSelect
+  quickAddSelect = null
+  nextTick(() => select?.focus())
+}
 
 const prefillAnimalId = (route.query.animal_id || route.query.cow_id || '') as string
 const prefillHealthIssueId = route.query.health_issue_id || ''
@@ -312,7 +321,10 @@ function onMedChange(index, prevMedId, event?: Event) {
     // Keep the row's previous choice until a medication is actually saved.
     // v-model skips re-syncing a select during its own change event, so reset the DOM too.
     item.medication_id = prevMedId || ''
-    if (event?.target) (event.target as HTMLSelectElement).value = item.medication_id
+    if (event?.target) {
+      quickAddSelect = event.target as HTMLSelectElement
+      quickAddSelect.value = item.medication_id
+    }
     quickAddRow.value = index
     return
   }
@@ -340,7 +352,7 @@ function onMedChange(index, prevMedId, event?: Event) {
 
 function onMedicationAdded(medication) {
   const index = quickAddRow.value
-  quickAddRow.value = null
+  closeQuickAdd()
   if (index === null || !form.value.medications[index]) return
   const item = form.value.medications[index]
   const prevMedId = item.medication_id

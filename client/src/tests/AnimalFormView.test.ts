@@ -389,4 +389,13 @@ describe('AnimalFormView — offspring mode', () => {
     const payload = api.post.mock.calls[0][1]
     expect(payload.birth_event_id).toBe('event-uuid-abc')
   })
+
+  it('a half-typed dob blocks the form instead of saving without a dob', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.find('#animal-dob').setValue('12/05/20')
+    const form = wrapper.find('form').element as HTMLFormElement
+    expect(form.checkValidity()).toBe(false)
+  })
 })
