@@ -48,6 +48,19 @@ export const dismissBatchSchema = Joi.object({
   reason: Joi.string().max(500).allow(null, '').optional(),
 })
 
+/**
+ * Old app versions sent the form's local time with no timezone ('2026-11-17T11:47'),
+ * which Joi turns into an instant in the server's timezone (UTC in production): 2h
+ * late. Such a save is marked in its audit entry, so the fix script
+ * (server/scripts/fixBreedingEventTz.ts) can find saves that arrive after the
+ * Phase 20E deploy, e.g. from an old phone's offline queue.
+ */
+function noTzMarker(raw: unknown): { _event_date_no_tz?: true } {
+  const legacy =
+    typeof raw === 'string' && /T\d{2}:\d{2}/.test(raw) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(raw)
+  return legacy ? { _event_date_no_tz: true } : {}
+}
+
 export function parseRow<T>(row: T): T {
   return decodeJson(row, jsonColumns)
 }
@@ -168,7 +181,9 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   }
   await ctx.trx(table).insert(row)
   await applyStatusTransition(ctx, value.animal_id, value.event_type, now)
-  await audit(ctx, 'create', AUDIT_TYPE, row.id, { newValues: row })
+  await audit(ctx, 'create', AUDIT_TYPE, row.id, {
+    newValues: { ...row, ...noTzMarker(input.event_date) },
+  })
   return { created: true, row: parseRow({ ...row }) }
 }
 
@@ -242,7 +257,7 @@ export async function update(
     id,
     {
       oldValues: existing,
-      newValues: updated,
+      newValues: { ...updated, ...('event_date' in changes ? noTzMarker(patch.event_date) : {}) },
     }
   )
   return parseRow(updated)

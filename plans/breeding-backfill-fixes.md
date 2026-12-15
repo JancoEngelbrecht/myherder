@@ -74,7 +74,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 
 ## Slices
 
-- [ ] **Slice 1: Send breeding dates as UTC** (problem 1)
+- [x] **Slice 1: Send breeding dates as UTC** (problem 1) — `d05acee`
   - `LogBreedingView.vue` `submit()`: create and edit payloads send `event_date: new Date(form.value.event_date).toISOString()`
   - Tests (`LogBreedingView.test.ts`): with `TZ` / a fixed offset, a form value `2026-11-17T11:47` is posted as that local instant in UTC. Edit round-trip: load `…T09:47:00.000Z` → form shows local → save unchanged → same instant posted (no drift)
   - Verify: `cd client && npx vitest run src/tests/LogBreedingView.test.ts`
