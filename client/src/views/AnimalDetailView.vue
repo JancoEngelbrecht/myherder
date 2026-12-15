@@ -326,7 +326,7 @@
           "
           class="action-row"
         >
-          <RouterLink :to="`/breed/log?animal_id=${animal.id}`" class="btn-secondary edit-link">
+          <RouterLink :to="`/breed/log?animal_id=${animal.id}`" class="btn-primary edit-link">
             <AppIcon name="dna" :size="16" :stroke-width="1.5" />
             {{ t('breeding.logEvent') }}
           </RouterLink>
@@ -334,7 +334,7 @@
 
         <!-- Actions -->
         <div v-if="authStore.canManageAnimals" class="action-row">
-          <RouterLink :to="`/animals/${animal.id}/edit`" class="btn-secondary edit-link">
+          <RouterLink :to="`/animals/${animal.id}/edit`" class="btn-primary edit-link">
             <AppIcon name="edit" :size="16" :stroke-width="1.5" />
             {{ t('animalDetail.edit') }}
           </RouterLink>

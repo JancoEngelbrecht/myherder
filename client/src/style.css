@@ -209,15 +209,15 @@ a {
   justify-content: center;
   gap: 8px;
   padding: 12px 24px;
-  background: transparent;
-  color: var(--primary);
-  border: 1.5px solid var(--primary);
+  background: var(--primary);
+  color: var(--text-on-primary);
+  border: none;
   border-radius: var(--radius);
   font-weight: 600;
   font-size: 0.9375rem;
   transition:
     background 0.15s,
-    border-color 0.15s;
+    transform 0.1s ease;
   cursor: pointer;
   width: 100%;
   overflow: hidden;
@@ -225,13 +225,14 @@ a {
 }
 
 @media (hover: hover) {
-  .btn-secondary:hover {
-    background: var(--primary-bg);
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--primary-dark);
   }
 }
 
 .btn-secondary:active {
-  background: var(--primary-bg);
+  transform: scale(0.97);
+  background: var(--primary-dark);
 }
 
 /* Ghost / tertiary button — text-only, no border */
