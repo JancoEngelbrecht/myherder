@@ -90,6 +90,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useSpeciesStore } from '../stores/species'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { formatDate, formatDateTime } from '../utils/format'
@@ -113,7 +114,7 @@ const animalTreatments = computed(() => treatmentsStore.getCowTreatments(animalI
 const lifePhase = computed(() => {
   if (!animal.value) return null
   const bt = animal.value.breed_type_id ? breedTypesStore.getById(animal.value.breed_type_id) : null
-  return computeLifePhase(animal.value, bt)
+  return computeLifePhase(animal.value, bt, useSpeciesStore().lifePhasesFor(animal.value))
 })
 
 const onWithdrawal = computed(() => {

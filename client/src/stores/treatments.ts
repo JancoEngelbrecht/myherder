@@ -7,6 +7,7 @@ import { writeThrough } from '../services/offlineWrite'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
 import { computeLifePhase } from './animals'
+import { useSpeciesStore } from './species'
 
 export const useTreatmentsStore = defineStore('treatments', () => {
   const treatments = ref<any[]>([])
@@ -102,7 +103,8 @@ export const useTreatmentsStore = defineStore('treatments', () => {
             byCow[animal.id].animal_name = byCow[animal.id].animal_name || animal.name
             byCow[animal.id].life_phase = computeLifePhase(
               animal,
-              breedTypeMap[animal.breed_type_id] ?? null
+              breedTypeMap[animal.breed_type_id] ?? null,
+              useSpeciesStore().lifePhasesFor(animal)
             )
           }
         }
@@ -145,7 +147,9 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     const skipMilk =
       !animal ||
       animal.sex === 'male' ||
-      NON_MILKING_PHASES.has(computeLifePhase(animal, breedType))
+      NON_MILKING_PHASES.has(
+        computeLifePhase(animal, breedType, useSpeciesStore().lifePhasesFor(animal))
+      )
     const { milk, meat } = maxWithdrawalDates(payload.treatment_date, meds, { skipMilk })
     return {
       ...payload,

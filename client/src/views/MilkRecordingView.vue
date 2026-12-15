@@ -100,6 +100,7 @@ import MilkEntryCard from '../components/molecules/MilkEntryCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useSpeciesStore } from '../stores/species'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
@@ -141,7 +142,9 @@ const isToday = computed(() => selectedDate.value === today)
 // ── Qualifying cows (only active adult females — cow or ewe life phase) ──────
 
 const MILKING_PHASES = new Set(['cow', 'ewe'])
-const isMilkable = (c) => c.sex !== 'male' && MILKING_PHASES.has(computeLifePhase(c))
+const speciesStore = useSpeciesStore()
+const isMilkable = (c) =>
+  c.sex !== 'male' && MILKING_PHASES.has(computeLifePhase(c, null, speciesStore.lifePhasesFor(c)))
 
 const qualifyingCows = computed(() =>
   animalsStore.animals.filter((c) => isMilkable(c) && c.status === 'active')

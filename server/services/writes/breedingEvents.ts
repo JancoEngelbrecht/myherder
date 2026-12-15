@@ -57,16 +57,16 @@ async function assertValidSire(ctx: WriteContext, sireId: string | null | undefi
   if (sire.sex !== 'male') throw new DomainError(400, 'Sire must be a male animal')
 }
 
-/** True unless the animal belongs to a sheep species (no species = cattle). */
-async function isCattle(ctx: WriteContext, animalId: string) {
+/** A female of cattle (or of no recorded species, which the app treats as cattle). */
+async function isCattleFemale(ctx: WriteContext, animalId: string) {
   const row = await ctx
     .trx('animals as a')
     .leftJoin('species as sp', 'a.species_id', 'sp.id')
     .where('a.id', animalId)
     .where('a.farm_id', ctx.farmId)
-    .select('sp.code')
+    .select('a.sex', 'sp.code')
     .first()
-  return row?.code !== 'sheep'
+  return row?.sex === 'female' && (!row.code || row.code === 'cattle')
 }
 
 /**
@@ -84,7 +84,7 @@ async function applyStatusTransition(
   const changes: Record<string, string> = {}
   const status = STATUS_TRANSITIONS[eventType]
   if (status) changes.status = status
-  if (eventType === 'calving' && (await isCattle(ctx, animalId))) {
+  if (eventType === 'calving' && (await isCattleFemale(ctx, animalId))) {
     changes.life_phase_override = 'cow'
   }
   if (Object.keys(changes).length === 0) return

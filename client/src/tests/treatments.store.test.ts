@@ -209,6 +209,52 @@ describe('useTreatmentsStore', () => {
     })
   })
 
+  describe('offline milk withdrawal by life phase (Phase 20B)', () => {
+    async function offlineCreate(animal: any) {
+      const { isOfflineError } = await import('../services/syncManager')
+      ;(isOfflineError as any).mockReturnValue(true)
+      api.post.mockRejectedValue(new Error('offline'))
+      ;(db.animals.get as any).mockResolvedValueOnce(animal)
+      return useTreatmentsStore().create({
+        animal_id: animal.id,
+        treatment_date: '2026-02-20T08:00:00.000Z',
+        medications: [{ medication_id: 'med-1' }],
+      })
+    }
+
+    it('an adult ewe gets milk withdrawal, as on the server', async () => {
+      const { useSpeciesStore } = await import('../stores/species')
+      useSpeciesStore().all = [
+        {
+          id: 'sp-sheep',
+          code: 'sheep',
+          config: {
+            life_phases: {
+              female: [
+                { code: 'lamb', maxMonths: 6 },
+                { code: 'ewe', minMonths: 6 },
+              ],
+              male: [],
+            },
+          },
+        },
+      ]
+      const result = await offlineCreate({
+        id: 'ewe-1',
+        sex: 'female',
+        dob: '2023-01-01',
+        species_id: 'sp-sheep',
+      })
+      expect(result.withdrawal_end_milk).toBe('2026-02-23T08:00:00.000Z')
+    })
+
+    it('an uncalved adult heifer gets none', async () => {
+      const result = await offlineCreate({ id: 'h-1', sex: 'female', dob: '2023-01-01' })
+      expect(result.withdrawal_end_milk).toBeNull()
+      expect(result.withdrawal_end_meat).toBe('2026-03-06T08:00:00.000Z')
+    })
+  })
+
   // ─── getById / getCowTreatments ─────────────────────────────────────────────
 
   describe('getById', () => {

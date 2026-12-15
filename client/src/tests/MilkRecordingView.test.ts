@@ -183,6 +183,48 @@ describe('MilkRecordingView', () => {
     expect(wrapper.find('.search-input').exists()).toBe(true)
   })
 
+  it('lists calved cows and adult ewes, not uncalved heifers (Phase 20B)', async () => {
+    const { useSpeciesStore } = await import('../stores/species')
+    useSpeciesStore().all = [
+      {
+        id: 'sp-sheep',
+        code: 'sheep',
+        config: {
+          life_phases: {
+            female: [
+              { code: 'lamb', maxMonths: 6 },
+              { code: 'ewe', minMonths: 6 },
+            ],
+            male: [
+              { code: 'lamb', maxMonths: 6 },
+              { code: 'ram', minMonths: 6 },
+            ],
+          },
+        },
+      },
+    ]
+    const base = { sex: 'female', status: 'active' }
+    api.get.mockImplementation((url) => {
+      if (url === '/animals')
+        return Promise.resolve({
+          data: [
+            { ...base, id: 'a1', tag_number: '001', life_phase_override: 'cow' },
+            { ...base, id: 'a2', tag_number: '002', dob: '2022-01-01' }, // never calved
+            { ...base, id: 'a3', tag_number: '003', dob: '2023-01-01', species_id: 'sp-sheep' },
+          ],
+        })
+      return Promise.resolve({ data: [] })
+    })
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    const tags = wrapper
+      .findAllComponents(stubs.MilkEntryCard)
+      .map((c) => c.props('cow').tag_number)
+    expect(tags.sort()).toEqual(['001', '003'])
+  })
+
   it('does not flag cow as on-withdrawal when only meat withdrawal is active', async () => {
     const futureMeat = new Date(Date.now() + 86400000 * 5).toISOString()
     api.get.mockImplementation((url) => {

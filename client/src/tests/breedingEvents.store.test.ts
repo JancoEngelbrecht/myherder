@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
+import db from '../db/indexedDB'
+import { useAnimalsStore } from '../stores/animals'
+import { useSpeciesStore } from '../stores/species'
 
 const api = _api as unknown as MockedApi
 
@@ -16,6 +19,10 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../db/indexedDB', () => ({
   default: {
+    animals: {
+      get: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn().mockResolvedValue(undefined),
+    },
     breedingEvents: {
       bulkPut: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
@@ -262,6 +269,58 @@ describe('useBreedingEventsStore', () => {
       expect(result).toBeDefined()
       expect(result.animal_id).toBe('cow-1')
       expect(store.events).toHaveLength(1)
+    })
+
+    it('a calving makes the cached heifer an active cow (offline too)', async () => {
+      api.post.mockRejectedValue(new Error('Network'))
+      const { isOfflineError } = await import('../services/syncManager')
+      ;(isOfflineError as any).mockReturnValue(true)
+      const heifer = {
+        id: 'cow-1',
+        sex: 'female',
+        status: 'pregnant',
+        life_phase_override: null,
+        updated_at: '2026-01-01T00:00:00.000Z',
+      }
+      ;(db.animals.get as any).mockResolvedValueOnce(heifer)
+      const animalsStore = useAnimalsStore()
+      animalsStore.animals = [{ ...heifer }]
+
+      await useBreedingEventsStore().createEvent({
+        animal_id: 'cow-1',
+        event_type: 'calving',
+        event_date: '2026-02-01',
+      })
+
+      const expected = { ...heifer, status: 'active', life_phase_override: 'cow' }
+      expect(db.animals.put).toHaveBeenCalledWith(expected)
+      expect(animalsStore.animals[0]).toEqual(expected)
+    })
+
+    it('a calving leaves a sheep (and a male) alone', async () => {
+      api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'calving' } })
+      api.get.mockResolvedValue({
+        data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
+      })
+      useSpeciesStore().all = [{ id: 'sp-sheep', code: 'sheep', config: {} }]
+      ;(db.animals.get as any)
+        .mockResolvedValueOnce({ id: 'cow-1', sex: 'female', species_id: 'sp-sheep' })
+        .mockResolvedValueOnce({ id: 'cow-1', sex: 'male' })
+      ;(db.animals.put as any).mockClear()
+
+      const store = useBreedingEventsStore()
+      await store.createEvent({
+        animal_id: 'cow-1',
+        event_type: 'calving',
+        event_date: '2026-02-01',
+      })
+      await store.createEvent({
+        animal_id: 'cow-1',
+        event_type: 'calving',
+        event_date: '2026-02-02',
+      })
+
+      expect(db.animals.put).not.toHaveBeenCalled()
     })
   })
 

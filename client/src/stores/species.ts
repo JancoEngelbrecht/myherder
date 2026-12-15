@@ -121,6 +121,15 @@ export const useSpeciesStore = defineStore('species', () => {
     return getById(speciesId)?.config?.life_phases
   }
 
+  /**
+   * Life-phase config for one animal: its own species when known, else the
+   * farm's. Pass it to computeLifePhase() so sheep get ewe/lamb/ram phases.
+   */
+  function lifePhasesFor(animal: any): any {
+    const own = animal?.species_id ? all.value.find((s) => s.id === animal.species_id) : null
+    return (own ?? farmSpecies.value)?.config?.life_phases ?? null
+  }
+
   /** Valid event types for the farm's species */
   function getEventTypes(speciesId: string): any {
     return getById(speciesId)?.config?.event_types
@@ -142,6 +151,7 @@ export const useSpeciesStore = defineStore('species', () => {
     getById,
     getByCode,
     farmSpecies,
+    lifePhasesFor,
     getTerminology,
     getLifePhases,
     getEventTypes,

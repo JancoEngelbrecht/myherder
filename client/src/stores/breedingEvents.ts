@@ -5,6 +5,8 @@ import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
+import { useAnimalsStore } from './animals'
+import { useSpeciesStore } from './species'
 
 /** Keep only the latest event per animal, sorted by the given date field */
 function latestPerCow(arr: any[], field: string): any[] {
@@ -117,8 +119,30 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     const event = queued ? { ...body, created_at: now, updated_at: now } : result
     await db.breedingEvents.put(event)
     events.value.unshift(event)
+    if (event.event_type === 'calving') await applyCalvingLocally(event.animal_id)
     if (!queued) fetchUpcoming().catch(() => {})
     return event
+  }
+
+  /**
+   * The server makes a calved cow active and sets her phase to cow (Phase 20B).
+   * Mirror that on the cached animal so the milk list and Melk badge are right
+   * before the next sync. updated_at stays the server's (the clash base).
+   */
+  async function applyCalvingLocally(animalId: string) {
+    try {
+      const animal = await db.animals.get(animalId)
+      if (!animal || animal.sex !== 'female') return
+      const code = animal.species_id ? useSpeciesStore().getById(animal.species_id)?.code : null
+      if (code && code !== 'cattle') return
+      const updated = { ...animal, status: 'active', life_phase_override: 'cow' }
+      await db.animals.put(updated)
+      const animalsStore = useAnimalsStore()
+      const idx = animalsStore.animals.findIndex((a: any) => a.id === animalId)
+      if (idx !== -1) animalsStore.animals[idx] = updated
+    } catch {
+      // Cache only: the next sync pull brings the server's row
+    }
   }
 
   // ── Update ───────────────────────────────────────────────────────────────────
