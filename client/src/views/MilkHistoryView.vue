@@ -110,6 +110,11 @@
         {{ t('milkHistory.summaryLitres', { litres: pageLitres }) }}
       </div>
 
+      <!-- Offline: the phone only keeps recent milk history -->
+      <p v-if="partialOffline && !loading" class="offline-note">
+        {{ t('milkHistory.offlinePartial') }}
+      </p>
+
       <!-- Loading -->
       <div v-if="loading" class="empty-state">
         <span class="spinner" />
@@ -152,6 +157,7 @@ import api from '../services/api'
 import db from '../db/indexedDB'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
+import { offlineWindowFrom } from '../services/syncManager'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -183,6 +189,8 @@ const total = ref(0)
 const page = ref(1)
 const limit = ref(20)
 const loading = ref(false)
+// Offline and the range starts before the history kept on this phone
+const partialOffline = ref(false)
 const recorders = ref([])
 
 const pageLitres = computed(() => {
@@ -226,6 +234,7 @@ async function fetchRecords() {
     if (recorderFilter.value) params.recorded_by = recorderFilter.value
 
     const { data } = await api.get('/milk-records', { params })
+    partialOffline.value = false
     let serverRecords = data.data
     const serverTotal = data.total
 
@@ -256,6 +265,8 @@ async function fetchRecords() {
     try {
       records.value = await getLocalRecords()
       total.value = records.value.length
+      const keptFrom = await offlineWindowFrom('milkRecords')
+      partialOffline.value = !!keptFrom && dateFrom.value < keptFrom
     } catch {
       toast.show(resolveError(extractApiError(err), t), 'error')
     }
@@ -341,6 +352,15 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.offline-note {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(224, 124, 36, 0.12);
+  color: var(--warning);
+  font-size: 0.8125rem;
+}
+
 .page-content {
   padding-top: calc(var(--header-height) + 0.5rem);
   padding-bottom: calc(var(--nav-height) + 2rem);

@@ -15,6 +15,7 @@ vi.mock('../services/api', () => ({
 vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
   return {
+    offlineWindowFrom: vi.fn().mockResolvedValue(null),
     isOnline: ref(true),
     pendingCount: ref(0),
     isSyncing: ref(false),
@@ -124,6 +125,31 @@ describe('MilkHistoryView', () => {
 
     expect(wrapper.find('.empty-state').exists()).toBe(true)
     expect(wrapper.text()).toContain('milkHistory.noRecords')
+  })
+
+  it('offline, notes that history before the kept window is not on the phone', async () => {
+    const { offlineWindowFrom } = await import('../services/syncManager')
+    vi.mocked(offlineWindowFrom).mockResolvedValue('2999-01-01')
+    api.get.mockImplementation((url) =>
+      url === '/milk-records/recorders'
+        ? Promise.resolve({ data: [] })
+        : Promise.reject(new Error('Network Error'))
+    )
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.offline-note').text()).toContain('milkHistory.offlinePartial')
+    vi.mocked(offlineWindowFrom).mockResolvedValue(null)
+  })
+
+  it('online, shows no offline note', async () => {
+    mockApiResponse([], 0)
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.offline-note').exists()).toBe(false)
   })
 
   it('shows summary bar when records exist', async () => {

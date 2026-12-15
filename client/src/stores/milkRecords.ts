@@ -62,12 +62,15 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
     try {
       const { data } = await api.get('/milk-records', { params: { date, session } })
+      // A late answer for a session the user already left must not fill this one
+      if (!isCurrentContext(date, session)) return
       for (const row of data) {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      // Caching for offline use is best-effort: a failure must not look like being offline
-      cacheServerRows('milkRecords', data).catch((e) =>
+      // Awaited so it cannot land after (and overwrite) a later save; best-effort,
+      // a caching failure must not look like being offline
+      await cacheServerRows('milkRecords', data).catch((e) =>
         console.warn('[milk] offline cache failed', e)
       )
     } catch (err) {
@@ -104,7 +107,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      cacheServerRows('milkRecords', data).catch((e) =>
+      await cacheServerRows('milkRecords', data).catch((e) =>
         console.warn('[milk] offline cache failed', e)
       )
       return data

@@ -19,7 +19,10 @@ export const table = 'milk_records'
 export const softDelete = false
 export const jsonColumns: string[] = []
 export const readPermission = 'can_record_milk'
-/** Days of milk history every sync pull sends to the phone; older history stays online-only. */
+/**
+ * Days of milk history every sync pull sends to the phone; older history stays online-only.
+ * Raising it needs phones to do a full pull (incremental pulls do not backfill the extra days).
+ */
 export const MILK_PULL_WINDOW_DAYS = 90
 export const pullWindow = { column: 'recording_date', days: MILK_PULL_WINDOW_DAYS }
 

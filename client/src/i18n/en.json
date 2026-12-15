@@ -715,7 +715,8 @@
     "filterDiscarded": "Discarded only",
     "filterRecordedBy": "Recorded by",
     "filterAllRecorders": "All recorders",
-    "filterAllSessions": "All sessions"
+    "filterAllSessions": "All sessions",
+    "offlinePartial": "Offline, this phone only has the last 90 days of milk records. Connect to see older records."
   },
   "breeding": {
     "title": "Breeding & Reproduction",

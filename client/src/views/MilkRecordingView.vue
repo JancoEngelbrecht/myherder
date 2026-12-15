@@ -39,6 +39,14 @@
     <!-- Error banner -->
     <div v-if="milkStore.error && !milkStore.loading" class="fetch-error-banner">
       {{ resolveError(milkStore.error, t) }}
+      <button
+        v-if="milkStore.offlineUnavailable"
+        type="button"
+        class="btn-secondary retry-btn"
+        @click="loadRecords"
+      >
+        {{ t('common.retry') }}
+      </button>
     </div>
 
     <!-- Loading -->
@@ -232,6 +240,13 @@ watch(isOnline, (online) => {
 </script>
 
 <style scoped>
+.retry-btn {
+  display: block;
+  width: auto;
+  margin: 8px auto 0;
+  padding: 6px 16px;
+}
+
 .fetch-error-banner {
   background: var(--danger-light);
   color: var(--danger);
