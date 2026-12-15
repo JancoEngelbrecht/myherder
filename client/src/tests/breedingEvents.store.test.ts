@@ -297,6 +297,25 @@ describe('useBreedingEventsStore', () => {
       expect(animalsStore.animals[0]).toEqual(expected)
     })
 
+    it('editing an event into a calving updates the cached animal too', async () => {
+      const heifer = { id: 'cow-1', sex: 'female', status: 'pregnant', life_phase_override: null }
+      ;(db.breedingEvents.get as any).mockResolvedValueOnce({ ...EVENT_FIXTURE })
+      api.patch.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'calving' } })
+      api.get.mockResolvedValue({
+        data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
+      })
+      ;(db.animals.get as any).mockResolvedValueOnce(heifer)
+      ;(db.animals.put as any).mockClear()
+
+      await useBreedingEventsStore().updateEvent('ev-1', { event_type: 'calving' })
+
+      expect(db.animals.put).toHaveBeenCalledWith({
+        ...heifer,
+        status: 'active',
+        life_phase_override: 'cow',
+      })
+    })
+
     it('a calving leaves a sheep (and a male) alone', async () => {
       api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'calving' } })
       api.get.mockResolvedValue({

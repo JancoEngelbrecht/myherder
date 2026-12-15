@@ -167,6 +167,9 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     })
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
+    if (patch.event_type === 'calving' && existing?.event_type !== 'calving') {
+      await applyCalvingLocally(event.animal_id)
+    }
     if (!queued) fetchUpcoming().catch(() => {})
     return event
   }
