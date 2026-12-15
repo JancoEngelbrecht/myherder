@@ -516,6 +516,7 @@
     "modeLabel": "How many animals",
     "modeOne": "One animal",
     "modeMany": "Many animals",
+    "chooseAnimals": "Choose animals",
     "bulkCost": "Total cost (R), split across {n} (R{each} each)",
     "bulkCostNoTotal": "Total cost (R), split across {n}",
     "bulkTooMany": "Choose at most {max} animals at a time",

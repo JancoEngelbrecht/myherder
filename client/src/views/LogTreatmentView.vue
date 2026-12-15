@@ -5,7 +5,7 @@
     <div class="content">
       <form @submit.prevent="submit">
         <!-- One animal / many animals -->
-        <div class="form-group">
+        <div class="form-group mode-toggle">
           <div
             class="filter-chips filter-chips-wrap"
             role="group"
@@ -46,7 +46,7 @@
 
         <!-- Group picker (bulk mode) -->
         <div v-else class="form-group">
-          <label>{{ animalPlural }} *</label>
+          <label>{{ $t('treatments.chooseAnimals') }} *</label>
           <AnimalGroupPicker v-model="selectedIds" />
           <span v-if="errors.animals" class="field-error">{{ errors.animals }}</span>
         </div>
@@ -248,7 +248,7 @@ import { useToast } from '../composables/useToast'
 import { splitCost } from '../utils/splitCost'
 
 const { t } = useI18n()
-const { singular: animalLabel, plural: animalPlural } = useSpeciesTerms()
+const { singular: animalLabel } = useSpeciesTerms()
 const { show: showToast } = useToast()
 const route = useRoute()
 const router = useRouter()
@@ -650,5 +650,8 @@ async function undoBatch(batchId: string) {
   padding: 16px;
   font-size: 1rem;
   margin-top: 8px;
+}
+.mode-toggle {
+  margin-bottom: 24px;
 }
 </style>

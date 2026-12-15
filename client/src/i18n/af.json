@@ -516,6 +516,7 @@
     "modeLabel": "Hoeveel diere",
     "modeOne": "Een dier",
     "modeMany": "Baie diere",
+    "chooseAnimals": "Kies diere",
     "bulkCost": "Totale koste (R), verdeel oor {n} (R{each} elk)",
     "bulkCostNoTotal": "Totale koste (R), verdeel oor {n}",
     "bulkTooMany": "Kies hoogstens {max} diere op 'n slag",
