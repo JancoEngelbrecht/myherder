@@ -309,8 +309,10 @@ async function submitBatchCreate() {
     tagsInput.value = ''
     await loadPage(1)
   } catch (err) {
-    if (err.response?.status === 409 && err.response?.data?.existing_tags) {
-      existingTags.value = err.response.data.existing_tags
+    // Server lists the clashing tags in error.details (TAGS_EXIST)
+    const details = err.response?.data?.error?.details
+    if (err.response?.status === 409 && Array.isArray(details)) {
+      existingTags.value = details
     }
     toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {

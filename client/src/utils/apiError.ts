@@ -5,8 +5,10 @@
  *   prefixed with "errors." that callers resolve via t()
  */
 export function extractApiError(err) {
-  // Server returned a structured error body — use as-is
-  if (err.response?.data?.error) return err.response.data.error
+  // Server returned an error body: a string, or { code, message, details }
+  const body = err.response?.data?.error
+  if (typeof body === 'string' && body) return body
+  if (typeof body?.message === 'string' && body.message) return body.message
 
   // Network/timeout — return i18n key
   if (err.code === 'ECONNABORTED' || !err.response) return 'errors.network'

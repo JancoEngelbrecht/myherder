@@ -7,6 +7,16 @@ describe('extractApiError', () => {
     expect(extractApiError(err)).toBe('Username already exists')
   })
 
+  it('extracts message from a structured { code, message, details } error', () => {
+    const err = {
+      response: {
+        status: 409,
+        data: { error: { code: 'TAGS_EXIST', message: 'Some tags exist', details: ['1324'] } },
+      },
+    }
+    expect(extractApiError(err)).toBe('Some tags exist')
+  })
+
   it('returns network error key for no response', () => {
     const err = { code: 'ECONNABORTED' }
     expect(extractApiError(err)).toBe('errors.network')
