@@ -42,4 +42,36 @@ describe('AnimalCard', () => {
     const wrapper = mount(AnimalCard, { props: { animal: mockAnimal }, global: { stubs } })
     expect(wrapper.find('.animal-avatar').classes()).toContain('sex-female')
   })
+
+  describe('status badge (Melk)', () => {
+    const badges = (animal) =>
+      mount(AnimalCard, { props: { animal }, global: { stubs } })
+        .findAll('.badge')
+        .map((b) => b.text())
+
+    it('shows Milking instead of Active for a calved cow', () => {
+      const texts = badges({ ...mockAnimal, life_phase_override: 'cow' })
+      expect(texts).toContain('status.milking')
+      expect(texts).not.toContain('status.active')
+    })
+
+    it('shows Pregnant plus a Milking chip for a pregnant cow in milk', () => {
+      const texts = badges({ ...mockAnimal, status: 'pregnant', life_phase_override: 'cow' })
+      expect(texts).toEqual(expect.arrayContaining(['status.pregnant', 'status.milking']))
+    })
+
+    it('keeps Active for an uncalved heifer and for a bull', () => {
+      expect(badges(mockAnimal)).toContain('status.active')
+      expect(badges(mockAnimal)).not.toContain('status.milking')
+      const bull = badges({ ...mockAnimal, sex: 'male' })
+      expect(bull).toContain('status.active')
+      expect(bull).not.toContain('status.milking')
+    })
+
+    it('a dry cow shows Dry, not Milking', () => {
+      const texts = badges({ ...mockAnimal, status: 'dry', life_phase_override: 'cow' })
+      expect(texts).toContain('status.dry')
+      expect(texts).not.toContain('status.milking')
+    })
+  })
 })

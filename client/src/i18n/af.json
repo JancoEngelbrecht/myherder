@@ -62,6 +62,7 @@
     "searchPlaceholder": "Soek op naam of tag...",
     "filterAll": "Almal",
     "filterActive": "Aktief",
+    "filterMilking": "Melk",
     "filterDry": "Droog",
     "filterPregnant": "Dragtig",
     "filterSick": "Siek",
@@ -295,6 +296,7 @@
   },
   "status": {
     "active": "Aktief",
+    "milking": "Melk",
     "dry": "Droog",
     "pregnant": "Dragtig",
     "sick": "Siek",

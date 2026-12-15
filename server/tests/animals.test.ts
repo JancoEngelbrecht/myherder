@@ -893,3 +893,67 @@ describe('POST /api/animals/batch — phase Cow', () => {
     expect(rows.map((r) => r.life_phase_override)).toEqual(['cow', 'cow'])
   })
 })
+
+describe('GET /api/animals?in_milk — SQL matches isInMilk()', () => {
+  const { isInMilk } = require('../helpers/inMilk')
+  const prefix = `IM${randomUUID().slice(0, 6)}`
+  const dob = (months) =>
+    new Date(Date.now() - months * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const fixtures = []
+
+  beforeAll(async () => {
+    const sheep = await db('species').where({ code: 'sheep' }).first()
+    const rows = [
+      { dob: dob(40), life_phase_override: 'cow' },
+      { dob: dob(40), life_phase_override: 'cow', status: 'pregnant' },
+      { dob: dob(14), life_phase_override: 'cow', status: 'sick' },
+      { dob: dob(40), life_phase_override: 'cow', status: 'dry' },
+      { dob: dob(40), life_phase_override: 'cow', status: 'sold' },
+      { dob: dob(40), life_phase_override: 'cow', status: 'dead' },
+      { dob: dob(30) }, // heifer, never calved
+      { dob: null }, // heifer, no dob
+      { dob: dob(3) }, // calf
+      { dob: dob(30), sex: 'male' },
+      { dob: dob(20), species_id: sheep.id }, // ewe
+      { dob: dob(3), species_id: sheep.id }, // lamb
+      { dob: dob(20), species_id: sheep.id, status: 'dry' },
+    ]
+    for (const [i, row] of rows.entries()) {
+      const animal = { sex: 'female', status: 'active', ...row, tag_number: `${prefix}-${i}` }
+      const id = await createAnimal(animal)
+      fixtures.push({ id, ...animal, speciesCode: row.species_id ? 'sheep' : null })
+    }
+  })
+
+  async function ids(value) {
+    const res = await request(app)
+      .get(`/api/animals?search=${prefix}&in_milk=${value}`)
+      .set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    return res.body.map((a) => a.id).sort()
+  }
+
+  it('in_milk=1 returns exactly the animals isInMilk() accepts', async () => {
+    const expected = fixtures
+      .filter((f) => isInMilk(f, null, f.speciesCode))
+      .map((f) => f.id)
+      .sort()
+    expect(expected).toHaveLength(4) // 3 cows + 1 ewe
+    expect(await ids(1)).toEqual(expected)
+  })
+
+  it('in_milk=0 returns the rest', async () => {
+    const expected = fixtures
+      .filter((f) => !isInMilk(f, null, f.speciesCode))
+      .map((f) => f.id)
+      .sort()
+    expect(await ids(0)).toEqual(expected)
+  })
+
+  it('rejects an invalid in_milk value', async () => {
+    const res = await request(app)
+      .get('/api/animals?in_milk=yes')
+      .set('Authorization', adminToken())
+    expect(res.status).toBe(400)
+  })
+})

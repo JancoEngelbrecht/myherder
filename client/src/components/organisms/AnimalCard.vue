@@ -11,9 +11,10 @@
     <div class="animal-info">
       <div class="animal-top">
         <span class="animal-tag mono">{{ animal.tag_number }}</span>
-        <span class="badge" :class="`badge-${animal.status}`">
-          {{ t(`status.${animal.status}`) }}
+        <span class="badge" :class="`badge-${status.badge}`">
+          {{ t(status.labelKey) }}
         </span>
+        <span v-if="status.milkChip" class="badge badge-milking">{{ t('status.milking') }}</span>
         <span v-if="lifePhase" class="badge" :class="`badge-phase-${lifePhase}`">
           {{ t(`lifePhase.${lifePhase}`) }}
         </span>
@@ -46,12 +47,15 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { computeLifePhase } from '../../stores/animals'
+import { displayStatus } from '../../utils/inMilk'
+import { useFeatureFlagsStore } from '../../stores/featureFlags'
 import { useBreedTypesStore } from '../../stores/breedTypes'
 import { useSpeciesTerms } from '../../composables/useSpeciesTerms'
 import AppIcon from '../atoms/AppIcon.vue'
 
 const { t } = useI18n()
 const breedTypesStore = useBreedTypesStore()
+const featureFlagsStore = useFeatureFlagsStore()
 const { icon: speciesIcon, lifePhasesConfig } = useSpeciesTerms()
 
 const props = defineProps({
@@ -74,6 +78,11 @@ const lifePhase = computed(() => {
   const bt = props.animal.breed_type_id ? breedTypesStore.getById(props.animal.breed_type_id) : null
   return computeLifePhase(props.animal, bt, lifePhasesConfig.value)
 })
+
+// "Melk" badge for an animal in milk (only on farms that record milk)
+const status = computed(() =>
+  displayStatus(props.animal, lifePhase.value, featureFlagsStore.flags.milkRecording)
+)
 </script>
 
 <style scoped>

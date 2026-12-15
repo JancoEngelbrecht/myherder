@@ -205,10 +205,40 @@ describe('AnimalListView', () => {
     const wrapper = mount(AnimalListView, { global: { stubs } })
     await flushPromises()
 
-    // 7 status filter chips: all, active, dry, pregnant, sick, sold, dead
+    // 8 status filter chips: all, milking, active, dry, pregnant, sick, sold, dead
     const chipSections = wrapper.findAll('.filter-chips-wrap')
     const statusChips = chipSections[0].findAll('.chip')
-    expect(statusChips).toHaveLength(7)
+    expect(statusChips).toHaveLength(8)
+  })
+
+  it('the Melk chip asks the API for animals in milk, not a status', async () => {
+    setAdmin()
+    const animalsStore = useAnimalsStore()
+    const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+    const wrapper = mount(AnimalListView, { global: { stubs } })
+    await flushPromises()
+
+    const chips = wrapper.findAll('.filter-chips-wrap')[0].findAll('.chip')
+    expect(chips[1].text()).toBe('animals.filterMilking')
+    await chips[1].trigger('click')
+
+    const params = fetchAll.mock.calls.at(-1)[0]
+    expect(params.in_milk).toBe(1)
+    expect(params).not.toHaveProperty('status')
+  })
+
+  it('hides the Melk chip when the farm does not record milk', async () => {
+    setAdmin()
+    const { useFeatureFlagsStore } = await import('../stores/featureFlags')
+    useFeatureFlagsStore().flags.milkRecording = false
+    const animalsStore = useAnimalsStore()
+    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+    const wrapper = mount(AnimalListView, { global: { stubs } })
+    await flushPromises()
+
+    const chips = wrapper.findAll('.filter-chips-wrap')[0].findAll('.chip')
+    expect(chips).toHaveLength(7)
+    expect(chips.map((c) => c.text())).not.toContain('animals.filterMilking')
   })
 
   it('shows herd setup CTA in empty state for admin with no active filters', async () => {

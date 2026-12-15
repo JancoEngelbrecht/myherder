@@ -120,6 +120,23 @@ describe('GET /api/analytics/daily-kpis', () => {
     expect(typeof res.body.active_health_issues).toBe('number')
     expect(typeof res.body.breeding_actions_due).toBe('number')
   })
+
+  it('cows_expected counts only animals in milk (calved, not dry)', async () => {
+    const get = async () =>
+      (await request(app).get('/api/analytics/daily-kpis').set('Authorization', adminToken())).body
+        .cows_expected
+    const before = await get()
+    const ids = [
+      await createAnimal({ life_phase_override: 'cow' }), // expected
+      await createAnimal({ life_phase_override: 'cow', status: 'sick' }), // expected
+      await createAnimal({ life_phase_override: 'cow', status: 'dry' }),
+      await createAnimal({ dob: '2022-01-01' }), // heifer, never calved
+      await createAnimal({ life_phase_override: 'cow', status: 'dead' }),
+    ]
+    const after = await get()
+    await db('animals').whereIn('id', ids).del()
+    expect(after - before).toBe(2)
+  })
 })
 
 // ─── GET /api/analytics/herd-summary ──────────────────────────────────────────
@@ -182,23 +199,35 @@ describe('GET /api/analytics/herd-summary', () => {
     expect(typeof res.body.replacement_rate).toBe('number')
   })
 
-  it('counts heifers via life_phase_override', async () => {
-    // heifer_count uses SUM(CASE WHEN life_phase_override = 'heifer' ...)
-    const heiferId = await createAnimal({
-      sex: 'female',
-      status: 'active',
-      life_phase_override: 'heifer',
-    })
-    const nonHeiferId = await createAnimal({ sex: 'female', status: 'active' })
+  it('milking = calved cows and ewes in milk; heifers count by age (Phase 20B)', async () => {
+    const get = async () =>
+      (await request(app).get('/api/analytics/herd-summary').set('Authorization', adminToken()))
+        .body
+    const dob = (m) =>
+      new Date(Date.now() - m * 30.44 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const sheep = await db('species').where({ code: 'sheep' }).first()
+    const before = await get()
 
-    const res = await request(app)
-      .get('/api/analytics/herd-summary')
-      .set('Authorization', adminToken())
+    const ids = [
+      await createAnimal({ dob: dob(40), life_phase_override: 'cow' }), // milking
+      await createAnimal({ dob: dob(40), life_phase_override: 'cow', status: 'pregnant' }), // milking
+      await createAnimal({ dob: dob(14), life_phase_override: 'cow', status: 'sick' }), // milking
+      await createAnimal({ dob: dob(40), life_phase_override: 'cow', status: 'dry' }), // dry
+      await createAnimal({ dob: dob(30) }), // heifer by age, never calved
+      await createAnimal({ dob: dob(20), status: 'pregnant' }), // bred heifer
+      await createAnimal({ life_phase_override: 'heifer' }), // heifer set by hand
+      await createAnimal({ dob: dob(3) }), // calf
+      await createAnimal({ dob: dob(30), status: 'sold' }), // sold heifer: not counted
+      await createAnimal({ dob: dob(30), sex: 'male' }), // bull
+      await createAnimal({ dob: dob(20), species_id: sheep.id }), // ewe: milking
+    ]
+    const after = await get()
+    await db('animals').whereIn('id', ids).del()
 
-    expect(res.body.heifer_count).toBeGreaterThanOrEqual(1)
-    expect(res.body.heifer_count).toBeLessThan(res.body.females)
-    // Clean up
-    await db('animals').whereIn('id', [heiferId, nonHeiferId]).del()
+    expect(after.milking_count - before.milking_count).toBe(4)
+    expect(after.heifer_count - before.heifer_count).toBe(3)
+    expect(after.dry_count - before.dry_count).toBe(1)
+    expect(after.females - before.females).toBe(10)
   })
 
   it('excludes sold/dead from heifer count', async () => {

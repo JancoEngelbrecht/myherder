@@ -19,6 +19,7 @@ const {
   validateQuery,
 } = require('../helpers/constants')
 const { isMySQL } = require('./analytics/helpers')
+const { lifePhaseSql, inMilkSql } = require('../helpers/inMilk')
 
 const router = express.Router()
 router.use(auth)
@@ -44,6 +45,7 @@ const animalQuerySchema = Joi.object({
   species_id: Joi.string().uuid(),
   birth_event_id: Joi.string().uuid(),
   pregnant: Joi.string().valid('0', '1', 'true', 'false'),
+  in_milk: Joi.string().valid('0', '1', 'true', 'false'),
   dim_min: Joi.number().integer().min(0),
   dim_max: Joi.number().integer().min(0),
   calving_after: Joi.string().pattern(ISO_DATE_RE),
@@ -57,40 +59,6 @@ const animalQuerySchema = Joi.object({
 })
 
 // ── Routes ──────────────────────────────────────────────────────
-
-// ── Life-phase SQL CASE expression ───
-// Mirrors computeLifePhase() (server/helpers/lifePhase.ts) using breed-specific thresholds.
-// Female cattle are calf → heifer by age; only life_phase_override = 'cow' (set by a
-// calving, or by hand) makes a cow.
-// Species-aware: uses lamb/ewe/ram for sheep, calf/heifer/cow/young_bull/bull for cattle
-// Portable: uses DATEDIFF on MySQL, julianday on SQLite
-function lifePhaseSql() {
-  const ageMonths = isMySQL()
-    ? 'DATEDIFF(NOW(), c.dob) / 30.44'
-    : "(julianday('now') - julianday(c.dob)) / 30.44"
-  return `CASE
-    WHEN c.life_phase_override IS NOT NULL THEN c.life_phase_override
-    WHEN sp.code = 'sheep' THEN CASE
-      WHEN c.dob IS NULL AND c.sex = 'male' THEN 'ram'
-      WHEN c.dob IS NULL THEN 'ewe'
-      WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'lamb'
-      WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.young_bull_min_months, 12) THEN 'ram'
-      WHEN c.sex = 'male' THEN 'ram'
-      WHEN ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'lamb'
-      WHEN ${ageMonths} < COALESCE(bt.heifer_min_months, 12) THEN 'ewe'
-      ELSE 'ewe'
-    END
-    ELSE CASE
-      WHEN c.dob IS NULL AND c.sex = 'male' THEN 'bull'
-      WHEN c.dob IS NULL THEN 'heifer'
-      WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'calf'
-      WHEN c.sex = 'male' AND ${ageMonths} < COALESCE(bt.young_bull_min_months, 15) THEN 'young_bull'
-      WHEN c.sex = 'male' THEN 'bull'
-      WHEN ${ageMonths} < COALESCE(bt.calf_max_months, 6) THEN 'calf'
-      ELSE 'heifer'
-    END
-  END`
-}
 
 // ── Last calving date subquery (plain string) ───
 const LAST_CALVING_SQL = `(
@@ -146,6 +114,12 @@ router.get('/', authorize('can_manage_animals'), async (req, res, next) => {
     // Life phase filter (SQL-computed from dob/sex/breed thresholds)
     if (q.life_phase) {
       query.whereRaw(`(${lifePhaseSql()}) = ?`, [q.life_phase])
+    }
+
+    // In milk ("Melk"): calved cows / ewes that are not dry, sold or dead
+    if (q.in_milk !== undefined) {
+      if (q.in_milk === 'true' || q.in_milk === '1') query.whereRaw(inMilkSql())
+      else query.whereRaw(`NOT ${inMilkSql()}`)
     }
 
     // Pregnant filter (uses animal.status which is updated by breeding events)

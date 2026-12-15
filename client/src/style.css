@@ -47,6 +47,8 @@
   --badge-dry-text: #92400e;
   --badge-pregnant-bg: #ede9fe;
   --badge-pregnant-text: #5b21b6;
+  --badge-milking-bg: #e0f2fe;
+  --badge-milking-text: #075985;
   --badge-dead-bg: #f3f4f6;
   --badge-dead-text: #374151;
   --badge-sold-bg: var(--border);
@@ -503,6 +505,12 @@ textarea:focus-visible,
 .badge-pregnant {
   background: var(--badge-pregnant-bg);
   color: var(--badge-pregnant-text);
+}
+
+/* "Melk": an animal in milk (derived, not a stored status) */
+.badge-milking {
+  background: var(--badge-milking-bg);
+  color: var(--badge-milking-text);
 }
 
 .badge-sick {

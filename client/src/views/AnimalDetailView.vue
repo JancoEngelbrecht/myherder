@@ -30,8 +30,11 @@
             <div class="animal-hero-tag mono">{{ animal.tag_number }}</div>
             <div v-if="animal.name" class="animal-hero-name">{{ animal.name }}</div>
             <div class="hero-badges">
-              <span class="badge" :class="`badge-${animal.status}`">
-                {{ t(`status.${animal.status}`) }}
+              <span class="badge" :class="`badge-${heroStatus.badge}`">
+                {{ t(heroStatus.labelKey) }}
+              </span>
+              <span v-if="heroStatus.milkChip" class="badge badge-milking">
+                {{ t('status.milking') }}
               </span>
               <span v-if="lifePhase" class="badge" :class="`badge-phase-${lifePhase}`">
                 {{ t(`lifePhase.${lifePhase}`) }}
@@ -374,6 +377,7 @@ import { useFeatureFlagsStore } from '../stores/featureFlags'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 import { getEventType } from '../config/breedingEventTypes'
 import { formatDate, formatDateTime } from '../utils/format'
+import { displayStatus } from '../utils/inMilk'
 import api from '../services/api'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
@@ -404,6 +408,13 @@ const lifePhase = computed(() => {
   const bt = animal.value.breed_type_id ? breedTypesStore.getById(animal.value.breed_type_id) : null
   return computeLifePhase(animal.value, bt, lifePhasesConfig.value)
 })
+
+// "Melk" badge for an animal in milk (only on farms that record milk)
+const heroStatus = computed(() =>
+  animal.value
+    ? displayStatus(animal.value, lifePhase.value, flags.value.milkRecording)
+    : { labelKey: '', badge: '', milkChip: false }
+)
 const showDeleteDialog = ref(false)
 const deleting = ref(false)
 const latestReproEvent = ref(null)

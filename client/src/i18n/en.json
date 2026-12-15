@@ -62,6 +62,7 @@
     "searchPlaceholder": "Search by name or tag...",
     "filterAll": "All",
     "filterActive": "Active",
+    "filterMilking": "Milking",
     "filterDry": "Dry",
     "filterPregnant": "Pregnant",
     "filterSick": "Sick",
@@ -295,6 +296,7 @@
   },
   "status": {
     "active": "Active",
+    "milking": "Milking",
     "dry": "Dry",
     "pregnant": "Pregnant",
     "sick": "Sick",

@@ -131,3 +131,42 @@ describe('life phase: client copy matches server', () => {
     }
   })
 })
+
+describe('in milk: client copy matches server', () => {
+  const { isInMilk: serverInMilk, MILKING_PHASES, IN_MILK_STATUSES } = require('../helpers/inMilk')
+  const {
+    isInMilk: clientInMilk,
+    MILKING_PHASES: clientPhases,
+    IN_MILK_STATUSES: clientStatuses,
+  } = require('../../client/src/utils/inMilk')
+
+  it('uses the same phases and statuses', () => {
+    expect([...clientPhases].sort()).toEqual([...MILKING_PHASES].sort())
+    expect([...clientStatuses].sort()).toEqual([...IN_MILK_STATUSES].sort())
+  })
+
+  const statuses = ['active', 'pregnant', 'sick', 'dry', 'sold', 'dead']
+  const animals = [
+    { sex: 'female', life_phase_override: 'cow' },
+    { sex: 'female', dob: '2020-01-01' }, // uncalved heifer
+    { sex: 'female', life_phase_override: 'calf' },
+    { sex: 'male', dob: '2020-01-01' },
+  ]
+  const cases = statuses.flatMap((status) => animals.map((a) => ({ ...a, status })))
+
+  it.each(cases)('%o', (animal) => {
+    expect(clientInMilk(animal)).toBe(serverInMilk(animal))
+  })
+
+  it('sheep: an adult ewe is in milk on both sides', () => {
+    const ewe = { sex: 'female', dob: '2024-01-01', status: 'active' }
+    const SHEEP = {
+      female: [
+        { code: 'lamb', maxMonths: 6 },
+        { code: 'ewe', minMonths: 6 },
+      ],
+    }
+    expect(serverInMilk(ewe, null, 'sheep')).toBe(true)
+    expect(clientInMilk(ewe, null, SHEEP)).toBe(true)
+  })
+})

@@ -15,7 +15,7 @@
       <!-- Status filter chips -->
       <div class="filter-chips filter-chips-wrap">
         <button
-          v-for="f in filters"
+          v-for="f in statusFilters"
           :key="f.value"
           class="chip"
           :class="{ active: activeFilter === f.value }"
@@ -328,6 +328,19 @@ const filters = [
   { value: 'dead', labelKey: 'animals.filterDead' },
 ]
 
+// "Melk" = in milk (calved, not dry; GET ?in_milk=1), not a stored status.
+// Shown only on farms that record milk.
+const MILKING_FILTER = 'milking'
+const statusFilters = computed(() =>
+  featureFlagsStore.flags.milkRecording
+    ? [
+        filters[0],
+        { value: MILKING_FILTER, labelKey: 'animals.filterMilking' },
+        ...filters.slice(1),
+      ]
+    : filters
+)
+
 // Life phase filter chips — built dynamically from species config
 const lifePhaseFilters = computed(() => {
   const filters = [{ value: '', labelKey: 'animals.filterAllPhases' }]
@@ -397,7 +410,8 @@ const hasActiveFilters = computed(
 function loadAnimals() {
   const params: Record<string, unknown> = { page: page.value, limit: limit.value }
   if (searchQuery.value) params.search = searchQuery.value
-  if (activeFilter.value) params.status = activeFilter.value
+  if (activeFilter.value === MILKING_FILTER) params.in_milk = 1
+  else if (activeFilter.value) params.status = activeFilter.value
   if (sexFilter.value) params.sex = sexFilter.value
   if (breedFilter.value) params.breed_type_id = breedFilter.value
   if (lifePhaseFilter.value) params.life_phase = lifePhaseFilter.value

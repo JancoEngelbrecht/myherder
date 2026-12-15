@@ -1,6 +1,16 @@
 const express = require('express')
 const db = require('../../config/database')
 const { round2, localDate } = require('./helpers')
+const { inMilkSql, lifePhaseSql } = require('../../helpers/inMilk')
+
+/** Live animals of the farm, joined the way lifePhaseSql()/inMilkSql() need. */
+function animalsWithPhase(farmId: string) {
+  return db('animals as c')
+    .leftJoin('breed_types as bt', 'c.breed_type_id', 'bt.id')
+    .leftJoin('species as sp', 'c.species_id', 'sp.id')
+    .where('c.farm_id', farmId)
+    .whereNull('c.deleted_at')
+}
 
 const router = express.Router()
 
@@ -30,13 +40,8 @@ router.get('/daily-kpis', async (req, res, next) => {
         .where('recording_date', today)
         .countDistinct('animal_id as count')
         .first(),
-      db('animals')
-        .where('farm_id', farmId)
-        .whereNull('deleted_at')
-        .where('sex', 'female')
-        .whereIn('status', ['active', 'pregnant'])
-        .count('* as count')
-        .first(),
+      // Expected at milking: every animal in milk (calved cows / ewes, not dry)
+      animalsWithPhase(farmId).whereRaw(inMilkSql()).count('* as count').first(),
       db('health_issues')
         .where('farm_id', farmId)
         .whereIn('status', ['open', 'treating'])
@@ -81,21 +86,19 @@ router.get('/herd-summary', async (req, res, next) => {
     const farmId = req.farmId
     // Run aggregation and status breakdown in parallel
     const [[summary], statusRows] = await Promise.all([
-      db('animals')
-        .where('farm_id', farmId)
-        .whereNull('deleted_at')
-        .select(
-          db.raw('COUNT(*) as total'),
-          db.raw("SUM(CASE WHEN sex = 'male' THEN 1 ELSE 0 END) as males"),
-          db.raw("SUM(CASE WHEN sex = 'female' THEN 1 ELSE 0 END) as females"),
-          db.raw("SUM(CASE WHEN sex = 'female' AND status = 'dry' THEN 1 ELSE 0 END) as dry_count"),
-          db.raw(
-            "SUM(CASE WHEN sex = 'female' AND status IN ('active','pregnant','sick') THEN 1 ELSE 0 END) as milking_count"
-          ),
-          db.raw(
-            "SUM(CASE WHEN life_phase_override IN ('heifer', 'ewe') THEN 1 ELSE 0 END) as heifer_count"
-          )
+      animalsWithPhase(farmId).select(
+        db.raw('COUNT(*) as total'),
+        db.raw("SUM(CASE WHEN c.sex = 'male' THEN 1 ELSE 0 END) as males"),
+        db.raw("SUM(CASE WHEN c.sex = 'female' THEN 1 ELSE 0 END) as females"),
+        db.raw(
+          "SUM(CASE WHEN c.sex = 'female' AND c.status = 'dry' THEN 1 ELSE 0 END) as dry_count"
         ),
+        db.raw(`SUM(CASE WHEN ${inMilkSql()} THEN 1 ELSE 0 END) as milking_count`),
+        // Replacements: live uncalved females past calf age (age-based or set by hand)
+        db.raw(
+          `SUM(CASE WHEN c.sex = 'female' AND c.status NOT IN ('sold', 'dead') AND (${lifePhaseSql()}) = 'heifer' THEN 1 ELSE 0 END) as heifer_count`
+        )
+      ),
       db('animals')
         .where('farm_id', farmId)
         .whereNull('deleted_at')
