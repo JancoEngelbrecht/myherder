@@ -2,6 +2,20 @@
 // Names are resolved via i18n key `breeding.eventTypes.<code>`.
 // `species` array defines which species use this event type (null = all species).
 // `icon` maps to an AppIcon name (semantic, from iconMap.ts). Keep `emoji` for backward compat.
+/**
+ * Animal status after an event. Mirrors STATUS_TRANSITIONS in
+ * server/helpers/breedingSchemas.ts (server/tests/clientParity.test.ts keeps
+ * them equal); the client applies it to the cached animal straight away.
+ */
+export const STATUS_TRANSITIONS: Readonly<Record<string, string>> = {
+  preg_check_positive: 'pregnant',
+  calving: 'active',
+  lambing: 'active',
+  preg_check_negative: 'active',
+  abortion: 'active',
+  dry_off: 'dry',
+}
+
 export const BREEDING_EVENT_TYPES = [
   { code: 'heat_observed', emoji: '🔥', icon: 'flame', sort: 0, species: null },
   { code: 'ai_insemination', emoji: '🧬', icon: 'syringe', sort: 1, species: null },

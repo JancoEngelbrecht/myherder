@@ -101,6 +101,7 @@ import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
+import { useBreedTypesStore } from '../stores/breedTypes'
 import { isInMilkPhase } from '../utils/inMilk'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
@@ -145,9 +146,17 @@ const isToday = computed(() => selectedDate.value === today)
 // the same rule as the Melk badge and the dashboard's cows_expected.
 
 const speciesStore = useSpeciesStore()
+const breedTypesStore = useBreedTypesStore()
 const qualifyingCows = computed(() =>
   animalsStore.animals.filter((c) =>
-    isInMilkPhase(c, computeLifePhase(c, null, speciesStore.lifePhasesFor(c)))
+    isInMilkPhase(
+      c,
+      computeLifePhase(
+        c,
+        c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
+        speciesStore.lifePhasesFor(c)
+      )
+    )
   )
 )
 

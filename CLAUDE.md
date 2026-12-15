@@ -74,7 +74,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `POST /api/animals/batch` — body `{ defaults: { sex, status, breed_type_id?, life_phase_override? }, tags: [...] }` (`life_phase_override: 'cow'` adds an existing herd as cows); max 500 per batch; rejects duplicates within batch (400) or existing in farm (409); requires `can_manage_animals`
 - `POST /api/animals/batch-delete` — body `{ ids: [uuid] }`; max 500; admin only; soft-delete; all-or-nothing
 - Animal date field is `dob`, not `date_of_birth`
-- `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }` — `milking_count` = animals in milk (see Life phase below); `heifer_count` = live females in the heifer phase (age-based or set by hand)
+- `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }` — `milking_count` = animals in milk (see Life phase below); `heifer_count` = live females in the heifer phase (age-based or set by hand); cattle only, so 0 on sheep farms (ewes are `ewe` from lamb age), and `replacement_rate` with it
 - `GET /api/analytics/unhealthiest?from&to` — top 10 cows by issue count; returns `[{ id, tag_number, name, sex, issue_count }]`
 - `GET /api/analytics/milk-trends?from&to` — monthly milk totals (default last 12 months); returns `{ months: [{ month, total_litres, record_count, avg_per_cow }] }`
 - `GET /api/analytics/top-producers?from&to` — top 10 cows by avg daily litres (min 3 recording days); returns `[{ id, tag_number, name, total_litres, days_recorded, avg_daily_litres }]`

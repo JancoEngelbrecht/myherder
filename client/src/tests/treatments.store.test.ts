@@ -248,6 +248,18 @@ describe('useTreatmentsStore', () => {
       expect(result.withdrawal_end_milk).toBe('2026-02-23T08:00:00.000Z')
     })
 
+    it('a ewe gets milk withdrawal even before the species list has loaded', async () => {
+      const { useAuthStore } = await import('../stores/auth')
+      useAuthStore().user = { id: 'u1', species_code: 'sheep' }
+      const result = await offlineCreate({
+        id: 'ewe-2',
+        sex: 'female',
+        dob: '2023-01-01',
+        species_id: 'sp-not-loaded',
+      })
+      expect(result.withdrawal_end_milk).toBe('2026-02-23T08:00:00.000Z')
+    })
+
     it('an uncalved adult heifer gets none', async () => {
       const result = await offlineCreate({ id: 'h-1', sex: 'female', dob: '2023-01-01' })
       expect(result.withdrawal_end_milk).toBeNull()

@@ -51,6 +51,19 @@ const CATTLE_FALLBACK = {
   },
 }
 
+// Sheep life phases (migration 035), used when a sheep farm's species rows
+// haven't loaded (offline first start), so ewes never fall back to cattle phases
+const SHEEP_LIFE_PHASES = {
+  female: [
+    { code: 'lamb', maxMonths: 6 },
+    { code: 'ewe', minMonths: 6 },
+  ],
+  male: [
+    { code: 'lamb', maxMonths: 6 },
+    { code: 'ram', minMonths: 6 },
+  ],
+}
+
 export const useSpeciesStore = defineStore('species', () => {
   const all = ref<any[]>([])
   const loading = ref(false)
@@ -127,7 +140,21 @@ export const useSpeciesStore = defineStore('species', () => {
    */
   function lifePhasesFor(animal: any): any {
     const own = animal?.species_id ? all.value.find((s) => s.id === animal.species_id) : null
-    return (own ?? farmSpecies.value)?.config?.life_phases ?? null
+    if (own?.config?.life_phases) return own.config.life_phases
+    const code = speciesCodeFor(animal)
+    const loaded = code ? all.value.find((s) => s.code === code) : null
+    if (loaded?.config?.life_phases) return loaded.config.life_phases
+    return code === 'sheep' ? SHEEP_LIFE_PHASES : CATTLE_FALLBACK.config.life_phases
+  }
+
+  /**
+   * Species code of one animal: its own species row when loaded, else the farm's
+   * species from the login (works offline before the species list loads).
+   * Never guesses cattle for an unknown species. null = not known.
+   */
+  function speciesCodeFor(animal: any): string | null {
+    const own = animal?.species_id ? all.value.find((s) => s.id === animal.species_id) : null
+    return own?.code ?? useAuthStore().user?.species_code ?? null
   }
 
   /** Valid event types for the farm's species */
@@ -152,6 +179,7 @@ export const useSpeciesStore = defineStore('species', () => {
     getByCode,
     farmSpecies,
     lifePhasesFor,
+    speciesCodeFor,
     getTerminology,
     getLifePhases,
     getEventTypes,

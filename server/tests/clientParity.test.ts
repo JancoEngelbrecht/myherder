@@ -170,3 +170,11 @@ describe('in milk: client copy matches server', () => {
     expect(clientInMilk(ewe, null, SHEEP)).toBe(true)
   })
 })
+
+describe('breeding status transitions: client copy matches server', () => {
+  it('maps every event type to the same status', () => {
+    const { STATUS_TRANSITIONS: server } = require('../helpers/breedingSchemas')
+    const { STATUS_TRANSITIONS: client } = require('../../client/src/config/breedingEventTypes')
+    expect(client).toEqual(server)
+  })
+})

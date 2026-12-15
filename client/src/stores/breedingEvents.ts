@@ -7,6 +7,7 @@ import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
+import { STATUS_TRANSITIONS } from '../config/breedingEventTypes'
 
 /** Keep only the latest event per animal, sorted by the given date field */
 function latestPerCow(arr: any[], field: string): any[] {
@@ -119,23 +120,29 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     const event = queued ? { ...body, created_at: now, updated_at: now } : result
     await db.breedingEvents.put(event)
     events.value.unshift(event)
-    if (event.event_type === 'calving') await applyCalvingLocally(event.animal_id)
+    await applyEventLocally(event.animal_id, event.event_type)
     if (!queued) fetchUpcoming().catch(() => {})
     return event
   }
 
   /**
-   * The server makes a calved cow active and sets her phase to cow (Phase 20B).
-   * Mirror that on the cached animal so the milk list and Melk badge are right
-   * before the next sync. updated_at stays the server's (the clash base).
+   * Mirror the server's side effects on the cached animal, so the milk list and
+   * Melk badge are right before the next sync: the status transition
+   * (STATUS_TRANSITIONS), and a calving makes a cattle female a cow (Phase 20B).
+   * updated_at stays the server's (the clash base). A change the server later
+   * rejects stays in the Sync panel's failed list; the next full pull corrects it.
    */
-  async function applyCalvingLocally(animalId: string) {
+  async function applyEventLocally(animalId: string, eventType: string) {
+    const status = STATUS_TRANSITIONS[eventType]
+    if (!status) return
     try {
       const animal = await db.animals.get(animalId)
       if (!animal || animal.sex !== 'female') return
-      const code = animal.species_id ? useSpeciesStore().getById(animal.species_id)?.code : null
-      if (code && code !== 'cattle') return
-      const updated = { ...animal, status: 'active', life_phase_override: 'cow' }
+      const changes: Record<string, string> = { status }
+      // Like the server: cattle, or no species recorded. Unknown species: leave it.
+      const code = animal.species_id ? useSpeciesStore().speciesCodeFor(animal) : 'cattle'
+      if (eventType === 'calving' && code === 'cattle') changes.life_phase_override = 'cow'
+      const updated = { ...animal, ...changes }
       await db.animals.put(updated)
       const animalsStore = useAnimalsStore()
       const idx = animalsStore.animals.findIndex((a: any) => a.id === animalId)
@@ -167,8 +174,8 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     })
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
-    if (patch.event_type === 'calving' && existing?.event_type !== 'calving') {
-      await applyCalvingLocally(event.animal_id)
+    if (patch.event_type && patch.event_type !== existing?.event_type) {
+      await applyEventLocally(event.animal_id, patch.event_type)
     }
     if (!queued) fetchUpcoming().catch(() => {})
     return event

@@ -5,6 +5,7 @@ import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
 import { useAnimalsStore } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
+import { useAuthStore } from '../stores/auth'
 
 const api = _api as unknown as MockedApi
 
@@ -316,14 +317,15 @@ describe('useBreedingEventsStore', () => {
       })
     })
 
-    it('a calving leaves a sheep (and a male) alone', async () => {
+    it('a calving never makes a sheep a cow, and leaves a male alone', async () => {
       api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'calving' } })
       api.get.mockResolvedValue({
         data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
       })
       useSpeciesStore().all = [{ id: 'sp-sheep', code: 'sheep', config: {} }]
+      const ewe = { id: 'cow-1', sex: 'female', species_id: 'sp-sheep', status: 'pregnant' }
       ;(db.animals.get as any)
-        .mockResolvedValueOnce({ id: 'cow-1', sex: 'female', species_id: 'sp-sheep' })
+        .mockResolvedValueOnce(ewe)
         .mockResolvedValueOnce({ id: 'cow-1', sex: 'male' })
       ;(db.animals.put as any).mockClear()
 
@@ -339,7 +341,59 @@ describe('useBreedingEventsStore', () => {
         event_date: '2026-02-02',
       })
 
-      expect(db.animals.put).not.toHaveBeenCalled()
+      // Status follows the server's transition; no cow phase for a sheep
+      expect(db.animals.put).toHaveBeenCalledTimes(1)
+      expect(db.animals.put).toHaveBeenCalledWith({ ...ewe, status: 'active' })
+    })
+
+    it('species list not loaded on a sheep farm: still no cow phase', async () => {
+      api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'calving' } })
+      api.get.mockResolvedValue({
+        data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
+      })
+      useAuthStore().user = { id: 'u1', species_code: 'sheep' }
+      const ewe = { id: 'cow-1', sex: 'female', species_id: 'sp-unloaded', status: 'active' }
+      ;(db.animals.get as any).mockResolvedValueOnce(ewe)
+      ;(db.animals.put as any).mockClear()
+
+      await useBreedingEventsStore().createEvent({
+        animal_id: 'cow-1',
+        event_type: 'calving',
+        event_date: '2026-02-01',
+      })
+
+      expect(db.animals.put).toHaveBeenCalledWith({ ...ewe, status: 'active' })
+    })
+
+    it('an offline dry-off makes the cached cow dry (leaves the milk list)', async () => {
+      api.post.mockRejectedValue(new Error('Network'))
+      const { isOfflineError } = await import('../services/syncManager')
+      ;(isOfflineError as any).mockReturnValue(true)
+      const milking = { id: 'cow-1', sex: 'female', status: 'pregnant', life_phase_override: 'cow' }
+      ;(db.animals.get as any).mockResolvedValueOnce(milking)
+      ;(db.animals.put as any).mockClear()
+
+      await useBreedingEventsStore().createEvent({
+        animal_id: 'cow-1',
+        event_type: 'dry_off',
+        event_date: '2026-02-01',
+      })
+
+      expect(db.animals.put).toHaveBeenCalledWith({ ...milking, status: 'dry' })
+    })
+
+    it('events without a status change leave the cached animal alone', async () => {
+      api.post.mockResolvedValue({ data: EVENT_FIXTURE })
+      api.get.mockResolvedValue({
+        data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
+      })
+      ;(db.animals.get as any).mockClear()
+      await useBreedingEventsStore().createEvent({
+        animal_id: 'cow-1',
+        event_type: 'ai_insemination',
+        event_date: '2026-02-01',
+      })
+      expect(db.animals.get).not.toHaveBeenCalled()
     })
   })
 
