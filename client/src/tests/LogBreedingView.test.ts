@@ -368,4 +368,36 @@ describe('LogBreedingView', () => {
 
     expect((wrapper.vm as any).form.expected_calving).toBe('2026-10-25')
   })
+  describe('Phase 20E: event date sent as UTC', () => {
+    it('create posts the local form time as a UTC instant', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.form.animal_id = 'cow-1'
+      vm.form.event_type = 'heat_observed'
+      vm.form.event_date = '2026-11-17T11:47'
+      api.post.mockResolvedValueOnce({ data: { id: 'be-new', animal_id: 'cow-1' } })
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      const body = api.post.mock.calls[0][1]
+      expect(body.event_date).toBe(new Date(2026, 10, 17, 11, 47).toISOString())
+      // On a SAST (UTC+2) machine that is 09:47Z, not 11:47Z
+      if (new Date(2026, 10, 17).getTimezoneOffset() === -120) {
+        expect(body.event_date).toBe('2026-11-17T09:47:00.000Z')
+      }
+    })
+
+    it('edit saved unchanged posts the same instant it loaded (no drift)', async () => {
+      mockRouteParams = { id: 'be-1' }
+      const wrapper = createWrapper()
+      await flushPromises()
+      api.patch.mockResolvedValueOnce({ data: { id: 'be-1', animal_id: 'cow-1' } })
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      expect(api.patch).toHaveBeenCalled()
+      expect(api.patch.mock.calls[0][1].event_date).toBe('2026-01-15T10:00:00.000Z')
+    })
+  })
 })

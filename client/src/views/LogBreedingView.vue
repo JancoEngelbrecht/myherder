@@ -451,6 +451,12 @@ function skipOffspring() {
   }
 }
 
+// The form holds local wall-clock time; send the instant as UTC ISO (like
+// treatments), or the server reads it in its own timezone and edits drift +2h
+function eventDateIso() {
+  return new Date(form.value.event_date).toISOString()
+}
+
 function validate() {
   const e: Record<string, string> = {}
   if (!editMode.value && !form.value.animal_id) e.animal_id = t('common.required')
@@ -470,7 +476,7 @@ async function submit() {
     if (editMode.value) {
       const payload: Record<string, unknown> = {
         event_type: form.value.event_type,
-        event_date: form.value.event_date,
+        event_date: eventDateIso(),
         semen_id: form.value.semen_id || null,
         inseminator: form.value.inseminator || null,
         sire_id: form.value.sire_id || null,
@@ -495,7 +501,7 @@ async function submit() {
       const payload: Record<string, unknown> = {
         animal_id: form.value.animal_id,
         event_type: form.value.event_type,
-        event_date: form.value.event_date,
+        event_date: eventDateIso(),
         semen_id: form.value.semen_id || null,
         inseminator: form.value.inseminator || null,
         sire_id: form.value.sire_id || null,
