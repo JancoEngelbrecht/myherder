@@ -36,7 +36,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
   // ── Fetch ───────────────────────────────────────────────────────────────────
 
+  // Incremented per fetchSession call: only the latest call may touch the screen state
+  let fetchSeq = 0
+
   async function fetchSession(date: string, session: string) {
+    const seq = ++fetchSeq
+    const isLatest = () => seq === fetchSeq
     // Show loading immediately so the animal list is hidden during flush + fetch
     loading.value = true
     error.value = null
@@ -63,7 +68,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     try {
       const { data } = await api.get('/milk-records', { params: { date, session } })
       // A late answer for a session the user already left must not fill this one
-      if (!isCurrentContext(date, session)) return
+      if (!isLatest()) return
       for (const row of data) {
         records[row.animal_id] = row
         savedIds.add(row.id)
@@ -84,7 +89,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       // the server, so without the server the session is read-only (entries would duplicate)
       const keptFrom = await offlineWindowFrom('milkRecords')
       // The user may have switched session meanwhile — only touch the current one
-      if (!isCurrentContext(date, session)) return
+      if (!isLatest()) return
       for (const row of local) {
         records[row.animal_id] = row
         savedIds.add(row.id)
@@ -97,18 +102,17 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = extractApiError(err)
       }
     } finally {
-      if (isCurrentContext(date, session)) loading.value = false
+      if (isLatest()) loading.value = false
     }
-  }
-
-  function isCurrentContext(date: string, session: string) {
-    return date === currentDate.value && session === currentSession.value
   }
 
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      await cacheServerRows('milkRecords', data).catch((e) =>
+      // Only rows the phone keeps — older ones would be pruned by the next pull
+      const keptFrom = await offlineWindowFrom('milkRecords')
+      const keep = keptFrom ? data.filter((r: any) => (r.recording_date || '') >= keptFrom) : data
+      await cacheServerRows('milkRecords', keep).catch((e) =>
         console.warn('[milk] offline cache failed', e)
       )
       return data

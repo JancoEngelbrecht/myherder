@@ -112,7 +112,7 @@
 
       <!-- Offline: the phone only keeps recent milk history -->
       <p v-if="partialOffline && !loading" class="offline-note">
-        {{ t('milkHistory.offlinePartial', { from: keptFromDate }) }}
+        {{ t('milkHistory.offlinePartial', { from: formatDate(keptFromDate) }) }}
       </p>
 
       <!-- Loading -->
@@ -158,6 +158,7 @@ import db from '../db/indexedDB'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
 import { offlineWindowFrom } from '../services/syncManager'
+import { formatDate } from '../utils/format'
 
 const { t } = useI18n()
 const toast = useToast()

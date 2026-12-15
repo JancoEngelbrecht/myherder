@@ -267,6 +267,31 @@ describe('useMilkRecordsStore', () => {
       expect(store.loading).toBe(false)
     })
 
+    it('an old fetch answering while the next one is still flushing saves is ignored', async () => {
+      const store = useMilkRecordsStore()
+      // Session A loads slowly
+      let answerA: (v: unknown) => void = () => {}
+      api.get.mockReturnValueOnce(new Promise((resolve) => (answerA = resolve)))
+      const fetchA = store.fetchSession('2026-02-21', 'morning')
+      await vi.advanceTimersByTimeAsync(0)
+      // A pending save keeps B in flushPending
+      let finishSave: (v: unknown) => void = () => {}
+      api.post.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)))
+      store.autoSave('cow-9', 5, 'morning', '2026-02-21')
+      api.get.mockResolvedValueOnce({ data: [] })
+      const fetchB = store.fetchSession('2026-02-22', 'morning')
+      await vi.advanceTimersByTimeAsync(0)
+
+      answerA({ data: [{ ...RECORD, recording_date: '2026-02-21' }] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.loading).toBe(true)
+
+      finishSave({ data: { ...RECORD, id: 'saved-9', animal_id: 'cow-9' } })
+      await Promise.all([fetchA, fetchB])
+      expect(store.getRecord('cow-1')).toBeNull()
+      expect(store.loading).toBe(false)
+    })
+
     it('offline, a session inside the kept history still records', async () => {
       const { offlineWindowFrom } = await import('../services/syncManager')
       vi.mocked(offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
