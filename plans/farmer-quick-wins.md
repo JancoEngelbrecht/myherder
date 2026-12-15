@@ -13,9 +13,9 @@
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                               |
-| Current slice | P2-S2                                                                     |
+| Current slice | Release                                                                   |
 | Branch        | `phase-20a`                                                               |
-| Last commit   | `14285b2`                                                                 |
+| Last commit   | `3e31b31`                                                                 |
 | Last updated  | 2026-12-15                                                                |
 | Blockers      | None (Phase 19.5 merged and deployed; run the PLAN.md prerequisite check) |
 
@@ -84,11 +84,11 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 
 ## Part 2 — Add medication while treating
 
-- [x] **Slice 1: Shared medication fields** — _(this commit)_
+- [x] **Slice 1: Shared medication fields** — `3e31b31`
   - Files: `components/molecules/MedicationFormFields.vue` (new), extracted from `admin/MedicationManagement.vue`, which now uses it
   - Verify: MedicationManagement create/edit unchanged (existing tests green)
 
-- [ ] **Slice 2: Quick-add from the treatment form**
+- [x] **Slice 2: Quick-add from the treatment form** — _(this commit)_
   - Layers: UI / store / i18n / tests
   - Files:
     - `components/molecules/MedicationQuickAddDialog.vue` (new): wraps `MedicationFormFields`, save/cancel, uses `medicationsStore`
@@ -125,6 +125,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - **P1-S2 `MilkRecordingView` isn't `v-model`:** milk entries are saved against the session date, so the view only takes complete, valid dates (`@update:model-value` ignores `''`); a half-typed date keeps the previous session and shows the field error. Replaces the old `@change="onDateChange"`.
 - **P1-S2 labels:** each replaced field got an `id` + `<label for>` where it had a visible label, and an `aria-label` in the compact filter rows (`AuditLogView` used `placeholder` for that, which would hide the dd/mm/yyyy hint). `DateInput` passes non-class attributes to its text field (`inheritAttrs: false`); its root class is `date-input-wrap` (MilkRecordingView already had a `.date-input` class, now `.session-date`). Filter widths went 140 → 150px to fit the calendar button.
 - **P2-S1 shared helpers:** `MedicationFormFields.vue` also exports `emptyMedicationForm()`, `toMedicationPayload()` and the `MedicationForm` type (second `<script>` block), so the admin screen and the quick-add dialog send the same body. It binds with `defineModel` and takes an `idPrefix` prop (ids stay `med-name`, `milk-hours`… on the admin screen). Text fields gained `maxlength` matching the Joi limits (name/ingredient 100, unit 20). New test `MedicationFormFields.test.ts`.
+- **P2-S2 wording and placement:** the option reads "New medication…" (`treatments.addNewMedication`), not "+ Add new medication", so it isn't confused with the existing "+ Add medication" row button; the dialog title reuses `medications.addTitle`. The dialog renders **outside** the treatment `<form>` (a nested form would submit the treatment). When "New medication…" is picked, the handler resets the select's DOM value as well as the model, because `v-model` doesn't re-sync a select during its own change event. Covered by tests in `LogTreatmentView.test.ts` (permission, cancel, row targeting + preview, server error, offline queue order) and `MedicationQuickAddDialog.test.ts`.
 
 ## Handoff log
 

@@ -503,7 +503,8 @@
     "withdrawalWarning": "Melkonttrekkingstydperk is van toepassing!",
     "noWithdrawal": "Geen onttrekkingstydperk vir gekose medikasies",
     "milkClear": "Melk vry",
-    "meatClear": "Vleis vry"
+    "meatClear": "Vleis vry",
+    "addNewMedication": "Nuwe medikasie…"
   },
   "withdrawal": {
     "title": "Onttrekkingswaarskuwings",

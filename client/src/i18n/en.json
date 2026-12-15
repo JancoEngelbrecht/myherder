@@ -503,7 +503,8 @@
     "withdrawalWarning": "Milk withdrawal period applies!",
     "noWithdrawal": "No withdrawal period for selected medications",
     "milkClear": "Milk clear",
-    "meatClear": "Meat clear"
+    "meatClear": "Meat clear",
+    "addNewMedication": "New medication…"
   },
   "withdrawal": {
     "title": "Withdrawal Alerts",

@@ -104,6 +104,9 @@ import LogTreatmentView from '../views/LogTreatmentView.vue'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '../stores/auth'
+import db from '../db/indexedDB'
+import * as syncManager from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -314,5 +317,181 @@ describe('LogTreatmentView', () => {
     await flushPromises()
 
     expect((wrapper.vm as any).form.animal_id).toBe('new-animal-456')
+  })
+})
+
+// ── Quick-add medication (Phase 20A) ────────────────────────────────────────
+
+const NEW_MED = {
+  id: 'med-new',
+  name: 'Oxytetracycline',
+  active_ingredient: null,
+  withdrawal_milk_hours: 96,
+  withdrawal_milk_days: 0,
+  withdrawal_meat_hours: 0,
+  withdrawal_meat_days: 28,
+  default_dosage: 20,
+  unit: 'ml',
+  notes: null,
+  is_active: true,
+}
+
+function loginAs(role: string, permissions: string[] = []) {
+  useAuthStore().user = { id: 'user-1', role, permissions } as any
+}
+
+async function chooseAddNew(wrapper, rowIndex = 0) {
+  const select = wrapper.findAll('.med-select')[rowIndex]
+  await select.setValue('__add_new__')
+  await flushPromises()
+  return select
+}
+
+async function fillAndSaveDialog(wrapper) {
+  await wrapper.find('#quick-med-name').setValue(NEW_MED.name)
+  await wrapper.find('#quick-milk-hours').setValue('96')
+  await wrapper.find('#quick-meat-days').setValue('28')
+  await wrapper.find('#quick-med-dosage').setValue('20')
+  await wrapper.find('#quick-med-unit').setValue('ml')
+  await wrapper.find('.dialog form').trigger('submit')
+  await flushPromises()
+}
+
+describe('LogTreatmentView — add medication inline', () => {
+  it('hides "+ New medication" from a worker without can_manage_medications', async () => {
+    loginAs('worker', ['can_log_treatments'])
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const values = wrapper
+      .find('.med-select')
+      .findAll('option')
+      .map((o) => o.attributes('value'))
+    expect(values).not.toContain('__add_new__')
+  })
+
+  it('shows it as the last option for a worker with the permission', async () => {
+    loginAs('worker', ['can_log_treatments', 'can_manage_medications'])
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const options = wrapper.find('.med-select').findAll('option')
+    expect(options[options.length - 1].attributes('value')).toBe('__add_new__')
+    expect(options[options.length - 1].text()).toContain('treatments.addNewMedication')
+  })
+
+  it('opens the dialog and keeps the row on its previous medication', async () => {
+    loginAs('admin')
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const select = wrapper.find('.med-select')
+    await select.setValue('med-1')
+    await select.trigger('change')
+    await chooseAddNew(wrapper)
+
+    expect(wrapper.find('.dialog').exists()).toBe(true)
+    expect((select.element as HTMLSelectElement).value).toBe('med-1')
+  })
+
+  it('cancel closes the dialog and leaves the previous selection', async () => {
+    loginAs('admin')
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const select = wrapper.find('.med-select')
+    await select.setValue('med-2')
+    await select.trigger('change')
+    await chooseAddNew(wrapper)
+    await wrapper.find('.dialog .btn-secondary').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    expect((select.element as HTMLSelectElement).value).toBe('med-2')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('saves the medication, selects it in the row that opened the dialog and updates the preview', async () => {
+    loginAs('admin')
+    api.post.mockImplementation((url, body) =>
+      url === '/medications'
+        ? Promise.resolve({ data: { ...NEW_MED, id: body.id } })
+        : Promise.resolve({ data: {} })
+    )
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    // Two rows; open the dialog from the second
+    await wrapper.find('.btn-add-med').trigger('click')
+    const firstSelect = wrapper.findAll('.med-select')[0]
+    await firstSelect.setValue('med-2')
+    await firstSelect.trigger('change')
+    await chooseAddNew(wrapper, 1)
+    await fillAndSaveDialog(wrapper)
+
+    const [url, body] = api.post.mock.calls[0]
+    expect(url).toBe('/medications')
+    expect(body).toMatchObject({
+      name: NEW_MED.name,
+      withdrawal_milk_hours: 96,
+      withdrawal_meat_days: 28,
+      default_dosage: 20,
+      unit: 'ml',
+    })
+
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    const selects = wrapper.findAll('.med-select')
+    expect((selects[0].element as HTMLSelectElement).value).toBe('med-2')
+    expect((selects[1].element as HTMLSelectElement).value).toBe(body.id)
+    // Default dosage + unit filled from the new medication
+    expect((wrapper.findAll('.dosage-input')[1].element as HTMLInputElement).value).toBe('20')
+    expect(wrapper.findAll('.dosage-unit').some((u) => u.text() === 'ml')).toBe(true)
+    // Withdrawal preview now warns (96h milk, 28d meat)
+    expect(wrapper.find('.withdrawal-preview').classes()).toContain('has-withdrawal')
+  })
+
+  it('shows the server error in the dialog and keeps it open', async () => {
+    loginAs('admin')
+    api.post.mockRejectedValue(new Error('Medication name already exists'))
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await chooseAddNew(wrapper)
+    await fillAndSaveDialog(wrapper)
+
+    expect(wrapper.find('.dialog').exists()).toBe(true)
+    expect(wrapper.find('.dialog .form-error').text()).toContain('Medication name already exists')
+    expect((wrapper.find('.med-select').element as HTMLSelectElement).value).toBe('')
+  })
+
+  it('offline: queues the medication before the treatment that uses it', async () => {
+    loginAs('admin')
+    mockRouteQuery = { animal_id: 'cow-1' }
+    const offline = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+    api.post.mockRejectedValue(offline)
+    vi.mocked(syncManager.isOfflineError).mockReturnValue(true)
+    const mockedDb = db as any
+    mockedDb.medications.bulkGet = vi.fn(async (ids) => ids.map((id) => ({ ...NEW_MED, id })))
+    mockedDb.animals.get = vi.fn().mockResolvedValue(undefined)
+
+    const wrapper = createWrapper()
+    await flushPromises()
+    await chooseAddNew(wrapper)
+    await fillAndSaveDialog(wrapper)
+
+    const enqueue = vi.mocked(syncManager.enqueue)
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    const [medType, medAction, medId] = enqueue.mock.calls[0]
+    expect([medType, medAction]).toEqual(['medications', 'create'])
+    expect((wrapper.find('.med-select').element as HTMLSelectElement).value).toBe(medId)
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(enqueue).toHaveBeenCalledTimes(2)
+    const [treatType, treatAction, , treatData] = enqueue.mock.calls[1]
+    expect([treatType, treatAction]).toEqual(['treatments', 'create'])
+    expect((treatData as any).medications[0].medication_id).toBe(medId)
+    vi.mocked(syncManager.isOfflineError).mockReturnValue(false)
   })
 })

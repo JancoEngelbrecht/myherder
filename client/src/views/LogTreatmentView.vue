@@ -24,11 +24,14 @@
                 v-model="item.medication_id"
                 class="form-input med-select"
                 @focus="item._prevMedId = item.medication_id"
-                @change="onMedChange(index, item._prevMedId)"
+                @change="onMedChange(index, item._prevMedId, $event)"
               >
                 <option value="">{{ $t('treatments.selectMedication') }}</option>
                 <option v-for="med in medications" :key="med.id" :value="med.id">
                   {{ med.name }}{{ med.active_ingredient ? ` (${med.active_ingredient})` : '' }}
+                </option>
+                <option v-if="canAddMedication" :value="ADD_NEW_MED">
+                  + {{ $t('treatments.addNewMedication') }}
                 </option>
               </select>
               <div class="dosage-with-unit">
@@ -175,6 +178,13 @@
         </button>
       </form>
     </div>
+
+    <!-- Outside the form: its own <form> must not nest in the treatment form -->
+    <MedicationQuickAddDialog
+      :show="quickAddRow !== null"
+      @saved="onMedicationAdded"
+      @cancel="quickAddRow = null"
+    />
   </div>
 </template>
 
@@ -191,6 +201,8 @@ import { formatDate, formatDateTime } from '../utils/format'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
+import MedicationQuickAddDialog from '../components/molecules/MedicationQuickAddDialog.vue'
+import { useAuthStore } from '../stores/auth'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 
@@ -202,8 +214,14 @@ const medicationsStore = useMedicationsStore()
 const treatmentsStore = useTreatmentsStore()
 const healthIssuesStore = useHealthIssuesStore()
 const issueTypesStore = useIssueTypesStore()
+const authStore = useAuthStore()
 
 const medications = computed(() => medicationsStore.medications)
+
+// "+ New medication" option in each row: opens the quick-add dialog for that row
+const ADD_NEW_MED = '__add_new__'
+const canAddMedication = computed(() => authStore.hasPermission('can_manage_medications'))
+const quickAddRow = ref<number | null>(null)
 
 const prefillAnimalId = (route.query.animal_id || route.query.cow_id || '') as string
 const prefillHealthIssueId = route.query.health_issue_id || ''
@@ -288,8 +306,17 @@ function removeMed(index) {
   form.value.medications.splice(index, 1)
 }
 
-function onMedChange(index, prevMedId) {
+function onMedChange(index, prevMedId, event?: Event) {
   const item = form.value.medications[index]
+  if (item.medication_id === ADD_NEW_MED) {
+    // Keep the row's previous choice until a medication is actually saved.
+    // v-model skips re-syncing a select during its own change event, so reset the DOM too.
+    item.medication_id = prevMedId || ''
+    if (event?.target) (event.target as HTMLSelectElement).value = item.medication_id
+    quickAddRow.value = index
+    return
+  }
+  item._prevMedId = item.medication_id
   const med = medications.value.find((m) => m.id === item.medication_id)
   // Always sync unit from selected medication (clear if none selected)
   item.unit = med?.unit || ''
@@ -309,6 +336,16 @@ function onMedChange(index, prevMedId) {
       item.dosage = String(numeric)
     }
   }
+}
+
+function onMedicationAdded(medication) {
+  const index = quickAddRow.value
+  quickAddRow.value = null
+  if (index === null || !form.value.medications[index]) return
+  const item = form.value.medications[index]
+  const prevMedId = item.medication_id
+  item.medication_id = medication.id
+  onMedChange(index, prevMedId)
 }
 
 async function submit() {
