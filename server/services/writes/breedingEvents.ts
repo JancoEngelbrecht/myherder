@@ -71,54 +71,90 @@ async function assertValidSire(ctx: WriteContext, sireId: string | null | undefi
   if (sire.sex !== 'male') throw new DomainError(400, 'Sire must be a male animal')
 }
 
-/** A female of cattle (or of no recorded species, which the app treats as cattle). */
-async function isCattleFemale(ctx: WriteContext, animalId: string) {
-  const row = await ctx
-    .trx('animals as a')
-    .leftJoin('species as sp', 'a.species_id', 'sp.id')
-    .where('a.id', animalId)
-    .where('a.farm_id', ctx.farmId)
-    .select('a.sex', 'sp.code')
-    .first()
-  return row?.sex === 'female' && (!row.code || row.code === 'cattle')
+const FINAL_STATUSES = ['sold', 'dead']
+
+/**
+ * Is there a status-changing event for this animal dated after this one? Compared
+ * in SQL against the stored row, so both dialects compare like with like.
+ */
+async function hasLaterStatusEvent(ctx: WriteContext, eventId: string, animalId: string) {
+  const later = await ctx
+    .trx(`${table} as later`)
+    .where('later.farm_id', ctx.farmId)
+    .where('later.animal_id', animalId)
+    .whereNot('later.id', eventId)
+    .whereIn('later.event_type', Object.keys(STATUS_TRANSITIONS))
+    .where(
+      'later.event_date',
+      '>',
+      ctx.trx(table).select('event_date').where({ id: eventId }).where('farm_id', ctx.farmId)
+    )
+    .first('later.id')
+  return !!later
 }
 
 /**
- * Side effects of a breeding event on its animal: the status transition, and a
- * calving makes a cattle female a cow (life_phase_override = 'cow'), and an
- * insemination, bull service or positive preg check makes an uncalved one on Auto
- * a heifer ('heifer', so she is no longer a calf by age). Runs in the
- * write transaction for REST and sync push alike. Deleting the calving later does
- * not undo the phase; an admin can change it in the animal form.
+ * Side effects of a breeding event on its animal, in the write transaction for
+ * REST and sync push alike. Client mirror: applyEventLocally in
+ * client/src/stores/breedingEvents.ts — keep the two in step.
+ * - Status (STATUS_TRANSITIONS): only when no later status-changing event exists
+ *   (a backfilled old event never overwrites the current status; same date =
+ *   applies), and never for a sold or dead animal.
+ * - Phase, whatever the date or status: a calving makes a cattle female a cow
+ *   (life_phase_override = 'cow'); an insemination, bull service or positive
+ *   preg check makes an uncalved one on Auto a heifer. Deleting the calving
+ *   later does not undo it; an admin can change it in the animal form.
+ * Any change is audited on the animal.
  */
 async function applyStatusTransition(
   ctx: WriteContext,
+  eventId: string,
   animalId: string,
   eventType: string,
   now: string
 ) {
-  const changes: Record<string, string> = {}
   const status = STATUS_TRANSITIONS[eventType]
-  if (status) changes.status = status
-  if (eventType === 'calving' && (await isCattleFemale(ctx, animalId))) {
+  const heiferEvent = HEIFER_EVENTS.includes(eventType)
+  if (!status && !heiferEvent) return
+  const animal = await ctx
+    .trx('animals as a')
+    .leftJoin('species as sp', 'a.species_id', 'sp.id')
+    .where('a.id', animalId)
+    .where('a.farm_id', ctx.farmId)
+    .select('a.status', 'a.life_phase_override', 'a.sex', 'sp.code as species_code')
+    .first()
+  if (!animal) return
+  // Cattle, or no species recorded (the app treats that as cattle)
+  const cattleFemale =
+    animal.sex === 'female' && (!animal.species_code || animal.species_code === 'cattle')
+
+  const changes: Record<string, string> = {}
+  if (
+    status &&
+    status !== animal.status &&
+    !FINAL_STATUSES.includes(animal.status) &&
+    !(await hasLaterStatusEvent(ctx, eventId, animalId))
+  ) {
+    changes.status = status
+  }
+  if (eventType === 'calving' && cattleFemale && animal.life_phase_override !== 'cow') {
     changes.life_phase_override = 'cow'
+  } else if (heiferEvent && cattleFemale && !animal.life_phase_override) {
+    // Only from Auto: never turns a cow (or a phase set by hand) back into a heifer
+    changes.life_phase_override = 'heifer'
   }
-  if (Object.keys(changes).length) {
-    await ctx
-      .trx('animals')
-      .where({ id: animalId })
-      .where('farm_id', ctx.farmId)
-      .update({ ...changes, updated_at: now })
-  }
-  // Only from Auto: never turns a cow (or a phase set by hand) back into a heifer
-  if (HEIFER_EVENTS.includes(eventType) && (await isCattleFemale(ctx, animalId))) {
-    await ctx
-      .trx('animals')
-      .where({ id: animalId })
-      .where('farm_id', ctx.farmId)
-      .whereNull('life_phase_override')
-      .update({ life_phase_override: 'heifer', updated_at: now })
-  }
+  if (!Object.keys(changes).length) return
+
+  await ctx
+    .trx('animals')
+    .where({ id: animalId })
+    .where('farm_id', ctx.farmId)
+    .update({ ...changes, updated_at: now })
+  const before = { status: animal.status, life_phase_override: animal.life_phase_override }
+  await audit(ctx, 'update', 'animal', animalId, {
+    oldValues: before,
+    newValues: { ...before, ...changes, _breeding_event: { id: eventId, event_type: eventType } },
+  })
 }
 
 export async function create(ctx: WriteContext, input: Record<string, unknown>) {
@@ -180,7 +216,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     updated_at: now,
   }
   await ctx.trx(table).insert(row)
-  await applyStatusTransition(ctx, value.animal_id, value.event_type, now)
+  await applyStatusTransition(ctx, row.id, value.animal_id, value.event_type, now)
   await audit(ctx, 'create', AUDIT_TYPE, row.id, {
     newValues: { ...row, ...noTzMarker(input.event_date) },
   })
@@ -255,7 +291,7 @@ export async function update(
 
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
   if (changes.event_type) {
-    await applyStatusTransition(ctx, existing.animal_id, changes.event_type, now)
+    await applyStatusTransition(ctx, id, existing.animal_id, changes.event_type, now)
   }
   const updated = { ...existing, ...updates }
   await audit(

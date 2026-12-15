@@ -93,7 +93,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: the test file; dry run on production (read-only), show the user
   - Commit: `chore(20E-S2): script to fix breeding times saved +2h`
 
-- [ ] **Slice 3: Editing keeps the preg check's dates** (problem 4)
+- [x] **Slice 3: Editing keeps the preg check's dates** (problem 4) — `66be608`
   - `writes/breedingEvents.ts` `update()`: only apply `calcDates()` when the resulting `event_type` is heat/insemination. For `preg_check_positive`, keep the existing `expected_calving`/`expected_dry_off` unless the patch sets them. For other types, set them to null (as today).
   - Tests (`breedingEvents.test.ts`): edit a positive check's date → expected dates unchanged; edit with a new `expected_calving` → saved; change an insemination to a calving → expected dates null; change an insemination's date → recomputed
   - Verify: `npm test -- --testPathPatterns=breedingEvents`

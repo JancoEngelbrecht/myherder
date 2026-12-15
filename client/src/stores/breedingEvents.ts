@@ -9,6 +9,8 @@ import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
 import { STATUS_TRANSITIONS, HEIFER_EVENTS } from '../config/breedingEventTypes'
 
+const FINAL_STATUSES = ['sold', 'dead']
+
 /** Keep only the latest event per animal, sorted by the given date field */
 function latestPerCow(arr: any[], field: string): any[] {
   const map: Record<string, any> = {}
@@ -120,31 +122,61 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     const event = queued ? { ...body, created_at: now, updated_at: now } : result
     await db.breedingEvents.put(event)
     events.value.unshift(event)
-    await applyEventLocally(event.animal_id, event.event_type)
+    await applyEventLocally(event)
     if (!queued) fetchUpcoming().catch(() => {})
     return event
   }
 
+  /** Is there a cached status-changing event for the animal dated after this one? */
+  async function hasLaterStatusEvent(animalId: string, eventId: string, eventDate: string) {
+    const at = Date.parse(eventDate)
+    const events = await db.breedingEvents.where('animal_id').equals(animalId).toArray()
+    return events.some(
+      (e: any) =>
+        e.id !== eventId && !!STATUS_TRANSITIONS[e.event_type] && Date.parse(e.event_date) > at
+    )
+  }
+
   /**
    * Mirror the server's side effects on the cached animal, so the milk list and
-   * Melk badge are right before the next sync: the status transition
-   * (STATUS_TRANSITIONS), a calving makes a cattle female a cow (Phase 20B), and
-   * an insemination/bull service/positive preg check makes one on Auto a heifer.
+   * Melk badge are right before the next sync. Same rules as applyStatusTransition
+   * in server/services/writes/breedingEvents.ts — keep the two in step:
+   * - the status transition (STATUS_TRANSITIONS), only when no later
+   *   status-changing event is cached (same date = applies) and never for a sold
+   *   or dead animal;
+   * - whatever the date or status: a calving makes a cattle female a cow
+   *   (Phase 20B), an insemination/bull service/positive preg check makes one on
+   *   Auto a heifer.
    * updated_at stays the server's (the clash base). A change the server later
    * rejects stays in the Sync panel's failed list; the next full pull corrects it.
    */
-  async function applyEventLocally(animalId: string, eventType: string) {
+  async function applyEventLocally(event: {
+    id: string
+    animal_id: string
+    event_type: string
+    event_date: string
+  }) {
+    const { id, animal_id: animalId, event_type: eventType, event_date: eventDate } = event
     const status = STATUS_TRANSITIONS[eventType]
     const heiferEvent = HEIFER_EVENTS.includes(eventType)
     if (!status && !heiferEvent) return
     try {
       const animal = await db.animals.get(animalId)
       if (!animal || animal.sex !== 'female') return
-      const changes: Record<string, string> = status ? { status } : {}
+      const changes: Record<string, string> = {}
+      if (
+        status &&
+        status !== animal.status &&
+        !FINAL_STATUSES.includes(animal.status) &&
+        !(await hasLaterStatusEvent(animalId, id, eventDate))
+      ) {
+        changes.status = status
+      }
       // Like the server: cattle, or no species recorded. Unknown species: leave it.
       const code = animal.species_id ? useSpeciesStore().speciesCodeFor(animal) : 'cattle'
-      if (eventType === 'calving' && code === 'cattle') changes.life_phase_override = 'cow'
-      if (heiferEvent && code === 'cattle' && !animal.life_phase_override) {
+      if (eventType === 'calving' && code === 'cattle') {
+        if (animal.life_phase_override !== 'cow') changes.life_phase_override = 'cow'
+      } else if (heiferEvent && code === 'cattle' && !animal.life_phase_override) {
         changes.life_phase_override = 'heifer'
       }
       if (!Object.keys(changes).length) return
@@ -181,7 +213,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
     if (patch.event_type && patch.event_type !== existing?.event_type) {
-      await applyEventLocally(event.animal_id, patch.event_type)
+      await applyEventLocally({ ...event, event_type: patch.event_type })
     }
     if (!queued) fetchUpcoming().catch(() => {})
     return event

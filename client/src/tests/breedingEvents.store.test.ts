@@ -352,7 +352,7 @@ describe('useBreedingEventsStore', () => {
         data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
       })
       useAuthStore().user = { id: 'u1', species_code: 'sheep' }
-      const ewe = { id: 'cow-1', sex: 'female', species_id: 'sp-unloaded', status: 'active' }
+      const ewe = { id: 'cow-1', sex: 'female', species_id: 'sp-unloaded', status: 'pregnant' }
       ;(db.animals.get as any).mockResolvedValueOnce(ewe)
       ;(db.animals.put as any).mockClear()
 
@@ -413,6 +413,87 @@ describe('useBreedingEventsStore', () => {
 
       expect(db.animals.put).toHaveBeenCalledTimes(1)
       expect(db.animals.put).toHaveBeenCalledWith({ ...young, life_phase_override: 'heifer' })
+    })
+  })
+
+  // Phase 20E Slice 4 — same cases as server/tests/breedingBackfill.test.ts
+  describe('status from backfilled events (applyEventLocally)', () => {
+    function cachedEvents(events: any[]) {
+      ;(db.breedingEvents.where as any).mockReturnValue({
+        equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue(events) })),
+      })
+    }
+
+    async function logOffline(animal: any, event_type: string, event_date: string) {
+      api.post.mockRejectedValue(new Error('Network'))
+      const { isOfflineError } = await import('../services/syncManager')
+      ;(isOfflineError as any).mockReturnValue(true)
+      ;(db.animals.get as any).mockResolvedValueOnce(animal)
+      ;(db.animals.put as any).mockClear()
+      await useBreedingEventsStore().createEvent({ animal_id: animal.id, event_type, event_date })
+    }
+
+    it('a backdated calving leaves a pregnant cow pregnant, but makes her a cow', async () => {
+      const cow = { id: 'cow-1', sex: 'female', status: 'pregnant', life_phase_override: null }
+      cachedEvents([
+        {
+          id: 'later',
+          animal_id: 'cow-1',
+          event_type: 'preg_check_positive',
+          event_date: '2026-10-01T08:00:00.000Z',
+        },
+      ])
+      await logOffline(cow, 'calving', '2026-01-15T08:00:00.000Z')
+      expect(db.animals.put).toHaveBeenCalledWith({ ...cow, life_phase_override: 'cow' })
+    })
+
+    it('a calving on a dead animal leaves her dead', async () => {
+      const dead = { id: 'cow-1', sex: 'female', status: 'dead', life_phase_override: 'cow' }
+      cachedEvents([])
+      await logOffline(dead, 'calving', '2026-12-01T08:00:00.000Z')
+      expect(db.animals.put).not.toHaveBeenCalled()
+    })
+
+    it('the newest event still changes the status', async () => {
+      const cow = { id: 'cow-1', sex: 'female', status: 'active', life_phase_override: 'cow' }
+      cachedEvents([
+        {
+          id: 'older',
+          animal_id: 'cow-1',
+          event_type: 'calving',
+          event_date: '2026-01-15T08:00:00.000Z',
+        },
+      ])
+      await logOffline(cow, 'preg_check_positive', '2026-06-01T08:00:00.000Z')
+      expect(db.animals.put).toHaveBeenCalledWith({ ...cow, status: 'pregnant' })
+    })
+
+    it('an event on the same date as the newest one applies', async () => {
+      const cow = { id: 'cow-1', sex: 'female', status: 'pregnant', life_phase_override: 'cow' }
+      cachedEvents([
+        {
+          id: 'same',
+          animal_id: 'cow-1',
+          event_type: 'preg_check_positive',
+          event_date: '2026-06-01T08:00:00.000Z',
+        },
+      ])
+      await logOffline(cow, 'abortion', '2026-06-01T08:00:00.000Z')
+      expect(db.animals.put).toHaveBeenCalledWith({ ...cow, status: 'active' })
+    })
+
+    it('a later insemination (no status change) does not block', async () => {
+      const cow = { id: 'cow-1', sex: 'female', status: 'active', life_phase_override: 'cow' }
+      cachedEvents([
+        {
+          id: 'insem',
+          animal_id: 'cow-1',
+          event_type: 'ai_insemination',
+          event_date: '2026-08-01T08:00:00.000Z',
+        },
+      ])
+      await logOffline(cow, 'preg_check_positive', '2026-06-01T08:00:00.000Z')
+      expect(db.animals.put).toHaveBeenCalledWith({ ...cow, status: 'pregnant' })
     })
   })
 
