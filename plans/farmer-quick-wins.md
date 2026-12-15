@@ -13,9 +13,9 @@
 | Field         | Value                                                                     |
 | ------------- | ------------------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                               |
-| Current slice | Release                                                                   |
+| Current slice | Review                                                                    |
 | Branch        | `phase-20a`                                                               |
-| Last commit   | `3e31b31`                                                                 |
+| Last commit   | `2b87bdf`                                                                 |
 | Last updated  | 2026-12-15                                                                |
 | Blockers      | None (Phase 19.5 merged and deployed; run the PLAN.md prerequisite check) |
 
@@ -88,7 +88,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Files: `components/molecules/MedicationFormFields.vue` (new), extracted from `admin/MedicationManagement.vue`, which now uses it
   - Verify: MedicationManagement create/edit unchanged (existing tests green)
 
-- [x] **Slice 2: Quick-add from the treatment form** — _(this commit)_
+- [x] **Slice 2: Quick-add from the treatment form** — `2b87bdf`
   - Layers: UI / store / i18n / tests
   - Files:
     - `components/molecules/MedicationQuickAddDialog.vue` (new): wraps `MedicationFormFields`, save/cancel, uses `medicationsStore`
@@ -102,10 +102,10 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 
 ## Release
 
-- [ ] CLAUDE.md components table: `DateInput`, `MedicationFormFields`, `MedicationQuickAddDialog`
-- [ ] MEMORY.md: nothing to change (042 already shipped with 19.5; 20A adds none). Protocol rule 6: report to the orchestrator, don't edit
-- [ ] Full test suites, lint, typecheck, knip
-- [ ] Rebuild `client/dist` (the pre-commit hook rebuilds and stages it on every commit that touches `client/src`; review diffs exclude `client/dist`)
+- [x] CLAUDE.md components table: `DateInput`, `MedicationFormFields`, `MedicationQuickAddDialog` (plus a "Date fields" rule under the component rules)
+- [x] MEMORY.md: nothing to change (042 already shipped with 19.5; 20A adds none). Protocol rule 6: report to the orchestrator, don't edit
+- [x] Full test suites, lint, typecheck, knip (BE 844, FE 949; knip shows only pre-existing items)
+- [x] Rebuild `client/dist` (the pre-commit hook rebuilds and stages it on every commit that touches `client/src`; review diffs exclude `client/dist`)
 
 ### Risks & Open Questions
 
