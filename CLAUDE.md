@@ -71,10 +71,10 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - **Read-mirrors-write model:** GET routes require the same permission as their corresponding write routes. Workers only see data for features they have permission to use. Sync pull (`/api/sync/pull`) also filters entities by permission — unpermitted entity keys are omitted entirely.
 - `GET /api/animals` returns a **plain array**, not `{ cows: [] }`
 - `GET /api/animals/:id` returns animal with `sire_name`/`dam_name` strings + `breed_type_name`/`breed_type_code` via left-joins
-- `POST /api/animals/batch` — body `{ defaults: { sex, status, breed_type_id? }, tags: [...] }`; max 500 per batch; rejects duplicates within batch (400) or existing in farm (409); requires `can_manage_animals`
+- `POST /api/animals/batch` — body `{ defaults: { sex, status, breed_type_id?, life_phase_override? }, tags: [...] }` (`life_phase_override: 'cow'` adds an existing herd as cows); max 500 per batch; rejects duplicates within batch (400) or existing in farm (409); requires `can_manage_animals`
 - `POST /api/animals/batch-delete` — body `{ ids: [uuid] }`; max 500; admin only; soft-delete; all-or-nothing
 - Animal date field is `dob`, not `date_of_birth`
-- `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }`
+- `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }` — `milking_count` = animals in milk (see Life phase below); `heifer_count` = live females in the heifer phase (age-based or set by hand)
 - `GET /api/analytics/unhealthiest?from&to` — top 10 cows by issue count; returns `[{ id, tag_number, name, sex, issue_count }]`
 - `GET /api/analytics/milk-trends?from&to` — monthly milk totals (default last 12 months); returns `{ months: [{ month, total_litres, record_count, avg_per_cow }] }`
 - `GET /api/analytics/top-producers?from&to` — top 10 cows by avg daily litres (min 3 recording days); returns `[{ id, tag_number, name, total_litres, days_recorded, avg_daily_litres }]`
@@ -83,7 +83,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/analytics/breeding-activity?from&to` — monthly inseminations vs conceptions; returns `{ months: [{ month, inseminations, conceptions }] }`
 - `GET /api/analytics/treatment-costs?from&to` — monthly treatment spend; returns `{ months: [{ month, total_cost, treatment_count }], grand_total }`
 - `GET /api/analytics/seasonal-prediction` — top 3 predicted issue types for next 2 months; returns `{ predictions: [{ month, month_name, issues: [{ type, code, emoji, historical_avg }] }], years_of_data }`
-- `GET /api/analytics/daily-kpis` — today's snapshot: `{ litres_today, litres_7day_avg, cows_milked_today, cows_expected, active_health_issues, breeding_actions_due }`
+- `GET /api/analytics/daily-kpis` — today's snapshot: `{ litres_today, litres_7day_avg, cows_milked_today, cows_expected, active_health_issues, breeding_actions_due }` — `cows_expected` = animals in milk
 - `GET /api/analytics/litres-per-cow?from&to` — monthly avg litres per cow per day; returns `{ months: [{ month, avg_litres_per_cow_per_day, animal_count }] }`
 - `GET /api/analytics/bottom-producers?from&to` — bottom 10 cows by avg daily litres (min 3 recording days); returns `[{ id, tag_number, name, total_litres, days_recorded, avg_daily_litres }]`
 - `GET /api/analytics/calving-interval?from&to` — avg days between successive calvings per cow; returns `{ avg_calving_interval_days, animal_count, intervals: [{ animal_id, tag_number, name, interval_days, calving_count }] }`
@@ -102,7 +102,8 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/analytics/health-recurrence?from&to` — per-type recurrence rate (60-day window); returns `{ by_type: [{ code, name, emoji, rate, resolved, recurred }] }`
 - `GET /api/analytics/health-cure-rate-trend?from&to` — monthly cure rate; returns `{ months: [{ month, rate, total, resolved }] }`
 - `GET /api/analytics/slowest-to-resolve?from&to` — top 10 cows by avg resolution time; returns `[{ id, tag_number, name, avg_days, issue_count }]`
-- Cows API supports `search`, `status`, `sex`, `breed_type_id`, `is_dry`, `page`, `limit` query params
+- Cows API supports `search`, `status`, `sex`, `breed_type_id`, `life_phase`, `in_milk` (`1`/`0`), `species_id`, `pregnant`, `dim_min`/`dim_max`, `calving_after`/`calving_before`, `yield_min`/`yield_max`, `page`, `limit` query params
+- **Life phase (Phase 20B):** `computeLifePhase()` (`server/helpers/lifePhase.ts`, client mirror `client/src/utils/lifePhase.ts`, SQL `lifePhaseSql()` in `server/helpers/inMilk.ts`; `server/tests/clientParity.test.ts` keeps them identical). `life_phase_override` always wins. Female cattle are `calf` by age, then `heifer` whatever the age (also with no `dob`): a female becomes a `cow` only when a `calving` event is logged (the breeding write service sets `life_phase_override = 'cow'`, REST and sync push; deleting the calving doesn't undo it) or when set to Cow by hand. Sheep phases are age-only (lambing changes nothing). `breed_types.heifer_min_months` is the breeding age ("Breeding Age"), no longer a phase boundary. **In milk ("Melk")** = female, phase `cow` or `ewe`, status `active`/`pregnant`/`sick`: `isInMilk()`/`inMilkSql()` in `server/helpers/inMilk.ts`, client `utils/inMilk.ts` (`displayStatus()` shows a Melk badge for active, a Melk chip next to pregnant/sick, only when the `milkRecording` flag is on)
 - Soft delete: `DELETE /api/animals/:id` sets `deleted_at` and renames `tag_number` to `<tag>__del_<ms>_<rand4>` (admin only) — frees the tag slot for immediate re-use; `POST /api/animals/batch-delete` does the same rename per animal inside a single transaction
 - **Animal IDs are UUIDs** — never use `Number(route.params.id)`
 - `GET /api/medications` — active only; `?all=1` for all (admin)
