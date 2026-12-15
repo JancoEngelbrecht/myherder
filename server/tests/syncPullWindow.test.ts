@@ -57,7 +57,7 @@ const milkIds = (body: any) => (body.milkRecords || []).map((r: any) => r.id)
 
 describe('GET /api/sync/pull — milk history window', () => {
   it('full pull sends only milk records inside the window and reports it', async () => {
-    const { res, validFrom } = await pull('/api/sync/pull?full=1', adminToken())
+    const { res, validFrom } = await pull('/api/sync/pull?full=1&windowed=1', adminToken())
     expect(res.status).toBe(200)
     expect(milkIds(res.body)).toContain(recentId)
     expect(milkIds(res.body)).not.toContain(oldId)
@@ -68,7 +68,7 @@ describe('GET /api/sync/pull — milk history window', () => {
   it('incremental pull applies the window too, so the phone can prune', async () => {
     const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
     const { res, validFrom } = await pull(
-      `/api/sync/pull?since=${encodeURIComponent(since)}`,
+      `/api/sync/pull?windowed=1&since=${encodeURIComponent(since)}`,
       adminToken()
     )
     expect(res.status).toBe(200)
@@ -81,7 +81,7 @@ describe('GET /api/sync/pull — milk history window', () => {
   it('a pull forced full by a too-old `since` applies the window', async () => {
     const since = new Date(Date.now() - 120 * DAY_MS).toISOString()
     const { res, validFrom } = await pull(
-      `/api/sync/pull?since=${encodeURIComponent(since)}`,
+      `/api/sync/pull?windowed=1&since=${encodeURIComponent(since)}`,
       adminToken()
     )
     expect(res.status).toBe(200)
@@ -90,9 +90,16 @@ describe('GET /api/sync/pull — milk history window', () => {
     expect(validFrom).toContain(res.body.windows.milkRecords.from)
   })
 
+  it('a client that does not ask for the window (older build) gets full milk history', async () => {
+    const res = await request(app).get('/api/sync/pull?full=1').set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    expect(milkIds(res.body)).toEqual(expect.arrayContaining([recentId, oldId]))
+    expect(res.body.windows).toEqual({})
+  })
+
   it('worker without milk permission gets no milk records and no windows', async () => {
     const res = await request(app)
-      .get('/api/sync/pull?full=1')
+      .get('/api/sync/pull?full=1&windowed=1')
       .set('Authorization', workerTokenWith(['can_manage_animals']))
     expect(res.status).toBe(200)
     expect(res.body).not.toHaveProperty('milkRecords')

@@ -677,7 +677,7 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges()
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
   })
 
   it('calls GET /sync/pull?since=<timestamp> when lastPullTimestamp exists', async () => {
@@ -688,7 +688,7 @@ describe('syncManager — pullChanges', () => {
     await pullChanges()
 
     expect(api.get).toHaveBeenCalledWith('/sync/pull', {
-      params: { since: '2026-01-01T00:00:00Z' },
+      params: { windowed: 1, since: '2026-01-01T00:00:00Z' },
     })
   })
 
@@ -699,7 +699,7 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
   })
 
   it('bulk-upserts records into IndexedDB tables', async () => {
@@ -855,6 +855,25 @@ describe('syncManager — pullChanges', () => {
 
     expect(await db.milkRecords.get('milk-edited')).toMatchObject({ litres: 15 })
     expect(await db.milkRecords.get('milk-new')).toMatchObject({ litres: 7 })
+  })
+
+  it('saves the window before pruning, so a pull failing midway still records it', async () => {
+    await db.milkRecords.put({ id: 'milk-old', recording_date: '2020-01-01' })
+    api.get.mockResolvedValue({
+      data: {
+        milkRecords: [{ id: 'milk-new', recording_date: '2025-12-01' }],
+        windows: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+        syncedAt: '2026-01-01T12:00:00Z',
+      },
+    })
+    const proto = Object.getPrototypeOf(db.milkRecords)
+    const spy = vi.spyOn(proto, 'bulkPut').mockRejectedValueOnce(new Error('quota'))
+
+    await expect(pullChanges(true)).rejects.toThrow('quota')
+    spy.mockRestore()
+
+    expect(await db.milkRecords.get('milk-old')).toBeUndefined()
+    expect(await offlineWindowFrom('milkRecords')).toBe('2025-10-03')
   })
 
   it('ignores a window on a column the phone has no index for', async () => {
@@ -1194,7 +1213,7 @@ describe('syncManager — initialSync()', () => {
 
     await initialSync(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
   })
 })
 

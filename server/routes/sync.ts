@@ -42,6 +42,8 @@ const pushSchema = Joi.object({
 const pullQuerySchema = Joi.object({
   since: Joi.string().isoDate().optional(),
   full: Joi.string().valid('1').optional(),
+  // Sent by clients that prune by the reported window; older builds get full milk history
+  windowed: Joi.string().valid('1').optional(),
   deviceId: Joi.string().uuid().optional(),
 })
 
@@ -108,7 +110,9 @@ router.get('/pull', authenticate, tenantScope, async (req, res, next) => {
     const { error, value } = validateQuery(pullQuerySchema, req.query)
     if (error) return res.status(400).json({ error: joiMsg(error) })
 
-    const data = await pullData(value.since, value.full === '1', req.farmId, req.user)
+    const data = await pullData(value.since, value.full === '1', req.farmId, req.user, {
+      windowed: value.windowed === '1',
+    })
 
     // Count total records for logging
     const totalRecords = Object.entries(data)

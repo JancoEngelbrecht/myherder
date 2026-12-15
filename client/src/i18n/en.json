@@ -716,7 +716,7 @@
     "filterRecordedBy": "Recorded by",
     "filterAllRecorders": "All recorders",
     "filterAllSessions": "All sessions",
-    "offlinePartial": "Offline, this phone only has the last 90 days of milk records. Connect to see older records."
+    "offlinePartial": "Offline, this phone only has milk records from {from}. Connect to see older records."
   },
   "breeding": {
     "title": "Breeding & Reproduction",

@@ -112,7 +112,7 @@
 
       <!-- Offline: the phone only keeps recent milk history -->
       <p v-if="partialOffline && !loading" class="offline-note">
-        {{ t('milkHistory.offlinePartial') }}
+        {{ t('milkHistory.offlinePartial', { from: keptFromDate }) }}
       </p>
 
       <!-- Loading -->
@@ -191,6 +191,7 @@ const limit = ref(20)
 const loading = ref(false)
 // Offline and the range starts before the history kept on this phone
 const partialOffline = ref(false)
+const keptFromDate = ref<string | null>(null)
 const recorders = ref([])
 
 const pageLitres = computed(() => {
@@ -218,6 +219,7 @@ async function fetchRecorders() {
 
 async function fetchRecords() {
   loading.value = true
+  partialOffline.value = false
   try {
     const params: Record<string, unknown> = {
       page: page.value,
@@ -234,7 +236,6 @@ async function fetchRecords() {
     if (recorderFilter.value) params.recorded_by = recorderFilter.value
 
     const { data } = await api.get('/milk-records', { params })
-    partialOffline.value = false
     let serverRecords = data.data
     const serverTotal = data.total
 
@@ -267,6 +268,7 @@ async function fetchRecords() {
       total.value = records.value.length
       const keptFrom = await offlineWindowFrom('milkRecords')
       partialOffline.value = !!keptFrom && dateFrom.value < keptFrom
+      keptFromDate.value = keptFrom
     } catch {
       toast.show(resolveError(extractApiError(err), t), 'error')
     }
@@ -278,10 +280,15 @@ async function fetchRecords() {
 /** Get unsynced records from IndexedDB matching current filters */
 async function getUnsyncedLocal() {
   try {
-    let local = await db.milkRecords.toArray()
+    // Unsynced = still in the sync queue (cached server rows never carry synced_at)
+    const queued = await db.syncQueue.where('entityType').equals('milkRecords').toArray()
+    const unsentIds = new Set(queued.map((e) => e.id))
+    if (!unsentIds.size) return []
+    let local = await db.milkRecords.bulkGet([...unsentIds])
     local = local.filter((r) => {
+      if (!r) return false
       const d = (r.recording_date || '').slice(0, 10)
-      return d >= dateFrom.value && d <= dateTo.value && !r.synced_at
+      return d >= dateFrom.value && d <= dateTo.value
     })
     if (sessionFilter.value) local = local.filter((r) => r.session === sessionFilter.value)
     if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)

@@ -124,7 +124,8 @@ async function pullData(
   since: string | null,
   full: boolean,
   farmId: string,
-  user: SyncUser
+  user: SyncUser,
+  options: { windowed?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   // A phone that has been away longer than tombstones are kept must start over
   const syncedAt = new Date(Date.now() - PULL_OVERLAP_MS).toISOString()
@@ -138,9 +139,11 @@ async function pullData(
   // Windowed entities (milk records) send only recent history, on every pull: the
   // phone prunes local rows older than `from`. Cutoff uses the UTC date, so near
   // midnight in SAST it can keep one extra day at the old edge: harmless.
+  // Only for clients that ask (`windowed=1`): an older build would treat unsent old
+  // rows as deleted on a full pull and has no offline guard for old sessions.
   const windows: Record<string, { column: string; from: string }> = {}
   for (const [entityType, svc] of entries) {
-    if (!svc.pullWindow) continue
+    if (!options.windowed || !svc.pullWindow) continue
     const from = new Date(Date.now() - svc.pullWindow.days * 86400 * 1000)
       .toISOString()
       .slice(0, 10)

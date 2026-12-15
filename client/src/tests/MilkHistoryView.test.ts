@@ -46,6 +46,10 @@ vi.mock('../db/indexedDB', () => ({
     },
     milkRecords: {
       toArray: vi.fn().mockResolvedValue([]),
+      bulkGet: vi.fn().mockResolvedValue([]),
+    },
+    syncQueue: {
+      where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })) })),
     },
   },
 }))
@@ -141,6 +145,22 @@ describe('MilkHistoryView', () => {
 
     expect(wrapper.find('.offline-note').text()).toContain('milkHistory.offlinePartial')
     vi.mocked(offlineWindowFrom).mockResolvedValue(null)
+  })
+
+  it('merges only queued (unsent) local records into page 1', async () => {
+    const db = (await import('../db/indexedDB')).default as any
+    const unsent = makeRecord('u1', { recording_date: new Date().toISOString().slice(0, 10) })
+    db.syncQueue.where.mockReturnValueOnce({
+      equals: () => ({ toArray: async () => [{ entityType: 'milkRecords', id: 'u1' }] }),
+    })
+    db.milkRecords.bulkGet.mockResolvedValueOnce([unsent])
+    mockApiResponse([makeRecord('1')], 1)
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.findAll('.milk-record-card').length).toBe(2)
+    expect(db.milkRecords.bulkGet).toHaveBeenCalledWith(['u1'])
   })
 
   it('online, shows no offline note', async () => {

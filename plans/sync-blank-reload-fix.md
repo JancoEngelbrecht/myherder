@@ -73,6 +73,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-15 — main session — 5 — review round 7 (reviewer: none blocking; 1 important, 6 nits): offline fetch sets `isOnline=false` so the health poll flips it back and the read-only session reloads; removed the 24h cache grace (`markCached`/`_cachedAt`) — redundant now that old sessions are read-only offline, and source of 3 nits; caching failures and unindexed window columns log warnings. Accepted: phones still on the old build drop cached milk older than 90 days on their next full pull (prod has 0 milk records; update banner moves phones on)
 - 2026-12-15 — main session — 5 — review round 8 (4 important, 2 nits): reverted the round-7 store-level `isOnline` watch and `isOnline=false` write (background reloads off-screen, flapping); reconnect reload now lives in MilkRecordingView (torn down on unmount); read-only applies on any failed server read; stale fetches for a session the user left no longer set flag/error/loading/records. Accepted (nits): persistent IDB delete error keeps failing the pull (same as any persistent IDB write error); clash base read from `records` after a mid-debounce session switch (pre-existing ordering)
 - 2026-12-15 — main session — 5 — review round 9 (3 important, 1 nit, 2 pre-existing): Retry button on the read-only banner (unlocks after a non-offline failure); screen caching awaited again (no late overwrite of a save); Milk History shows `milkHistory.offlinePartial` when offline and the range starts before the kept window (`fetchCowHistory` has no view caller); late success for a left session ignored; comment: raising MILK_PULL_WINDOW_DAYS needs a full pull. Tombstones unchanged (decision)
+- 2026-12-15 — main session — 5 — review round 10 (2 important, 3 nits, 1 pre-existing): window is opt-in (`windowed=1` from the new client; old builds keep full history, no silent cache loss); `pullWindows` saved before pruning; non-offline failures show the real error (still read-only + Retry); history note reset per fetch and shows the actual start date; Milk History unsynced merge now uses the sync queue (was `synced_at`, never set on cached rows)
 
 ---
 
@@ -96,7 +97,7 @@ Default flow (project build process): a fresh session checks this plan against t
 The full-pull response gains one field; nothing else changes:
 
 ```jsonc
-// GET /api/sync/pull?full=1  (and any pull answered with fullPull: true)
+// GET /api/sync/pull?full=1&windowed=1  (window only when the client sends windowed=1)
 {
   "milkRecords": [
     /* only recording_date >= windows.milkRecords.from */

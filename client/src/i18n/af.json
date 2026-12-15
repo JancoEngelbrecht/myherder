@@ -716,7 +716,7 @@
     "filterRecordedBy": "Opgeteken deur",
     "filterAllRecorders": "Alle opnemers",
     "filterAllSessions": "Alle sessies",
-    "offlinePartial": "Sonder internet het hierdie foon net die laaste 90 dae se melkrekords. Koppel om ouer rekords te sien."
+    "offlinePartial": "Sonder internet het hierdie foon net melkrekords vanaf {from}. Koppel om ouer rekords te sien."
   },
   "breeding": {
     "title": "Teel & Reproduksie",

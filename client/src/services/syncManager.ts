@@ -444,7 +444,8 @@ async function reconcileTable(
 
 async function pullChanges(fullPull = false) {
   try {
-    const params: Record<string, unknown> = {}
+    // windowed: this build prunes by the reported window (older builds get full history)
+    const params: Record<string, unknown> = { windowed: 1 }
     if (fullPull) {
       params.full = 1
     } else {
@@ -458,6 +459,10 @@ async function pullChanges(fullPull = false) {
 
     const { data } = await api.get('/sync/pull', { params })
     const isFull = !!params.full || data.fullPull === true
+
+    // Saved before anything is pruned, so a pull that fails midway still leaves
+    // screens knowing which dates the phone no longer holds
+    await db.syncMeta.put({ key: 'pullWindows', value: data.windows ?? {} })
 
     for (const tableName of PULL_TABLES) {
       const records = data[tableName]
@@ -485,9 +490,6 @@ async function pullChanges(fullPull = false) {
       if (!localTables.has(tableName)) continue
       await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
     }
-
-    // Remembered so screens can tell a date is older than the history kept offline
-    await db.syncMeta.put({ key: 'pullWindows', value: data.windows ?? {} })
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })

@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import { cacheServerRows, offlineWindowFrom } from '../services/syncManager'
+import { cacheServerRows, offlineWindowFrom, isOfflineError } from '../services/syncManager'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -91,7 +91,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       }
       if (keptFrom && date < keptFrom) {
         offlineUnavailable.value = true
-        error.value = 'errors.milkOfflineTooOld'
+        // Offline: explain the missing history; otherwise show the real error (still read-only)
+        error.value = isOfflineError(err) ? 'errors.milkOfflineTooOld' : extractApiError(err)
       } else {
         error.value = extractApiError(err)
       }
