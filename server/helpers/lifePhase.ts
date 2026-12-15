@@ -4,10 +4,12 @@ export interface AnimalForLifePhase {
   life_phase_override?: string | null
   dob?: string | null
   sex: 'male' | 'female'
+  status?: string | null
 }
 
 export interface BreedTypeForLifePhase {
   calf_max_months?: number
+  /** breeding age: a female calf becomes a heifer at this age (cattle) */
   heifer_min_months?: number
   young_bull_min_months?: number
 }
@@ -18,9 +20,10 @@ export interface BreedTypeForLifePhase {
  * (server/tests/clientParity.test.ts keeps them identical).
  * Species-aware: pass speciesCode to get sheep phases (lamb/ewe/ram).
  *
- * Female cattle are a `calf` while young, then a `heifer` whatever their age:
- * a female only becomes a `cow` by calving (the calving write sets
- * life_phase_override = 'cow') or by being set to Cow by hand.
+ * Female cattle are a `calf` until the breed's breeding age (heifer_min_months)
+ * or until pregnant, then a `heifer` whatever their age: a female only becomes a `cow` by calving
+ * (the calving write sets life_phase_override = 'cow') or by being set to Cow
+ * by hand. calf_max_months only ends the calf phase of males (and of sheep).
  */
 export function computeLifePhase(
   cow: AnimalForLifePhase,
@@ -42,8 +45,14 @@ export function computeLifePhase(
   const ageMonths = ageMs / (1000 * 60 * 60 * 24 * 30.44)
 
   const calfMax = breedType?.calf_max_months ?? 6
+  const breedingAge = breedType?.heifer_min_months ?? 15
   const youngBullMin = breedType?.young_bull_min_months ?? (isSheep ? 12 : 15)
 
+  // Cattle females stay a calf until breeding age (a pregnant one is a heifer);
+  // males and sheep use calf_max_months
+  if (!isSheep && cow.sex === 'female') {
+    return ageMonths < breedingAge && cow.status !== 'pregnant' ? youngPhase : adultFemale
+  }
   if (ageMonths < calfMax) return youngPhase
   if (cow.sex === 'male') return ageMonths < youngBullMin ? youngMale : adultMale
   return adultFemale

@@ -93,7 +93,9 @@
                 min="1"
                 max="24"
                 class="form-input"
+                aria-describedby="bt-calf-hint"
               />
+              <p id="bt-calf-hint" class="hint-text">{{ t('breedTypes.calfMaxMonthsHint') }}</p>
             </div>
             <div class="form-group">
               <label for="bt-heifer">{{ t('breedTypes.heiferMinMonths') }}</label>
@@ -117,7 +119,11 @@
                 min="6"
                 max="48"
                 class="form-input"
+                aria-describedby="bt-ybull-hint"
               />
+              <p id="bt-ybull-hint" class="hint-text">
+                {{ t('breedTypes.youngBullMinMonthsHint') }}
+              </p>
             </div>
           </div>
 

@@ -16,6 +16,17 @@ export const STATUS_TRANSITIONS: Readonly<Record<string, string>> = {
   dry_off: 'dry',
 }
 
+/**
+ * Events that make an uncalved cattle female on Auto a heifer
+ * (life_phase_override = 'heifer'). Mirrors HEIFER_EVENTS in
+ * server/helpers/breedingSchemas.ts (clientParity test keeps them equal).
+ */
+export const HEIFER_EVENTS: readonly string[] = [
+  'ai_insemination',
+  'bull_service',
+  'preg_check_positive',
+]
+
 export const BREEDING_EVENT_TYPES = [
   { code: 'heat_observed', emoji: '🔥', icon: 'flame', sort: 0, species: null },
   { code: 'ai_insemination', emoji: '🧬', icon: 'syringe', sort: 1, species: null },

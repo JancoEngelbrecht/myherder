@@ -353,9 +353,12 @@ describe('computeLifePhase', () => {
     expect(computeLifePhase({ sex: 'male', dob })).toBe('calf')
   })
 
-  it('returns heifer for female between calf and cow age', () => {
+  it('keeps a female a calf until the breeding age (default 15 months)', () => {
     const dob = new Date(Date.now() - 300 * 24 * 60 * 60 * 1000).toISOString() // ~10 months
-    expect(computeLifePhase({ sex: 'female', dob })).toBe('heifer')
+    expect(computeLifePhase({ sex: 'female', dob })).toBe('calf')
+    expect(computeLifePhase({ sex: 'female', dob }, { heifer_min_months: 9 })).toBe('heifer')
+    // calf_max_months is for bull calves only
+    expect(computeLifePhase({ sex: 'female', dob }, { calf_max_months: 4 })).toBe('calf')
   })
 
   it('returns heifer for a mature female that never calved', () => {
@@ -431,9 +434,12 @@ describe('computeLifePhase', () => {
     expect(computeLifePhase({ sex: 'female', dob }, breedType, SHEEP_PHASES)).toBe('lamb')
   })
 
-  it('returns cattle heifer with species config for 10-month female', () => {
+  it('keeps a 10-month female a calf with species config until the breeding age', () => {
     const dob = new Date(Date.now() - 300 * 24 * 60 * 60 * 1000).toISOString()
-    expect(computeLifePhase({ sex: 'female', dob }, null, CATTLE_PHASES)).toBe('heifer')
+    expect(computeLifePhase({ sex: 'female', dob }, null, CATTLE_PHASES)).toBe('calf')
+    const breed = { heifer_min_months: 9, calf_max_months: 12 }
+    expect(computeLifePhase({ sex: 'female', dob }, breed, CATTLE_PHASES)).toBe('heifer')
+    expect(computeLifePhase({ sex: 'male', dob }, breed, CATTLE_PHASES)).toBe('calf')
   })
 
   it('returns cattle heifer with species config for an uncalved 20-month female', () => {
@@ -545,7 +551,9 @@ describe('animalsStore.batchCreate', () => {
     const err = new Error('Conflict')
     ;(err as any).response = {
       status: 409,
-      data: { error: 'Tags already exist', existing_tags: ['B-001'] },
+      data: {
+        error: { code: 'TAGS_EXIST', message: 'Tags already exist', details: ['B-001'] },
+      },
     }
     api.post.mockRejectedValue(err)
 

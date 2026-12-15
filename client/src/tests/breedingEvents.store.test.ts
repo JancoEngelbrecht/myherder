@@ -383,17 +383,36 @@ describe('useBreedingEventsStore', () => {
     })
 
     it('events without a status change leave the cached animal alone', async () => {
-      api.post.mockResolvedValue({ data: EVENT_FIXTURE })
+      api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'heat_observed' } })
       api.get.mockResolvedValue({
         data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
       })
       ;(db.animals.get as any).mockClear()
       await useBreedingEventsStore().createEvent({
         animal_id: 'cow-1',
-        event_type: 'ai_insemination',
+        event_type: 'heat_observed',
         event_date: '2026-02-01',
       })
       expect(db.animals.get).not.toHaveBeenCalled()
+    })
+
+    it('an insemination makes a cattle female on Auto a heifer, never a cow back', async () => {
+      api.post.mockResolvedValue({ data: { ...EVENT_FIXTURE, event_type: 'ai_insemination' } })
+      api.get.mockResolvedValue({
+        data: { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] },
+      })
+      const young = { id: 'cow-1', sex: 'female', status: 'active' }
+      const cow = { id: 'cow-1', sex: 'female', status: 'active', life_phase_override: 'cow' }
+      ;(db.animals.get as any).mockResolvedValueOnce(young).mockResolvedValueOnce(cow)
+      ;(db.animals.put as any).mockClear()
+
+      const store = useBreedingEventsStore()
+      const input = { animal_id: 'cow-1', event_type: 'ai_insemination', event_date: '2026-02-01' }
+      await store.createEvent(input)
+      await store.createEvent(input)
+
+      expect(db.animals.put).toHaveBeenCalledTimes(1)
+      expect(db.animals.put).toHaveBeenCalledWith({ ...young, life_phase_override: 'heifer' })
     })
   })
 

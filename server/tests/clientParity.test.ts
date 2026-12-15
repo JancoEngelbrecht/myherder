@@ -82,7 +82,34 @@ describe('life phase: client copy matches server', () => {
   // [label, animal, breedType, species, expected]
   const cases = [
     ['3-month female calf', { sex: 'female', dob: dob(3) }, null, 'cattle', 'calf'],
-    ['10-month female', { sex: 'female', dob: dob(10) }, null, 'cattle', 'heifer'],
+    [
+      '10-month female, below breeding age',
+      { sex: 'female', dob: dob(10) },
+      null,
+      'cattle',
+      'calf',
+    ],
+    [
+      '16-month female, past breeding age',
+      { sex: 'female', dob: dob(16) },
+      null,
+      'cattle',
+      'heifer',
+    ],
+    [
+      '13-month pregnant female',
+      { sex: 'female', dob: dob(13), status: 'pregnant' },
+      null,
+      'cattle',
+      'heifer',
+    ],
+    [
+      '3-month pregnant ewe lamb',
+      { sex: 'female', dob: dob(3), status: 'pregnant' },
+      null,
+      'sheep',
+      'lamb',
+    ],
     ['30-month female, never calved', { sex: 'female', dob: dob(30) }, null, 'cattle', 'heifer'],
     ['8-year female, never calved', { sex: 'female', dob: dob(96) }, null, 'cattle', 'heifer'],
     ['female without dob', { sex: 'female', dob: null }, null, 'cattle', 'heifer'],
@@ -101,13 +128,27 @@ describe('life phase: client copy matches server', () => {
       'heifer',
     ],
     [
-      '5-month female, breed calf max 4',
-      { sex: 'female', dob: dob(5) },
+      '10-month female, breed calf max 4 does not apply',
+      { sex: 'female', dob: dob(10) },
+      JERSEY,
+      'cattle',
+      'calf',
+    ],
+    [
+      '15-month female, breed breeding age 14',
+      { sex: 'female', dob: dob(15) },
       JERSEY,
       'cattle',
       'heifer',
     ],
     ['3-month male', { sex: 'male', dob: dob(3) }, null, 'cattle', 'calf'],
+    [
+      '5-month male, breed calf max 4',
+      { sex: 'male', dob: dob(5) },
+      JERSEY,
+      'cattle',
+      'young_bull',
+    ],
     ['10-month male', { sex: 'male', dob: dob(10) }, null, 'cattle', 'young_bull'],
     ['13-month male, breed bull at 12', { sex: 'male', dob: dob(13) }, JERSEY, 'cattle', 'bull'],
     ['30-month male', { sex: 'male', dob: dob(30) }, null, 'cattle', 'bull'],
@@ -176,6 +217,12 @@ describe('breeding status transitions: client copy matches server', () => {
     const { STATUS_TRANSITIONS: server } = require('../helpers/breedingSchemas')
     const { STATUS_TRANSITIONS: client } = require('../../client/src/config/breedingEventTypes')
     expect(client).toEqual(server)
+  })
+
+  it('uses the same events that make a calf a heifer', () => {
+    const { HEIFER_EVENTS: server } = require('../helpers/breedingSchemas')
+    const { HEIFER_EVENTS: client } = require('../../client/src/config/breedingEventTypes')
+    expect([...client].sort()).toEqual([...server].sort())
   })
 })
 

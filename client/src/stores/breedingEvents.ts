@@ -7,7 +7,7 @@ import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
-import { STATUS_TRANSITIONS } from '../config/breedingEventTypes'
+import { STATUS_TRANSITIONS, HEIFER_EVENTS } from '../config/breedingEventTypes'
 
 /** Keep only the latest event per animal, sorted by the given date field */
 function latestPerCow(arr: any[], field: string): any[] {
@@ -128,20 +128,26 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   /**
    * Mirror the server's side effects on the cached animal, so the milk list and
    * Melk badge are right before the next sync: the status transition
-   * (STATUS_TRANSITIONS), and a calving makes a cattle female a cow (Phase 20B).
+   * (STATUS_TRANSITIONS), a calving makes a cattle female a cow (Phase 20B), and
+   * an insemination/bull service/positive preg check makes one on Auto a heifer.
    * updated_at stays the server's (the clash base). A change the server later
    * rejects stays in the Sync panel's failed list; the next full pull corrects it.
    */
   async function applyEventLocally(animalId: string, eventType: string) {
     const status = STATUS_TRANSITIONS[eventType]
-    if (!status) return
+    const heiferEvent = HEIFER_EVENTS.includes(eventType)
+    if (!status && !heiferEvent) return
     try {
       const animal = await db.animals.get(animalId)
       if (!animal || animal.sex !== 'female') return
-      const changes: Record<string, string> = { status }
+      const changes: Record<string, string> = status ? { status } : {}
       // Like the server: cattle, or no species recorded. Unknown species: leave it.
       const code = animal.species_id ? useSpeciesStore().speciesCodeFor(animal) : 'cattle'
       if (eventType === 'calving' && code === 'cattle') changes.life_phase_override = 'cow'
+      if (heiferEvent && code === 'cattle' && !animal.life_phase_override) {
+        changes.life_phase_override = 'heifer'
+      }
+      if (!Object.keys(changes).length) return
       const updated = { ...animal, ...changes }
       await db.animals.put(updated)
       const animalsStore = useAnimalsStore()

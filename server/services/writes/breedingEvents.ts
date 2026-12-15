@@ -15,6 +15,7 @@ const { audit } = require('./audit')
 const { calcDates, getBreedTimings } = require('../../helpers/breedingCalc')
 const {
   STATUS_TRANSITIONS,
+  HEIFER_EVENTS,
   createSchema: baseCreateSchema,
   updateSchema,
 } = require('../../helpers/breedingSchemas')
@@ -71,7 +72,9 @@ async function isCattleFemale(ctx: WriteContext, animalId: string) {
 
 /**
  * Side effects of a breeding event on its animal: the status transition, and a
- * calving makes a cattle female a cow (life_phase_override = 'cow'). Runs in the
+ * calving makes a cattle female a cow (life_phase_override = 'cow'), and an
+ * insemination, bull service or positive preg check makes an uncalved one on Auto
+ * a heifer ('heifer', so she is no longer a calf by age). Runs in the
  * write transaction for REST and sync push alike. Deleting the calving later does
  * not undo the phase; an admin can change it in the animal form.
  */
@@ -87,12 +90,22 @@ async function applyStatusTransition(
   if (eventType === 'calving' && (await isCattleFemale(ctx, animalId))) {
     changes.life_phase_override = 'cow'
   }
-  if (Object.keys(changes).length === 0) return
-  await ctx
-    .trx('animals')
-    .where({ id: animalId })
-    .where('farm_id', ctx.farmId)
-    .update({ ...changes, updated_at: now })
+  if (Object.keys(changes).length) {
+    await ctx
+      .trx('animals')
+      .where({ id: animalId })
+      .where('farm_id', ctx.farmId)
+      .update({ ...changes, updated_at: now })
+  }
+  // Only from Auto: never turns a cow (or a phase set by hand) back into a heifer
+  if (HEIFER_EVENTS.includes(eventType) && (await isCattleFemale(ctx, animalId))) {
+    await ctx
+      .trx('animals')
+      .where({ id: animalId })
+      .where('farm_id', ctx.farmId)
+      .whereNull('life_phase_override')
+      .update({ life_phase_override: 'heifer', updated_at: now })
+  }
 }
 
 export async function create(ctx: WriteContext, input: Record<string, unknown>) {

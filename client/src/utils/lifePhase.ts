@@ -1,3 +1,6 @@
+/** Breeding age (months) when the breed type has none: same default as the server */
+const BREEDING_AGE_DEFAULT = 15
+
 /**
  * Compute life phase from age + sex, with optional breed-specific thresholds.
  * Mirrors server/helpers/lifePhase.ts; server/tests/clientParity.test.ts keeps
@@ -6,12 +9,13 @@
  * For cattle returns: 'calf' | 'heifer' | 'cow' | 'young_bull' | 'bull'
  * For sheep returns:  'lamb' | 'ewe' | 'ram'
  *
- * Female cattle are a `calf` while young, then a `heifer` whatever their age:
- * a female only becomes a `cow` by calving (the server sets
- * life_phase_override = 'cow') or by being set to Cow by hand.
+ * Female cattle are a `calf` until the breed's breeding age (heifer_min_months)
+ * or until pregnant, then a `heifer` whatever their age: a female only becomes a `cow` by calving
+ * (the server sets life_phase_override = 'cow') or by being set to Cow by hand.
+ * calf_max_months only ends the calf phase of males (and of sheep).
  *
  * @param animal - animal record with sex, dob, life_phase_override
- * @param breedType - breed type with calf_max_months, young_bull_min_months
+ * @param breedType - breed type with calf_max_months, heifer_min_months, young_bull_min_months
  * @param speciesLifePhases - species.config.life_phases { female: [...], male: [...] }
  */
 export function computeLifePhase(
@@ -41,10 +45,14 @@ function agePhase(animal: any, breedType: any, speciesLifePhases: any): string {
 
     // Override phase thresholds with breed-specific values when available.
     // young_bull_min_months is the age a male becomes a bull (as on the server).
-    // heifer_min_months is the breeding age and no longer moves any phase.
+    // A female calf becomes a heifer at the breeding age (heifer_min_months).
     const resolvedPhases = phases.map((phase: any) => {
       const resolved = { ...phase }
-      if (breedType) {
+      if (phase.code === 'calf' && animal.sex === 'female') {
+        // A pregnant female is at least a heifer, whatever her age
+        resolved.maxMonths =
+          animal.status === 'pregnant' ? 0 : (breedType?.heifer_min_months ?? BREEDING_AGE_DEFAULT)
+      } else if (breedType) {
         if (phase.code === 'calf' || phase.code === 'lamb') {
           resolved.maxMonths = breedType.calf_max_months ?? phase.maxMonths
         }
@@ -72,9 +80,11 @@ function agePhase(animal: any, breedType: any, speciesLifePhases: any): string {
   if (ageMonths === null) return animal.sex === 'male' ? 'bull' : 'cow'
 
   const calfMax = breedType?.calf_max_months ?? 6
+  const breedingAge = breedType?.heifer_min_months ?? BREEDING_AGE_DEFAULT
   const youngBullMin = breedType?.young_bull_min_months ?? 15
 
-  if (ageMonths < calfMax) return 'calf'
+  const femaleCalf = ageMonths < breedingAge && animal.status !== 'pregnant'
+  if (animal.sex === 'female' ? femaleCalf : ageMonths < calfMax) return 'calf'
   if (animal.sex === 'male') return ageMonths < youngBullMin ? 'young_bull' : 'bull'
   return 'cow'
 }

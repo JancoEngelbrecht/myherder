@@ -47,7 +47,8 @@ export interface PhaseSqlAliases {
 /**
  * SQL CASE expression for the life phase: mirrors computeLifePhase().
  * The query must LEFT JOIN breed_types and species under the given aliases.
- * Female cattle are calf → heifer by age; only life_phase_override = 'cow'
+ * Female cattle are calf → heifer at the breeding age (heifer_min_months);
+ * males calf → young_bull at calf_max_months. Only life_phase_override = 'cow'
  * (set by a calving, or by hand) makes a cow.
  */
 export function lifePhaseSql({
@@ -56,7 +57,8 @@ export function lifePhaseSql({
   species: sp = 'sp',
 }: PhaseSqlAliases = {}): string {
   const ageMonths = isMySQL()
-    ? `DATEDIFF(NOW(), ${c}.dob) / 30.44`
+    ? // to the second, like computeLifePhase() and SQLite julianday (DATEDIFF counts whole days only)
+      `TIMESTAMPDIFF(SECOND, ${c}.dob, NOW()) / 86400 / 30.44`
     : `(julianday('now') - julianday(${c}.dob)) / 30.44`
   return `CASE
     WHEN ${c}.life_phase_override IS NOT NULL THEN ${c}.life_phase_override
@@ -70,7 +72,8 @@ export function lifePhaseSql({
     ELSE CASE
       WHEN ${c}.dob IS NULL AND ${c}.sex = 'male' THEN 'bull'
       WHEN ${c}.dob IS NULL THEN 'heifer'
-      WHEN ${ageMonths} < COALESCE(${bt}.calf_max_months, 6) THEN 'calf'
+      WHEN ${c}.sex = 'female' AND ${c}.status <> 'pregnant' AND ${ageMonths} < COALESCE(${bt}.heifer_min_months, 15) THEN 'calf'
+      WHEN ${c}.sex = 'male' AND ${ageMonths} < COALESCE(${bt}.calf_max_months, 6) THEN 'calf'
       WHEN ${c}.sex = 'male' AND ${ageMonths} < COALESCE(${bt}.young_bull_min_months, 15) THEN 'young_bull'
       WHEN ${c}.sex = 'male' THEN 'bull'
       ELSE 'heifer'

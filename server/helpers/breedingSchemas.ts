@@ -14,6 +14,15 @@ export const STATUS_TRANSITIONS: Record<string, string> = {
   dry_off: 'dry',
 }
 
+// Events that prove a cattle female is old enough to breed: an uncalved female
+// on Auto (calf by age) becomes a heifer (life_phase_override = 'heifer').
+// Mirrored in client/src/config/breedingEventTypes.ts (clientParity test).
+export const HEIFER_EVENTS: readonly string[] = [
+  'ai_insemination',
+  'bull_service',
+  'preg_check_positive',
+]
+
 // Fixed workflow event types — not configurable
 // Includes both cattle-specific (bull_service, calving, dry_off) and
 // sheep-specific (ram_service, lambing) types for universal livestock support.
@@ -116,6 +125,7 @@ export const breedingQuerySchema: ObjectSchema = Joi.object({
 
 module.exports = {
   STATUS_TRANSITIONS,
+  HEIFER_EVENTS,
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
   SERVICE_EVENT_TYPES,

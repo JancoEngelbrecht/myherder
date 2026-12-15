@@ -276,7 +276,42 @@ describe('calving sets the cow life phase', () => {
     const id = await createAnimal({ dob: monthsAgo(30) })
     await postEvent({
       animal_id: id,
-      event_type: 'preg_check_positive',
+      event_type: 'heat_observed',
+      event_date: '2026-02-20T08:00',
+    })
+    expect((await animalRow(id)).life_phase_override).toBeNull()
+  })
+
+  it.each(['ai_insemination', 'bull_service', 'preg_check_positive'])(
+    '%s makes a young female on Auto a heifer',
+    async (eventType) => {
+      const id = await createAnimal({ dob: monthsAgo(13) })
+      const res = await postEvent({
+        animal_id: id,
+        event_type: eventType,
+        event_date: '2026-02-20T08:00',
+      })
+      expect(res.status).toBe(201)
+      expect((await animalRow(id)).life_phase_override).toBe('heifer')
+    }
+  )
+
+  it('an insemination never turns a cow back into a heifer', async () => {
+    const id = await createAnimal({ dob: monthsAgo(40), life_phase_override: 'cow' })
+    await postEvent({
+      animal_id: id,
+      event_type: 'ai_insemination',
+      event_date: '2026-02-20T08:00',
+    })
+    expect((await animalRow(id)).life_phase_override).toBe('cow')
+  })
+
+  it('sheep: an insemination leaves the phase alone', async () => {
+    const sheep = await db('species').where({ code: 'sheep' }).first()
+    const id = await createAnimal({ dob: monthsAgo(5), species_id: sheep.id })
+    await postEvent({
+      animal_id: id,
+      event_type: 'ai_insemination',
       event_date: '2026-02-20T08:00',
     })
     expect((await animalRow(id)).life_phase_override).toBeNull()
