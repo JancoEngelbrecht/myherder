@@ -1,15 +1,10 @@
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive } from 'vue'
 import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import {
-  cacheServerRows,
-  offlineWindowFrom,
-  isOfflineError,
-  isOnline,
-} from '../services/syncManager'
+import { cacheServerRows, offlineWindowFrom } from '../services/syncManager'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -38,13 +33,6 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Track the active session/date so _persist can guard against stale UI updates
   const currentSession = ref<string | null>(null)
   const currentDate = ref<string | null>(null)
-
-  // Back online with a session that was read-only offline: load it from the server
-  watch(isOnline, (online) => {
-    if (online && offlineUnavailable.value && currentDate.value && currentSession.value) {
-      fetchSession(currentDate.value, currentSession.value)
-    }
-  })
 
   // ── Fetch ───────────────────────────────────────────────────────────────────
 
@@ -89,16 +77,15 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         .equals(session)
         .and((r: any) => r.recording_date === date)
         .toArray()
+      // Older than the history kept on this phone: other cows' records may exist on
+      // the server, so without the server the session is read-only (entries would duplicate)
+      const keptFrom = await offlineWindowFrom('milkRecords')
+      // The user may have switched session meanwhile — only touch the current one
+      if (!isCurrentContext(date, session)) return
       for (const row of local) {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      // Older than the history kept on this phone: other cows' records may exist on
-      // the server, so the session is read-only offline (entries would duplicate)
-      const offline = isOfflineError(err)
-      // Mark offline so the health poll flips it back and the watch below reloads
-      if (offline) isOnline.value = false
-      const keptFrom = offline ? await offlineWindowFrom('milkRecords') : null
       if (keptFrom && date < keptFrom) {
         offlineUnavailable.value = true
         error.value = 'errors.milkOfflineTooOld'
@@ -106,8 +93,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = extractApiError(err)
       }
     } finally {
-      loading.value = false
+      if (isCurrentContext(date, session)) loading.value = false
     }
+  }
+
+  function isCurrentContext(date: string, session: string) {
+    return date === currentDate.value && session === currentSession.value
   }
 
   async function fetchCowHistory(cowId: string) {

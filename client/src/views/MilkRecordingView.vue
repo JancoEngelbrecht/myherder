@@ -95,6 +95,7 @@ import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
 import { deriveSession } from '../utils/milkSession'
+import { isOnline } from '../services/syncManager'
 
 const { t } = useI18n()
 
@@ -223,6 +224,11 @@ onMounted(async () => {
 })
 
 watch([selectedDate, selectedSession], loadRecords)
+
+// A session that was read-only without the server loads properly once back online
+watch(isOnline, (online) => {
+  if (online && milkStore.offlineUnavailable) loadRecords()
+})
 </script>
 
 <style scoped>

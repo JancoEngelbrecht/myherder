@@ -29,8 +29,7 @@ vi.mock('../db/indexedDB', () => ({
   },
 }))
 
-vi.mock('../services/syncManager', async () => ({
-  isOnline: (await import('vue')).ref(true),
+vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
@@ -234,38 +233,38 @@ describe('useMilkRecordsStore', () => {
       expect(api.post).not.toHaveBeenCalled()
     })
 
-    it('a server error (not offline) on an old session does not make it read-only', async () => {
+    it('any failed server read makes an old session read-only (e.g. a 503)', async () => {
       const { offlineWindowFrom } = await import('../services/syncManager')
-      vi.mocked(offlineWindowFrom).mockResolvedValue('2025-11-24')
-      api.get.mockRejectedValue(Object.assign(new Error('Server'), { response: { status: 500 } }))
+      vi.mocked(offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
+      api.get.mockRejectedValue(
+        Object.assign(new Error('Unavailable'), { response: { status: 503 } })
+      )
 
       const store = useMilkRecordsStore()
       await store.fetchSession('2025-08-01', 'morning')
 
-      expect(store.offlineUnavailable).toBe(false)
-      vi.mocked(offlineWindowFrom).mockResolvedValue(null)
+      expect(store.offlineUnavailable).toBe(true)
     })
 
-    it('reloads a read-only session from the server once back online', async () => {
-      const sm = await import('../services/syncManager')
-      vi.mocked(sm.offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
-      vi.mocked(sm.isOfflineError).mockReturnValue(true)
+    it('a failed read of a session the user already left does not lock the current one', async () => {
+      const { offlineWindowFrom } = await import('../services/syncManager')
+      let releaseWindow: (v: string) => void = () => {}
+      vi.mocked(offlineWindowFrom).mockReturnValueOnce(
+        new Promise((resolve) => (releaseWindow = resolve))
+      )
       api.get.mockRejectedValueOnce(new Error('Network Error'))
-      // Starts "online" (e.g. a timeout with signal): the store marks it offline itself
-      ;(sm.isOnline as any).value = true
 
       const store = useMilkRecordsStore()
-      await store.fetchSession('2025-08-01', 'morning')
-      expect(store.offlineUnavailable).toBe(true)
-      expect((sm.isOnline as any).value).toBe(false)
-
-      // Persistent: stores left by earlier tests also refetch on the same online flag
-      api.get.mockResolvedValue({ data: [{ ...RECORD, recording_date: '2025-08-01' }] })
-      ;(sm.isOnline as any).value = true
-      await vi.runAllTimersAsync()
+      const oldFetch = store.fetchSession('2025-08-01', 'morning')
+      await vi.advanceTimersByTimeAsync(0)
+      api.get.mockResolvedValueOnce({ data: [] })
+      await store.fetchSession('2026-02-22', 'morning')
+      releaseWindow('2025-11-24')
+      await oldFetch
 
       expect(store.offlineUnavailable).toBe(false)
-      expect(store.getRecord('cow-1')).toMatchObject({ id: 'rec-1' })
+      expect(store.error).toBeNull()
+      expect(store.loading).toBe(false)
     })
 
     it('offline, a session inside the kept history still records', async () => {
