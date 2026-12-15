@@ -466,6 +466,10 @@ async function doDelete() {
   margin-bottom: 10px;
 }
 .withdrawal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
   font-size: 0.8rem;
   font-family: var(--font-mono);
   padding: 4px 10px;
