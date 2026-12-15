@@ -34,7 +34,6 @@ vi.mock('../services/syncManager', async () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
-  markCached: (rows: object[]) => rows.map((r) => ({ ...r, _cachedAt: 'marked' })),
   cacheServerRows: vi.fn().mockResolvedValue(undefined),
   offlineWindowFrom: vi.fn().mockResolvedValue(null),
 }))
@@ -210,21 +209,6 @@ describe('useMilkRecordsStore', () => {
       )
     })
 
-    it('a saved record is stored marked as cached by this screen', async () => {
-      const db = (await import('../db/indexedDB')).default
-      api.get.mockResolvedValue({ data: [RECORD] })
-      api.put.mockResolvedValue({ data: { ...RECORD, litres: 15 } })
-
-      const store = useMilkRecordsStore()
-      await store.fetchSession('2026-02-22', 'morning')
-      store.autoSave('cow-1', 15, 'morning', '2026-02-22')
-      await vi.runAllTimersAsync()
-
-      expect(db.milkRecords.put).toHaveBeenLastCalledWith(
-        expect.objectContaining({ id: 'rec-1', litres: 15, _cachedAt: 'marked' })
-      )
-    })
-
     it('offline, a session older than the kept history refuses entries', async () => {
       const { offlineWindowFrom, isOfflineError } = await import('../services/syncManager')
       const db = (await import('../db/indexedDB')).default
@@ -267,11 +251,13 @@ describe('useMilkRecordsStore', () => {
       vi.mocked(sm.offlineWindowFrom).mockResolvedValueOnce('2025-11-24')
       vi.mocked(sm.isOfflineError).mockReturnValue(true)
       api.get.mockRejectedValueOnce(new Error('Network Error'))
-      ;(sm.isOnline as any).value = false
+      // Starts "online" (e.g. a timeout with signal): the store marks it offline itself
+      ;(sm.isOnline as any).value = true
 
       const store = useMilkRecordsStore()
       await store.fetchSession('2025-08-01', 'morning')
       expect(store.offlineUnavailable).toBe(true)
+      expect((sm.isOnline as any).value).toBe(false)
 
       // Persistent: stores left by earlier tests also refetch on the same online flag
       api.get.mockResolvedValue({ data: [{ ...RECORD, recording_date: '2025-08-01' }] })

@@ -343,20 +343,16 @@ async function pendingAmong(tableName: string, ids: string[]): Promise<Set<strin
 
 /**
  * Store one chunk of server rows. The queue is checked in the same transaction,
- * so an edit made while the pull is being written is never overwritten. A
- * screen's cached mark (`_cachedAt`) on the local copy is kept.
+ * so an edit made while the pull is being written is never overwritten.
  */
 async function putChunk(tableName: string, rows: any[]) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
-    const ids = rows.map((r) => r.id)
-    const pending = await pendingAmong(tableName, ids)
-    const local = await table.bulkGet(ids)
-    const fresh = rows
-      .map((row, i) =>
-        local[i]?._cachedAt && !row._cachedAt ? { ...row, _cachedAt: local[i]._cachedAt } : row
-      )
-      .filter((row) => !pending.has(row.id))
+    const pending = await pendingAmong(
+      tableName,
+      rows.map((r) => r.id)
+    )
+    const fresh = pending.size ? rows.filter((row) => !pending.has(row.id)) : rows
     if (fresh.length) await table.bulkPut(fresh)
   })
 }
@@ -378,21 +374,13 @@ async function deleteChunk(tableName: string, ids: string[], keep?: (row: any) =
   })
 }
 
-/** Rows a screen cached from the server within this time are not pruned (offline use of that screen). */
-const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000
-
-/** Mark rows cached by a screen from a REST read, so pruning leaves them for a day. */
-function markCached<T extends object>(rows: T[]): Array<T & { _cachedAt: string }> {
-  const cachedAt = new Date().toISOString()
-  return rows.map((row) => ({ ...row, _cachedAt: cachedAt }))
-}
-
 /**
- * Cache rows a screen read from the server: marked (spared by the prune for a
- * day) and written in queue-safe chunks, so unsent local edits are not replaced.
+ * Cache rows a screen read from the server, in queue-safe chunks so unsent
+ * local edits are not replaced. Rows older than the pull window are pruned by
+ * the next pull (old milk sessions are read-only offline anyway).
  */
 async function cacheServerRows(tableName: string, rows: any[]) {
-  await inChunks(markCached(rows), (chunk) => putChunk(tableName, chunk))
+  await inChunks(rows, (chunk) => putChunk(tableName, chunk))
 }
 
 /** Start date (YYYY-MM-DD) of the history this phone keeps for a table, or null if unlimited. */
@@ -403,18 +391,17 @@ async function offlineWindowFrom(tableName: string): Promise<string | null> {
 /**
  * Remove local rows older than the pull window (milk history): the server only
  * sends recent rows, older history stays online-only. Runs on every pull, so
- * rows cached by history screens do not pile up again — except rows a screen
- * cached in the last day (e.g. an old milk session opened before going offline).
+ * rows cached by history screens do not pile up again.
  */
 async function pruneOutsideWindow(tableName: string, window: PullWindow) {
   const table = db.table(tableName)
   // Only an indexed column can be range-queried; anything else would fail every pull
-  if (!table.schema.indexes.some((idx) => idx.name === window.column)) return
+  if (!table.schema.indexes.some((idx) => idx.name === window.column)) {
+    console.warn(`[sync] pull window on unindexed ${tableName}.${window.column} — not pruned`)
+    return
+  }
   const ids = (await table.where(window.column).below(window.from).primaryKeys()) as string[]
-  const graceFrom = Date.now() - PRUNE_GRACE_MS
-  await inChunks(ids, (chunk) =>
-    deleteChunk(tableName, chunk, (row) => Date.parse(row._cachedAt) >= graceFrom)
-  )
+  await inChunks(ids, (chunk) => deleteChunk(tableName, chunk))
 }
 
 /**
@@ -693,7 +680,6 @@ export {
   isOfflineError,
 
   // Helpers for stores
-  markCached,
   cacheServerRows,
   offlineWindowFrom,
 

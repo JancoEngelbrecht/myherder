@@ -5,7 +5,6 @@ import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
 import {
-  markCached,
   cacheServerRows,
   offlineWindowFrom,
   isOfflineError,
@@ -80,7 +79,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         savedIds.add(row.id)
       }
       // Caching for offline use is best-effort: a failure must not look like being offline
-      cacheServerRows('milkRecords', data).catch(() => {})
+      cacheServerRows('milkRecords', data).catch((e) =>
+        console.warn('[milk] offline cache failed', e)
+      )
     } catch (err) {
       // Offline fallback — use compound filter on indexed fields
       const local = await db.milkRecords
@@ -94,7 +95,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       }
       // Older than the history kept on this phone: other cows' records may exist on
       // the server, so the session is read-only offline (entries would duplicate)
-      const keptFrom = isOfflineError(err) ? await offlineWindowFrom('milkRecords') : null
+      const offline = isOfflineError(err)
+      // Mark offline so the health poll flips it back and the watch below reloads
+      if (offline) isOnline.value = false
+      const keptFrom = offline ? await offlineWindowFrom('milkRecords') : null
       if (keptFrom && date < keptFrom) {
         offlineUnavailable.value = true
         error.value = 'errors.milkOfflineTooOld'
@@ -109,7 +113,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function fetchCowHistory(cowId: string) {
     try {
       const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
-      cacheServerRows('milkRecords', data).catch(() => {})
+      cacheServerRows('milkRecords', data).catch((e) =>
+        console.warn('[milk] offline cache failed', e)
+      )
       return data
     } catch (err) {
       error.value = extractApiError(err)
@@ -278,8 +284,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       })
       savedIds.add(recordId)
       const saved = queued ? { ...(cached || createData), ...payload } : result
-      // Marked as cached by this screen, so an edit to an old session survives pruning for a day
-      await db.milkRecords.put(markCached([saved])[0])
+      await db.milkRecords.put(saved)
       if (isCurrent()) {
         records[cowId] = saved
         syncStatus[cowId] = 'saved'
