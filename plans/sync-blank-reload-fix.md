@@ -1,6 +1,6 @@
 # Fix: Blank App on Reload During First Sync
 
-> Status: BUILT — phases 1–4 done 2026-12-14; phase 5 (/code-review in a separate session) next
+> Status: COMPLETE — built, 13 review rounds, verified end to end; pushed 2026-12-15
 > Base: main `7ad5df6`
 > Scope: sync pull (server `pullData` + client `pullChanges`). No migration, no new endpoint, no UI change.
 
@@ -53,7 +53,7 @@ Default flow (project build process): a fresh session checks this plan against t
 | 2     | Client: chunked writes + window-aware prune | —          | 1                 | DONE (416bc9a) |
 | 3     | Docs                                        | 1, 2       | —                 | DONE (see log) |
 | 4     | Verification gate + reload repro            | 1, 2, 3    | —                 | DONE           |
-| 5     | Independent audit + ship                    | 4          | —                 | TODO           |
+| 5     | Independent audit + ship                    | 4          | —                 | DONE           |
 
 ## Progress Log
 
@@ -77,6 +77,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-15 — main session — 5 — review round 11 (1 important, 4 nits, 1 pre-existing): fetchSession stale guard is a per-call token (closes the flushPending gap); fetchCowHistory caches only rows inside the window; history note date formatted. Not changed: store does not set `isOnline` (round 8: flapping; Retry covers it); midnight edge is consistent because prune and guard share the same `from`; tombstones (decision)
 - 2026-12-15 — main session — 5 — review round 12 (1 important, 1 nit, 1 pre-existing): stored windows change only for tables present in the pull (a no-milk pull no longer wipes the milk window); read-only old session keeps the cow list visible with disabled inputs (`MilkEntryCard` `readonly` prop). Tombstones unchanged (decision)
 - 2026-12-15 — main session — 5 — review round 13: reviewer "none blocking" (3 pre-existing, 3 nits). Fixed anyway: stale call stops after flushPending; Milk History merges only queued creates; old sessions opened online are not cached. Left: tombstones (decision), isOnline-only auto-reload (Retry button), ±1 day UTC edge (consistent, safe). Review loop closed
+- 2026-12-15 — main session — 5 — final check on fresh throwaway DB: worker reload 2.0 s, admin 3.0 s, full sync 6.5 s, IndexedDB milk = 14,238 (window); old-client pull (no `windowed`) still sends all 114,324. dist current (pre-commit hook rebuilds it). Pushed to main
 
 ---
 
@@ -207,10 +208,10 @@ npm run lint
 
 **Owns:** `client/dist/`, `PLAN.md`, this file
 
-- [ ] `/code-review` in a separate session, then fix. Up to 3 review→fix rounds, stop early when a round is clean. Log each round
-- [ ] Rebuild `client/dist` and commit it
-- [ ] `PLAN.md`: Phase 22 → `COMPLETE`, sub-plan link marked `(COMPLETE)`
-- [ ] This file: status → `COMPLETE`
+- [x] `/code-review` in a separate session, then fix. Up to 3 review→fix rounds, stop early when a round is clean. Log each round
+- [x] Rebuild `client/dist` and commit it
+- [x] `PLAN.md`: Phase 22 → `COMPLETE`, sub-plan link marked `(COMPLETE)`
+- [x] This file: status → `COMPLETE`
 
 **Commit:** `chore(sync): rebuild dist, mark blank-reload fix complete`
 
