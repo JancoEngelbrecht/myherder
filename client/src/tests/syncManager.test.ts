@@ -1437,3 +1437,61 @@ describe('syncManager — enqueueMany', () => {
     expect(await db.syncQueue.count()).toBe(0)
   })
 })
+
+describe('syncManager — create refused as DELETED', () => {
+  it('is dropped quietly when this phone queued its own delete for it', async () => {
+    await enqueue('treatments', 'create', 't-1', { id: 't-1' })
+    // The create is being sent when the undo queues a separate delete
+    await db.syncQueue.where({ id: 't-1' }).modify({ pushingSince: new Date().toISOString() })
+    await enqueue('treatments', 'delete', 't-1', { id: 't-1' })
+    await db.syncQueue.where({ id: 't-1' }).modify((e) => {
+      delete e.pushingSince
+    })
+    await db.treatments.put({ id: 't-1' })
+    api.post.mockImplementation(async (_url, body: any) => ({
+      data: {
+        results: body.changes.map((c: any) =>
+          c.action === 'create'
+            ? {
+                id: c.id,
+                entityType: c.entityType,
+                status: 'error',
+                code: 'DELETED',
+                retryable: false,
+                error: 'This record was deleted',
+              }
+            : { id: c.id, entityType: c.entityType, status: 'applied' }
+        ),
+      },
+    }))
+
+    await pushChanges()
+
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(failedItems.value).toHaveLength(0)
+    expect(await db.treatments.get('t-1')).toBeUndefined()
+  })
+
+  it('still fails visibly when no own delete is queued', async () => {
+    await enqueue('treatments', 'create', 't-2', { id: 't-2' })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 't-2',
+            entityType: 'treatments',
+            status: 'error',
+            code: 'DELETED',
+            retryable: false,
+            error: 'This record was deleted',
+          },
+        ],
+      },
+    })
+
+    await pushChanges()
+
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry.attempts).toBe(MAX_ATTEMPTS)
+  })
+})

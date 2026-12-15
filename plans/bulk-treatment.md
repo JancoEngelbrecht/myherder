@@ -1,7 +1,7 @@
 # Phase 20C: Bulk treatment by group + batch undo
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN PROGRESS — decisions locked 2026-12-14; plan checked 2026-12-15 (20B shipped as `0fe5ed4`)
+> Status: IN REVIEW — decisions locked 2026-12-14; plan checked 2026-12-15 (20B shipped as `0fe5ed4`)
 > Depends on: [20B Melk](melk-calving-phase.md) (DONE: computed Melk, calving-based phases)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first; batch undo needs delete tombstones
 > Siblings: [20A Quick wins](farmer-quick-wins.md) · [20D Breeding alerts](breeding-push-alerts.md)
@@ -152,6 +152,12 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **Review round 2, not changed:**
   - Undo tapped while the batch's creates are being pushed: the push result writes the rows back into IndexedDB briefly; the queued deletes remove them on the next push (converges, no data loss).
   - `PLAN.md` Phase 20 conventions still say Dexie is at version 13: PLAN.md is the orchestrator's; reported back (20C uses v14, so 20D's next is v15).
+- **Review round 3 (Opus auditor, last round), fixed:**
+  - _Offline undo skipped the batch tombstone_ (important): an undo made offline queued one delete per row, so rows of the batch still on another phone (or still in flight) could come back later. It now queues ONE `treatments` delete whose id is the batch id; the server's `remove()` sees no treatment with that id but rows with that `batch_id` and runs `removeBatch` (admin only, tombstones per row + batch tombstone). A worker's queued batch undo is refused like a REST one. Unsent rows still just drop out of the queue.
+  - _Undo of a batch the server has no rows of yet_ (important): `DELETE /batch/:id` (and the queued batch delete) with no rows used to 404 and write nothing, so a save still under way could land after the undo. It now writes the batch tombstone and answers 200 `count: 0`; `createBatch` re-checks that tombstone after its inserts with a locking read (`FOR SHARE` on MySQL) and rolls back if an undo landed meanwhile. Another farm's batch id only gets a tombstone in the caller's own farm.
+  - _Own undo racing a push_ (minor): a create refused as `DELETED` while this phone has its own delete for that record queued is now dropped quietly in `syncManager.applyResult` (outside Owns) instead of showing as a failed item.
+- **Review round 3, not changed:**
+  - Detail-screen batch count can be briefly stale while another phone's rows of the batch are still syncing: display only; "Delete whole batch" removes what the server has plus a tombstone for the rest.
 
 ## Handoff log
 
@@ -177,3 +183,9 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Review round 2 (Opus) + fixes, see Deviations. Self-check (Opus) between rounds: Enter in picker search submitted the form (fixed).
 - Next: orchestrator `/code-review`, phone check, then merge + deploy. MEMORY.md: latest migration 043 (orchestrator). PLAN.md: Dexie v14.
 - Notes: this plan file also carried the user's earlier uncommitted edits; they went in with the S1 commit.
+
+### 2026-12-15 — review round 3 + fixes — DONE (IN REVIEW)
+
+- Done: Opus auditor round 3 (max rounds reached); fixes in Deviations. Commits: `855c22d`, `94b7444` (round 2), then the round 3 commit.
+- Tests: BE 952 / FE 1089 pass; lint, client vue-tsc and server tsc clean; MariaDB 11.4 (TZ=UTC) rerun after the last server change.
+- Next: orchestrator review + phone check. Rebuild `client/dist` from a clean tree before pushing: a parallel session's uncommitted life-phase work was in the tree when the hook built dist.

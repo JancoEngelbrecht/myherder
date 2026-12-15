@@ -255,7 +255,8 @@ export const useTreatmentsStore = defineStore('treatments', () => {
    *     changed on the phone.
    *  2. Rows still unsent in the queue are then dropped from it (the queue folds
    *     create + delete into nothing).
-   *  3. Offline, step 1 becomes a queued delete per row.
+   *  3. Offline, step 1 becomes one queued delete naming the batch id (the server's
+   *     treatments remove() treats it as "undo this batch").
    */
   async function removeBatch(batchId: string) {
     const rows: any[] = await db.treatments.where('batch_id').equals(batchId).toArray()
@@ -283,9 +284,10 @@ export const useTreatmentsStore = defineStore('treatments', () => {
 
       // Unsent rows: a delete of a record with a queued create drops both from the queue
       await queueDeletes('treatments', [...unsent])
-      // Offline: the server rows get a queued delete each (one transaction). A server
-      // delete of a row that never arrived is applied as a no-op.
-      if (serverUnreachable) await queueDeletes('treatments', serverIds)
+      // Offline: ONE queued delete naming the batch id. The server undoes the whole
+      // batch (rows it has now, and a tombstone so rows still on their way are refused);
+      // if none of it arrived, the delete is applied as a no-op.
+      if (serverUnreachable) await queueDeletes('treatments', [batchId])
       await db.treatments.bulkDelete(ids)
     } catch (err) {
       treatments.value.unshift(...backup)

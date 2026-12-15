@@ -105,6 +105,11 @@ async function skipsMilkWithdrawal(
   return NON_MILKING_PHASES.has(computeLifePhase(animal, breedType, speciesCode))
 }
 
+function isMySQL(ctx: WriteContext): boolean {
+  const client = ctx.trx.client?.config?.client
+  return client === 'mysql' || client === 'mysql2'
+}
+
 /** Tombstone type marking an undone batch (never pulled: not a synced entity). */
 const BATCH_TOMBSTONE = 'treatment_batch'
 
@@ -114,13 +119,22 @@ const BATCH_TOMBSTONE = 'treatment_batch'
  * to a batch that was undone: the rest of an offline batch still queued on a
  * worker's phone (rows the server never saw, so they have no tombstone of their own).
  */
-async function assertNotDeleted(ctx: WriteContext, ids: string[], type: string = entityType) {
+async function assertNotDeleted(
+  ctx: WriteContext,
+  ids: string[],
+  type: string = entityType,
+  options: { locking?: boolean } = {}
+) {
   for (let i = 0; i < ids.length; i += 200) {
-    const hit = await ctx
+    const query = ctx
       .trx('sync_tombstones')
       .where({ farm_id: ctx.farmId, entity_type: type })
       .whereIn('entity_id', ids.slice(i, i + 200))
       .first('entity_id')
+    // MySQL/MariaDB: a locking read sees tombstones committed after this
+    // transaction began (a plain read sees its snapshot). SQLite has one writer.
+    if (options.locking && isMySQL(ctx)) query.forShare()
+    const hit = await query
     if (hit) throw new DomainError(409, 'This record was deleted', { code: 'DELETED' })
   }
 }
@@ -343,6 +357,9 @@ export async function createBatch(ctx: WriteContext, input: Record<string, unkno
   }
   await insertChunks(ctx, table, rows, 50)
   await insertChunks(ctx, 'treatment_medications', junctions, 100)
+  // An undo that arrived while this (slow) save was running: its tombstone is
+  // committed by now, so the whole save rolls back instead of resurrecting the batch
+  await assertNotDeleted(ctx, [value.batch_id], BATCH_TOMBSTONE, { locking: true })
   // One audit entry for the whole batch (not one per animal)
   await audit(ctx, 'create', 'treatment_batch', value.batch_id, {
     newValues: {
@@ -364,7 +381,17 @@ export async function update(): Promise<never> {
 
 export async function remove(ctx: WriteContext, id: string) {
   assertAllowed(ctx, { adminOnly: true })
-  const existing = await findInFarm(ctx, table, id, 'Treatment not found')
+  const existing = await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).first()
+  if (!existing) {
+    // An undo made offline queues ONE delete naming the batch id (sync push only
+    // passes an id): undo the whole batch, so its tombstone is written too
+    const inBatch = await ctx.trx(table).where({ batch_id: id, farm_id: ctx.farmId }).first('id')
+    if (inBatch) {
+      await removeBatch(ctx, id)
+      return
+    }
+    throw new DomainError(404, 'Treatment not found')
+  }
   await ctx.trx('treatment_medications').where({ treatment_id: id }).delete()
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
   await recordTombstone(ctx, entityType, id)
@@ -375,7 +402,8 @@ export async function remove(ctx: WriteContext, id: string) {
 export async function removeBatch(ctx: WriteContext, batchId: string) {
   assertAllowed(ctx, { adminOnly: true })
   const rows = await ctx.trx(table).where({ batch_id: batchId, farm_id: ctx.farmId }).select('id')
-  if (!rows.length) throw new DomainError(404, 'Batch not found')
+  // No rows yet (a save that may still arrive, or rows only on a phone): the batch
+  // tombstone is still written, so none of it can be created later
   const ids: string[] = rows.map((r: any) => r.id)
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200)

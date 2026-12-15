@@ -371,11 +371,18 @@ describe('DELETE /api/treatments/batch/:batchId', () => {
     expect(await rowsOf(body.batch_id)).toHaveLength(2)
   })
 
-  it("404 for an unknown batch and for another farm's batch", async () => {
+  it("an unknown batch deletes nothing (count 0) but can't be created afterwards; another farm's batch is untouched", async () => {
+    const batchId = randomUUID()
     const unknown = await request(app)
-      .delete(`/api/treatments/batch/${randomUUID()}`)
+      .delete(`/api/treatments/batch/${batchId}`)
       .set('Authorization', adminToken())
-    expect(unknown.status).toBe(404)
+    expect(unknown.status).toBe(200)
+    expect(unknown.body.count).toBe(0)
+    // A save of that batch that was still on its way (timed out on the phone) is refused
+    const medId = await createMedication()
+    const late = await post(batchBody([await createAnimal()], medId, { batch_id: batchId }))
+    expect(late.status).toBe(409)
+    expect(await rowsOf(batchId)).toHaveLength(0)
 
     const otherFarm = await seedFarm(db, `BD${randomUUID().slice(0, 4)}`)
     const body = await makeBatch(1)
@@ -383,7 +390,7 @@ describe('DELETE /api/treatments/batch/:batchId', () => {
     const res = await request(app)
       .delete(`/api/treatments/batch/${body.batch_id}`)
       .set('Authorization', adminToken())
-    expect(res.status).toBe(404)
+    expect(res.body.count).toBe(0)
     expect(await rowsOf(body.batch_id)).toHaveLength(1)
   })
 })
@@ -546,6 +553,67 @@ describe('sync push of a batch', () => {
 
     expect(res.body.results[0].code).toBe('DELETED')
     expect(await db('treatments').where({ id }).first()).toBeUndefined()
+  })
+
+  it('an undo made offline (one queued delete naming the batch) undoes the whole batch and blocks its unsent rows', async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal(), await createAnimal()], medId)
+    expect((await post(body)).status).toBe(201)
+
+    // The admin's phone was offline: its queue holds a delete whose id is the batch id
+    const undo = await push([
+      {
+        entityType: 'treatments',
+        action: 'delete',
+        id: body.batch_id,
+        data: { id: body.batch_id },
+      },
+    ])
+    expect(undo.body.results[0].status).toBe('applied')
+    expect(await rowsOf(body.batch_id)).toHaveLength(0)
+
+    // The worker's remaining queued row of that batch arrives later: refused
+    const id = randomUUID()
+    const late = await push([
+      {
+        entityType: 'treatments',
+        action: 'create',
+        id,
+        data: {
+          id,
+          animal_id: await createAnimal(),
+          batch_id: body.batch_id,
+          medications: body.medications,
+          treatment_date: body.treatment_date,
+        },
+      },
+    ])
+    expect(late.body.results[0].code).toBe('DELETED')
+  })
+
+  it('a queued delete of an id that is neither a treatment nor a batch is applied as a no-op', async () => {
+    const id = randomUUID()
+    const res = await push([{ entityType: 'treatments', action: 'delete', id, data: { id } }])
+    expect(res.body.results[0].status).toBe('applied')
+  })
+
+  it("a worker's queued batch undo is refused (admin only)", async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal()], medId)
+    await post(body)
+    const res = await push(
+      [
+        {
+          entityType: 'treatments',
+          action: 'delete',
+          id: body.batch_id,
+          data: { id: body.batch_id },
+        },
+      ],
+      workerToken()
+    )
+    expect(res.body.results[0].status).toBe('error')
+    expect(await rowsOf(body.batch_id)).toHaveLength(1)
   })
 
   it('the batch tombstone is not sent to phones on pull', async () => {

@@ -182,11 +182,10 @@ describe('treat a group — offline', () => {
     await store.removeBatch(batchId)
 
     expect(api.delete).toHaveBeenCalledTimes(1) // one attempt, not one per row
+    // One queued delete naming the batch: the server undoes the whole batch
     const queue = await getPending()
-    expect(queue).toHaveLength(5)
-    expect(queue.every((q: any) => q.action === 'delete' && q.entityType === 'treatments')).toBe(
-      true
-    )
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({ entityType: 'treatments', action: 'delete', id: batchId })
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
 
     online = true
@@ -259,7 +258,7 @@ describe('treat a group — save timed out (the server may have it)', () => {
     expect(await getPending()).toHaveLength(0)
   })
 
-  it('undo offline drops the creates and queues a delete per row for the server', async () => {
+  it('undo offline drops the creates and queues one batch delete for the server', async () => {
     const ids = await seedHerd(3)
     api.post.mockRejectedValue(TIMEOUT)
     const store = useTreatmentsStore()
@@ -270,8 +269,8 @@ describe('treat a group — save timed out (the server may have it)', () => {
     await store.removeBatch(batchId)
 
     const queue = await getPending()
-    expect(queue).toHaveLength(3)
-    expect(queue.every((q: any) => q.action === 'delete')).toBe(true)
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({ action: 'delete', id: batchId })
     expect(api.delete).toHaveBeenCalledTimes(1)
   })
 })

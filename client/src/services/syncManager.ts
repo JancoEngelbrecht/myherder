@@ -260,6 +260,20 @@ async function applyResult(entry, result) {
     }
     return
   }
+  // A create refused because the record was deleted, while this phone itself has a
+  // delete for it queued (e.g. an undo tapped while the create was being sent):
+  // nothing was lost, so drop the create quietly instead of reporting a failure
+  if (entry.action === 'create' && result.code === 'DELETED') {
+    const ownDelete = await db.syncQueue
+      .where({ entityType: entry.entityType, id: entry.id })
+      .filter((e) => e.action === 'delete')
+      .count()
+    if (ownDelete) {
+      await table.delete(entry.id)
+      await dequeue(entry.autoId)
+      return
+    }
+  }
   // Permanent errors (validation, permission) go straight to the failed list
   // with their reason; only transient ones are retried automatically.
   await db.syncQueue.update(entry.autoId, {
