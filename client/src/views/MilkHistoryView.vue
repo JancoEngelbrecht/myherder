@@ -282,8 +282,9 @@ async function fetchRecords() {
 async function getUnsyncedLocal() {
   try {
     // Unsynced = still in the sync queue (cached server rows never carry synced_at)
+    // Only creates: a queued edit of a record the server has would show twice
     const queued = await db.syncQueue.where('entityType').equals('milkRecords').toArray()
-    const unsentIds = new Set(queued.map((e) => e.id))
+    const unsentIds = new Set(queued.filter((e) => e.action === 'create').map((e) => e.id))
     if (!unsentIds.size) return []
     let local = await db.milkRecords.bulkGet([...unsentIds])
     local = local.filter((r) => {

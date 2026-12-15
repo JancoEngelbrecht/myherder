@@ -57,6 +57,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // second guard will match and correctly update records for the old context
     // (which we're about to clear anyway).
     await flushPending()
+    // A newer call started while this one was flushing saves — it owns the screen now
+    if (!isLatest()) return
 
     currentSession.value = session
     currentDate.value = date
@@ -74,10 +76,14 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         savedIds.add(row.id)
       }
       // Awaited so it cannot land after (and overwrite) a later save; best-effort,
-      // a caching failure must not look like being offline
-      await cacheServerRows('milkRecords', data).catch((e) =>
-        console.warn('[milk] offline cache failed', e)
-      )
+      // a caching failure must not look like being offline. A session older than the
+      // kept history is not cached: the next pull would prune it, and pulls never refresh it.
+      const keptFrom = await offlineWindowFrom('milkRecords')
+      if (!keptFrom || date >= keptFrom) {
+        await cacheServerRows('milkRecords', data).catch((e) =>
+          console.warn('[milk] offline cache failed', e)
+        )
+      }
     } catch (err) {
       // Offline fallback — use compound filter on indexed fields
       const local = await db.milkRecords

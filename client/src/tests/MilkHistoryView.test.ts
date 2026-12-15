@@ -151,7 +151,12 @@ describe('MilkHistoryView', () => {
     const db = (await import('../db/indexedDB')).default as any
     const unsent = makeRecord('u1', { recording_date: new Date().toISOString().slice(0, 10) })
     db.syncQueue.where.mockReturnValueOnce({
-      equals: () => ({ toArray: async () => [{ entityType: 'milkRecords', id: 'u1' }] }),
+      equals: () => ({
+        toArray: async () => [
+          { entityType: 'milkRecords', action: 'create', id: 'u1' },
+          { entityType: 'milkRecords', action: 'update', id: 'on-page-2' },
+        ],
+      }),
     })
     db.milkRecords.bulkGet.mockResolvedValueOnce([unsent])
     mockApiResponse([makeRecord('1')], 1)
