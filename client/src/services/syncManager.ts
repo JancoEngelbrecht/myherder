@@ -461,8 +461,17 @@ async function pullChanges(fullPull = false) {
     const isFull = !!params.full || data.fullPull === true
 
     // Saved before anything is pruned, so a pull that fails midway still leaves
-    // screens knowing which dates the phone no longer holds
-    await db.syncMeta.put({ key: 'pullWindows', value: data.windows ?? {} })
+    // screens knowing which dates the phone no longer holds. Only tables in this
+    // response change: a pull without milk (worker without milk permission on a
+    // shared phone) must not wipe the milk window the earlier prune relied on.
+    const storedWindows = (await db.syncMeta.get('pullWindows'))?.value ?? {}
+    const nextWindows = { ...storedWindows }
+    for (const tableName of PULL_TABLES) {
+      if (!Array.isArray(data[tableName])) continue
+      if (data.windows?.[tableName]) nextWindows[tableName] = data.windows[tableName]
+      else delete nextWindows[tableName]
+    }
+    await db.syncMeta.put({ key: 'pullWindows', value: nextWindows })
 
     for (const tableName of PULL_TABLES) {
       const records = data[tableName]

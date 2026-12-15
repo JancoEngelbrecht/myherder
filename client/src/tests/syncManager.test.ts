@@ -876,6 +876,33 @@ describe('syncManager — pullChanges', () => {
     expect(await offlineWindowFrom('milkRecords')).toBe('2025-10-03')
   })
 
+  it('a pull without milk records keeps the stored milk window', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+    })
+    // e.g. a worker without milk permission syncing on the same phone
+    api.get.mockResolvedValue({
+      data: { animals: [], windows: {}, syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    await pullChanges(true)
+
+    expect(await offlineWindowFrom('milkRecords')).toBe('2025-10-03')
+  })
+
+  it('a milk pull without a window (older server) clears the milk window', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkRecords: { column: 'recording_date', from: '2025-10-03' } },
+    })
+    api.get.mockResolvedValue({ data: { milkRecords: [], syncedAt: '2026-01-01T12:00:00Z' } })
+
+    await pullChanges(true)
+
+    expect(await offlineWindowFrom('milkRecords')).toBeNull()
+  })
+
   it('ignores a window on a column the phone has no index for', async () => {
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
     await db.milkRecords.put({

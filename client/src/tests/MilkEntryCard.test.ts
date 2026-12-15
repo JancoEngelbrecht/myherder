@@ -136,4 +136,9 @@ describe('MilkEntryCard', () => {
     const wrapper = mountCard({ syncStatus: 'error' })
     expect(wrapper.find('.sync-badge').classes()).toContain('status-error')
   })
+
+  it('disables the litres input when readonly', () => {
+    expect(mountCard({ readonly: true }).find('input').attributes('disabled')).toBeDefined()
+    expect(mountCard().find('input').attributes('disabled')).toBeUndefined()
+  })
 })

@@ -25,6 +25,7 @@
             max="999.99"
             step="0.5"
             placeholder="0.0"
+            :disabled="readonly"
             @input="handleInput"
             @focus="onFocus"
             @blur="onBlur"
@@ -51,6 +52,8 @@ const props = defineProps({
   syncStatus: { type: String, default: 'idle' },
   onWithdrawal: { type: Boolean, default: false },
   withdrawalUntil: { type: String, default: null },
+  // Shown but not editable (e.g. an old session offline)
+  readonly: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update'])

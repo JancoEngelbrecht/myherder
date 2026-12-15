@@ -55,9 +55,6 @@
       <p>{{ t('common.loading') }}</p>
     </div>
 
-    <!-- Offline and older than the history kept on this phone: read-only, banner explains -->
-    <div v-else-if="milkStore.offlineUnavailable" class="empty-state" />
-
     <!-- No cows -->
     <div v-else-if="filteredCows.length === 0" class="empty-state">
       <p>{{ t('milkRecording.noActiveCows') }}</p>
@@ -73,6 +70,7 @@
         :sync-status="milkStore.getStatus(cow.id)"
         :on-withdrawal="isOnWithdrawal(cow.id)"
         :withdrawal-until="withdrawalEndDate(cow.id)"
+        :readonly="milkStore.offlineUnavailable"
         @update="(litres) => handleUpdate(cow.id, litres)"
       />
     </div>
