@@ -152,6 +152,9 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Deleting a digit mid-date no longer re-pads or reshapes the rest (`maskDisplayDate(raw, { pad: false })` for `delete*` input types; no paste-normalising then). "12/05/2026" minus the "2" stays "1/05/2026" instead of turning silently into 01/05.
   - The `/admin/reports` route gets `meta.form` (two typed dates). The filter-only screens (animals, breeding events, milk history, audit log) stay without it: losing a half-typed filter on an app update costs nothing.
 - **Review round 3, not changed:** `MilkRecordingView`'s `today` is still worked out once when the screen opens, so a tab left open past midnight rejects the new day until it reloads. That was true before this branch, and the screen reloads on the next navigation anyway.
+- **Local browser test (2026-12-15):**
+  - Found: `MilkHistoryView` sent `from=` when the from box was cleared or left half typed, and the API answered 400. Its offline filters also showed nothing when the to box was empty.
+  - Fix: empty bounds are left out (`inDateRange()` helper), with a test. The old native field could hit this too by clearing, but `DateInput` makes it easy to hit.
 
 ## Handoff log
 
@@ -176,3 +179,16 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 - Next: orchestrator `/code-review`, then the manual phone checks below, then ship (push; `client/dist` is rebuilt by the pre-commit hook).
 - Manual checks still to do (not possible here): on a phone set to English (US), every date field shows dd/mm/yyyy and the calendar button opens the picker. Offline: add a medication inline, use it in a treatment, reconnect: both sync, medication first, and the withdrawal dates are right. Milk recording: clear the date box, check the cards lock, retype it, check they unlock.
 - Notes / open questions: for the orchestrator, MEMORY.md needs no change (no migration). Possible follow-ups: datetime-local inputs (LogBreeding/LogIssue/LogTreatment/Announcements) still show the phone's date order; `toLocaleString()` in SyncPanel/Settings/SystemHealth; a medication created offline and then a treatment saved online before the queue flushes gets a 404 (pre-existing pattern).
+
+### 2026-12-15 — local QA (MariaDB + browser) — DONE (IN REVIEW)
+
+- Done:
+  - `npm run test:mysql` on MariaDB 11.4 (TZ=UTC): 36/36 files pass.
+  - Drove the dev app in Chrome (en-US locale):
+    - Quick-add from the treatment form: saved, selected in its row, 10 ml filled, preview "18 Dec 2026", focus back on the select.
+    - Milk date box: shows 15/12/2026; clearing it locks the cards ("Required"); half typed stays locked; retyping the same date unlocks; a future date says "can't be after"; `01122026` loads 01/12. One GET per complete date, none for empty or partial.
+    - Half-typed DOB blocks the animal save. A calendar pick fills dd/mm/yyyy.
+    - Milk history: fixed the 400 above.
+- Not covered: real keyboard typing and the calendar popup (the browser tool's keyboard and mouse input stopped reaching the page, so inputs were driven by DOM events), and offline sync. Both are left for the phone check.
+- Seen: the native date+time pickers (e.g. "Treatment Date & Time") show 12/15/2026 on an en-US browser. Out of scope for 20A; a follow-up.
+- Dev DB: left a medication "Test Mastitis Tube" in the local dev database.

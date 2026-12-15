@@ -228,8 +228,9 @@ async function fetchRecords() {
     const params: Record<string, unknown> = {
       page: page.value,
       limit: limit.value,
-      from: dateFrom.value,
-      to: dateTo.value,
+      // An empty date box means no bound (the API rejects from=)
+      from: dateFrom.value || undefined,
+      to: dateTo.value || undefined,
       sort: 'recording_date',
       order: 'desc',
     }
@@ -293,7 +294,7 @@ async function getUnsyncedLocal() {
     local = local.filter((r) => {
       if (!r) return false
       const d = (r.recording_date || '').slice(0, 10)
-      return d >= dateFrom.value && d <= dateTo.value
+      return inDateRange(d)
     })
     if (sessionFilter.value) local = local.filter((r) => r.session === sessionFilter.value)
     if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)
@@ -305,12 +306,17 @@ async function getUnsyncedLocal() {
   }
 }
 
+/** Empty from/to boxes leave that side open */
+function inDateRange(d: string) {
+  return (!dateFrom.value || d >= dateFrom.value) && (!dateTo.value || d <= dateTo.value)
+}
+
 /** Get all local records matching current filters (full offline fallback) */
 async function getLocalRecords() {
   let local = await db.milkRecords.toArray()
   local = local.filter((r) => {
     const d = (r.recording_date || '').slice(0, 10)
-    return d >= dateFrom.value && d <= dateTo.value
+    return inDateRange(d)
   })
   if (sessionFilter.value) local = local.filter((r) => r.session === sessionFilter.value)
   if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)

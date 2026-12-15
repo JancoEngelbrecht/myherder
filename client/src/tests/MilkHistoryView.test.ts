@@ -339,4 +339,18 @@ describe('MilkHistoryView', () => {
     const listCall = api.get.mock.calls.find(([url]) => url === '/milk-records')
     expect(listCall[1].params.from).toBe('2026-02-01')
   })
+
+  it('leaves out an empty from date instead of sending from= (the API rejects it)', async () => {
+    mockApiResponse([], 0)
+    const wrapper = createWrapper()
+    await flushPromises()
+    api.get.mockClear()
+
+    await wrapper.find('#milk-history-from').setValue('')
+    await flushPromises()
+
+    const listCall = api.get.mock.calls.find(([url]) => url === '/milk-records')
+    expect(listCall[1].params).not.toHaveProperty('from', '')
+    expect(listCall[1].params.from).toBeUndefined()
+  })
 })
