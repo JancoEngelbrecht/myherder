@@ -1,0 +1,221 @@
+<script setup lang="ts">
+// Date field that always reads dd/mm/yyyy, whatever the phone's locale.
+// v-model stays ISO 'YYYY-MM-DD' ('' while empty, incomplete or invalid).
+import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import AppIcon from '../atoms/AppIcon.vue'
+import { toDisplayDate, parseDisplayDate, maskDisplayDate } from '../../utils/format'
+
+const props = defineProps({
+  modelValue: { type: String, default: '' },
+  min: { type: String, default: '' },
+  max: { type: String, default: '' },
+  required: { type: Boolean, default: false },
+  disabled: { type: Boolean, default: false },
+  id: { type: String, default: undefined },
+})
+
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  change: [value: string]
+}>()
+
+const { t } = useI18n()
+
+const text = ref(toDisplayDate(props.modelValue))
+/** Shown on blur for incomplete text; immediately for a complete but bad date. */
+const touched = ref(false)
+const picker = ref<HTMLInputElement | null>(null)
+const textInput = ref<HTMLInputElement | null>(null)
+
+type DateError = '' | 'incomplete' | 'invalid' | 'tooEarly' | 'tooLate'
+
+function check(value: string): { iso: string; error: DateError } {
+  if (!value) return { iso: '', error: '' }
+  const iso = parseDisplayDate(value)
+  if (!iso) return { iso: '', error: value.length >= 10 ? 'invalid' : 'incomplete' }
+  if (props.min && iso < props.min) return { iso: '', error: 'tooEarly' }
+  if (props.max && iso > props.max) return { iso: '', error: 'tooLate' }
+  return { iso, error: '' }
+}
+
+const state = computed(() => {
+  const result = check(text.value)
+  // Incomplete text only counts as an error once the user has left the field
+  if (result.error === 'incomplete') return { ...result, error: touched.value ? 'invalid' : '' }
+  return result
+})
+
+const errorMessage = computed(() => {
+  switch (state.value.error) {
+    case 'invalid':
+      return t('dateInput.invalid')
+    case 'tooEarly':
+      return t('dateInput.tooEarly', { date: toDisplayDate(props.min) })
+    case 'tooLate':
+      return t('dateInput.tooLate', { date: toDisplayDate(props.max) })
+    default:
+      return ''
+  }
+})
+
+// Parent changed the value (reset, prefill): show it, unless it's what we already hold
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (value === check(text.value).iso) return
+    text.value = toDisplayDate(value)
+    touched.value = false
+  }
+)
+
+function commit(iso: string) {
+  if (iso === props.modelValue) return
+  emit('update:modelValue', iso)
+  emit('change', iso)
+}
+
+function onInput(event: Event) {
+  const el = event.target as HTMLInputElement
+  const pasted = parseDisplayDate(el.value)
+  const formatted = pasted ? toDisplayDate(pasted) : maskDisplayDate(el.value)
+  if (el.value !== formatted) el.value = formatted
+  text.value = formatted
+  commit(check(formatted).iso)
+}
+
+function onBlur() {
+  touched.value = true
+}
+
+function onPick(event: Event) {
+  const iso = (event.target as HTMLInputElement).value
+  text.value = toDisplayDate(iso)
+  touched.value = false
+  commit(check(text.value).iso)
+}
+
+function openPicker() {
+  const el = picker.value
+  if (el && typeof el.showPicker === 'function') {
+    try {
+      el.showPicker()
+      return
+    } catch {
+      // Not allowed here (e.g. inside a cross-origin frame): fall back to typing
+    }
+  }
+  textInput.value?.focus()
+}
+</script>
+
+<template>
+  <div class="date-input" :class="{ 'has-error': !!state.error, disabled }">
+    <div class="date-input-field">
+      <input
+        :id="id"
+        ref="textInput"
+        :value="text"
+        type="text"
+        inputmode="numeric"
+        autocomplete="off"
+        class="form-input date-input-text"
+        :placeholder="t('dateInput.placeholder')"
+        :required="required"
+        :disabled="disabled"
+        :aria-invalid="state.error ? 'true' : undefined"
+        @input="onInput"
+        @blur="onBlur"
+      />
+      <button
+        type="button"
+        class="date-input-btn"
+        :aria-label="t('dateInput.openCalendar')"
+        :disabled="disabled"
+        @click="openPicker"
+      >
+        <AppIcon name="calendar" :size="18" />
+      </button>
+      <!-- Hidden native picker: only its calendar is used, never its text -->
+      <input
+        ref="picker"
+        type="date"
+        class="date-input-native"
+        tabindex="-1"
+        aria-hidden="true"
+        :value="state.iso || modelValue"
+        :min="min || undefined"
+        :max="max || undefined"
+        @change="onPick"
+      />
+    </div>
+    <span v-if="errorMessage" class="date-input-error">{{ errorMessage }}</span>
+  </div>
+</template>
+
+<style scoped>
+.date-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.date-input-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.date-input-text {
+  width: 100%;
+  padding-right: 44px;
+  font-family: var(--font-mono);
+}
+
+.has-error .date-input-text {
+  border-color: var(--danger);
+}
+
+.date-input-btn {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.date-input-btn:hover:not(:disabled) {
+  color: var(--primary);
+}
+
+.date-input-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Sits under the button so the picker opens there; invisible and not clickable */
+.date-input-native {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  width: 36px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+}
+
+.date-input-error {
+  font-size: 0.8rem;
+  color: var(--danger);
+}
+</style>

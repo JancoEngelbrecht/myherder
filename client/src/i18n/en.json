@@ -1995,5 +1995,12 @@
     "noAnimals": "No animals found.",
     "tagsHint": "{count} tags ready",
     "emptyListSetupCta": "Set up your herd →"
+  },
+  "dateInput": {
+    "placeholder": "dd/mm/yyyy",
+    "openCalendar": "Open calendar",
+    "invalid": "Enter a real date as dd/mm/yyyy",
+    "tooEarly": "Date can't be before {date}",
+    "tooLate": "Date can't be after {date}"
   }
 }

@@ -1995,5 +1995,12 @@
     "noAnimals": "Geen diere gevind nie.",
     "tagsHint": "{count} merke gereed",
     "emptyListSetupCta": "Stel jou kudde op →"
+  },
+  "dateInput": {
+    "placeholder": "dd/mm/jjjj",
+    "openCalendar": "Maak kalender oop",
+    "invalid": "Tik 'n geldige datum as dd/mm/jjjj",
+    "tooEarly": "Datum kan nie voor {date} wees nie",
+    "tooLate": "Datum kan nie na {date} wees nie"
   }
 }

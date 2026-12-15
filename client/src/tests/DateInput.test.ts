@@ -1,0 +1,187 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import DateInput from '../components/molecules/DateInput.vue'
+
+// Wires v-model like a parent would, so the prop follows each emitted value
+function mountInput(props: Record<string, unknown> = {}) {
+  const wrapper = mount(DateInput, {
+    props: {
+      modelValue: '',
+      ...props,
+      'onUpdate:modelValue': (value: string) => wrapper.setProps({ modelValue: value }),
+    },
+  })
+  return wrapper
+}
+
+const textInput = (wrapper) => wrapper.find('input.date-input-text')
+const nativeInput = (wrapper) => wrapper.find('input[type="date"]')
+const lastEmitted = (wrapper, event = 'update:modelValue') => {
+  const calls = wrapper.emitted(event) || []
+  return calls.length ? calls[calls.length - 1][0] : undefined
+}
+
+describe('DateInput', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('shows an ISO model value as dd/mm/yyyy', () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    expect(textInput(wrapper).element.value).toBe('14/12/2026')
+  })
+
+  it('uses a numeric keypad and a dd/mm/yyyy placeholder key', () => {
+    const input = textInput(mountInput())
+    expect(input.attributes('inputmode')).toBe('numeric')
+    expect(input.attributes('type')).toBe('text')
+    expect(input.attributes('placeholder')).toBe('dateInput.placeholder')
+  })
+
+  it('inserts slashes while typing digits', async () => {
+    const wrapper = mountInput()
+    const input = textInput(wrapper)
+    await input.setValue('141')
+    expect(input.element.value).toBe('14/1')
+    await input.setValue('14122')
+    expect(input.element.value).toBe('14/12/2')
+  })
+
+  it('emits ISO and change once the typed date is complete and real', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('14122026')
+    expect(textInput(wrapper).element.value).toBe('14/12/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-12-14')
+    expect(lastEmitted(wrapper, 'change')).toBe('2026-12-14')
+  })
+
+  it('pads a single digit when the user types the slash', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('1/2/2026')
+    expect(textInput(wrapper).element.value).toBe('01/02/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-02-01')
+  })
+
+  it('accepts a pasted dd/mm/yyyy date', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('14/12/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-12-14')
+  })
+
+  it('accepts a pasted ISO date and shows it as dd/mm/yyyy', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('2026-12-14')
+    expect(textInput(wrapper).element.value).toBe('14/12/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-12-14')
+  })
+
+  it('rejects an impossible date: error state and empty model', async () => {
+    const wrapper = mountInput({ modelValue: '2026-01-01' })
+    await textInput(wrapper).setValue('31/02/2026')
+    expect(lastEmitted(wrapper)).toBe('')
+    expect(wrapper.find('.date-input').classes()).toContain('has-error')
+    expect(textInput(wrapper).attributes('aria-invalid')).toBe('true')
+    expect(wrapper.find('.date-input-error').text()).toBe('dateInput.invalid')
+  })
+
+  it('accepts 29 February only in a leap year', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('29/02/2028')
+    expect(lastEmitted(wrapper)).toBe('2028-02-29')
+    await textInput(wrapper).setValue('29/02/2027')
+    expect(lastEmitted(wrapper)).toBe('')
+  })
+
+  it('shows incomplete text as an error only after leaving the field', async () => {
+    const wrapper = mountInput()
+    const input = textInput(wrapper)
+    await input.setValue('14/1')
+    expect(wrapper.find('.date-input-error').exists()).toBe(false)
+    await input.trigger('blur')
+    expect(wrapper.find('.date-input-error').text()).toBe('dateInput.invalid')
+  })
+
+  it('empties the model while an existing date is being retyped', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await textInput(wrapper).setValue('14/12/20')
+    expect(lastEmitted(wrapper)).toBe('')
+  })
+
+  it('rejects a date after max', async () => {
+    const wrapper = mountInput({ max: '2026-12-15' })
+    await textInput(wrapper).setValue('16/12/2026')
+    expect(lastEmitted(wrapper)).toBeUndefined() // model was already ''
+    expect(wrapper.find('.date-input-error').text()).toBe('dateInput.tooLate')
+    await textInput(wrapper).setValue('15/12/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-12-15')
+    expect(wrapper.find('.date-input-error').exists()).toBe(false)
+  })
+
+  it('rejects a date before min', async () => {
+    const wrapper = mountInput({ min: '2026-01-01' })
+    await textInput(wrapper).setValue('31/12/2025')
+    expect(wrapper.find('.date-input-error').text()).toBe('dateInput.tooEarly')
+  })
+
+  it('passes min and max to the native picker', () => {
+    const wrapper = mountInput({ min: '2026-01-01', max: '2026-12-15' })
+    expect(nativeInput(wrapper).attributes('min')).toBe('2026-01-01')
+    expect(nativeInput(wrapper).attributes('max')).toBe('2026-12-15')
+  })
+
+  it('opens the native picker with showPicker()', async () => {
+    const wrapper = mountInput()
+    const el = nativeInput(wrapper).element as HTMLInputElement
+    const showPicker = vi.fn()
+    Object.defineProperty(el, 'showPicker', { value: showPicker, configurable: true })
+    await wrapper.find('.date-input-btn').trigger('click')
+    expect(showPicker).toHaveBeenCalledOnce()
+  })
+
+  it('focuses the text field when showPicker is missing or refused', async () => {
+    const wrapper = mountInput()
+    const el = nativeInput(wrapper).element as HTMLInputElement
+    Object.defineProperty(el, 'showPicker', {
+      value: () => {
+        throw new Error('NotAllowedError')
+      },
+      configurable: true,
+    })
+    const focus = vi.spyOn(textInput(wrapper).element as HTMLInputElement, 'focus')
+    await wrapper.find('.date-input-btn').trigger('click')
+    expect(focus).toHaveBeenCalledOnce()
+  })
+
+  it('takes a date picked in the native calendar', async () => {
+    const wrapper = mountInput()
+    await nativeInput(wrapper).setValue('2026-03-05')
+    expect(textInput(wrapper).element.value).toBe('05/03/2026')
+    expect(lastEmitted(wrapper)).toBe('2026-03-05')
+    expect(lastEmitted(wrapper, 'change')).toBe('2026-03-05')
+  })
+
+  it('clearing the text emits an empty value and change', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await textInput(wrapper).setValue('')
+    expect(lastEmitted(wrapper)).toBe('')
+    expect(lastEmitted(wrapper, 'change')).toBe('')
+    expect(wrapper.find('.date-input-error').exists()).toBe(false)
+  })
+
+  it('follows a new value from the parent', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await wrapper.setProps({ modelValue: '2027-01-02' })
+    expect(textInput(wrapper).element.value).toBe('02/01/2027')
+    await wrapper.setProps({ modelValue: '' })
+    expect(textInput(wrapper).element.value).toBe('')
+  })
+
+  it('passes id, required and disabled to the text field', () => {
+    const wrapper = mountInput({ id: 'dob', required: true, disabled: true })
+    const input = textInput(wrapper)
+    expect(input.attributes('id')).toBe('dob')
+    expect(input.attributes('required')).toBeDefined()
+    expect(input.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.date-input-btn').attributes('disabled')).toBeDefined()
+  })
+})

@@ -1,7 +1,7 @@
 # Phase 20A: Farmer Quick Wins — dd/mm/yyyy dates + inline medication
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: NOT STARTED — decisions locked 2026-12-14
+> Status: IN PROGRESS — decisions locked 2026-12-14
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md)
 
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
@@ -10,36 +10,37 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value                                                                              |
-| ------------- | ---------------------------------------------------------------------------------- |
-| Status        | NOT STARTED                                                                        |
-| Current slice | —                                                                                  |
-| Branch        | `phase-20a`                                                                        |
-| Last commit   | —                                                                                  |
-| Last updated  | —                                                                                  |
-| Blockers      | Phase 19.5 unified write path (done on `feat/unified-write-path`) — merge it first |
+| Field         | Value                                                                     |
+| ------------- | ------------------------------------------------------------------------- |
+| Status        | IN PROGRESS                                                               |
+| Current slice | P1-S2                                                                     |
+| Branch        | `phase-20a`                                                               |
+| Last commit   | —                                                                         |
+| Last updated  | 2026-12-15                                                                |
+| Blockers      | None (Phase 19.5 merged and deployed; run the PLAN.md prerequisite check) |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
 
-Three small, independent items. One migration (an index), no API changes.
+Two small, independent items (Part 0 already shipped with Phase 19.5). No migrations, no API changes.
+
+**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`), `CLAUDE.md` (components table only), this plan file.
 
 ### Scope
 
 **In scope**
 
-- Missing production index on `milk_records.animal_id` (found 2026-12-14)
 - `DateInput` molecule that always shows dd/mm/yyyy, replacing all 13 native `type="date"` inputs
 - Create a medication from inside the treatment form
 
 **Out of scope**
 
-- Date/time inputs (none exist today)
+- Date/time inputs: 5 `type="datetime-local"` (`LogBreedingView`, `LogIssueView`, `LogTreatmentView`, `super/AnnouncementsView` ×2) and 1 `type="time"` (`MilkRecordingView`) stay native. They also show the phone's date order; a follow-up if farmers ask
 - Changing medication permissions server-side
 
 **Assumptions**
 
 - Stores and API keep ISO `YYYY-MM-DD`; only the input display changes
-- `POST /api/medications` (gated by `can_manage_medications`) is reused as-is
+- Medication creation is reused as-is: `medicationsStore.create()` goes through `offlineCrud` (`client/src/services/offlineCrud.ts`) → `POST /api/medications` / sync push → `server/services/writes/medications.ts` (`can_manage_medications`). **It works offline:** the medication is saved locally with a client id and queued ahead of the treatment that uses it (the queue is sent in order).
 
 ---
 
@@ -62,7 +63,7 @@ Effects:
 
 Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)" phones), which we can't control.
 
-- [ ] **Slice 1: `DateInput` molecule + format utils**
+- [x] **Slice 1: `DateInput` molecule + format utils** — _(this commit)_
   - Layers: UI / util / tests
   - Files: `client/src/components/molecules/DateInput.vue` (new), `client/src/utils/format.ts` (`toDisplayDate` / `parseDisplayDate`), `client/src/tests/DateInput.test.ts`
   - Behaviour:
@@ -74,7 +75,7 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Verify: tests cover typing, paste of `14/12/2026` and `2026-12-14`, invalid dates, min/max, the picker path and clearing
 
 - [ ] **Slice 2: Replace all 13 inputs**
-  - Files: `AnimalFormView.vue:69`, `AnimalListView.vue:190,197`, `BreedingEventsView.vue:81,88`, `LogBreedingView.vue:124`, `MilkHistoryView.vue:10,15` (keep `@change="resetAndFetch"`), `MilkRecordingView.vue:11`, `admin/AuditLogView.vue:68,76`, `admin/ReportsView.vue:30,34`
+  - Files: `AnimalFormView.vue:69`, `AnimalListView.vue:190,197`, `BreedingEventsView.vue:81,88`, `LogBreedingView.vue:124`, `MilkHistoryView.vue:10,15` (keep `@change="resetAndFetch"`), `MilkRecordingView.vue:11`, `admin/AuditLogView.vue:64,72`, `admin/ReportsView.vue:30,34`
   - Also check that `formatDate()` in `utils/format.ts` and its display sites render dd/mm/yyyy
   - Depends on: Slice 1
   - Verify: `grep 'type="date"' client/src` only matches inside `DateInput.vue`; existing view tests green; manual check on a phone set to English (US)
@@ -91,25 +92,26 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Layers: UI / store / i18n / tests
   - Files:
     - `components/molecules/MedicationQuickAddDialog.vue` (new): wraps `MedicationFormFields`, save/cancel, uses `medicationsStore`
-    - `LogTreatmentView.vue`: last `<option>` "+ Add new medication" in each med row, shown only when `authStore.hasPermission('can_manage_medications')` (admins by default); the new medication is auto-selected in **the row that opened the dialog**; withdrawal preview updates
+    - `LogTreatmentView.vue`: last `<option>` "+ Add new medication" in each med row (the select already tracks the previous value via `@focus` → `item._prevMedId`, reuse it to restore on cancel), shown only when `authStore.hasPermission('can_manage_medications')` (admins by default); the new medication is auto-selected in **the row that opened the dialog**; withdrawal preview updates
     - i18n (en + af)
-  - Required fields follow the existing Joi: `name`, `withdrawal_milk_hours/days`, `withdrawal_meat_days`
+  - Required fields follow the existing Joi (`server/services/writes/medications.ts`): `name`, `withdrawal_milk_hours`, `withdrawal_meat_days` (`withdrawal_milk_days` / `withdrawal_meat_hours` default to 0)
   - Depends on: Slice 1
-  - Verify: admin creates a med inline → selected, preview updated; a worker without the permission doesn't see the option; cancel leaves the row's previous selection; offline → clear "needs connection" error
+  - Verify: admin creates a med inline → selected, preview updated; a worker without the permission doesn't see the option; cancel leaves the row's previous selection; **offline:** create a med inline, use it in a treatment, reconnect → both sync (medication first) and the treatment shows the right withdrawal dates
 
 ---
 
 ## Release
 
 - [ ] CLAUDE.md components table: `DateInput`, `MedicationFormFields`, `MedicationQuickAddDialog`
-- [ ] MEMORY.md: latest migration (042 already shipped with 19.5; 20A adds none)
+- [ ] MEMORY.md: nothing to change (042 already shipped with 19.5; 20A adds none). Protocol rule 6: report to the orchestrator, don't edit
 - [ ] Full test suites, lint, typecheck, knip
-- [ ] Rebuild `client/dist`
+- [ ] Rebuild `client/dist` (the pre-commit hook rebuilds and stages it on every commit that touches `client/src`; review diffs exclude `client/dist`)
 
 ### Risks & Open Questions
 
 - `showPicker()` support: fine on Chrome/Android and iOS 16+; older browsers fall back to typing
-- Some tests may query `input[type="date"]`; update those selectors as part of Slice 2
+- Some tests query `input[type="date"]` (`AnimalFormView`, `MilkHistoryView`, `ReportsView`); update those selectors as part of Slice 2
+- Offline med then back online before the queue flushes: the treatment goes REST (`writeThrough` only queues when the _treatment_ has pending changes) and the server answers 404 "Medication not found" until sync sends the medication. Same pre-existing gap as any record that references another unsent record; out of scope for 20A
 
 ---
 
@@ -117,7 +119,8 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
 
 > Anything built differently from this plan, and why. An agent must record a deviation here **before** committing it. Unrecorded deviations are treated as bugs in review.
 
-_None yet._
+- **P1-S1 `formatDate()` / `formatDateTime()`:** the plan asked to check they render dd/mm/yyyy. They used the phone locale, so an English (US) phone showed "Dec 14, 2026". They now always put the day first ("14 Dec 2026", month name still from the phone locale) instead of switching to numeric dd/mm/yyyy: a month name can't be misread and the many display sites keep their look. An unparseable value now shows "—" instead of "Invalid Date".
+- **P1-S1 `DateInput` extras:** also exports `maskDisplayDate()` (the typing mask) from `utils/format.ts`; accepts `d/m/yyyy`, `-` and `.` separators; while the text is incomplete the model is `''` (an old value isn't kept while the user retypes it). Error text for an invalid date, a date before `min` and after `max` (`dateInput.*` i18n keys).
 
 ## Handoff log
 
