@@ -517,6 +517,7 @@
     "modeOne": "Een dier",
     "modeMany": "Baie diere",
     "bulkCost": "Totale koste (R), verdeel oor {n} (R{each} elk)",
+    "bulkCostNoTotal": "Totale koste (R), verdeel oor {n}",
     "bulkTooMany": "Kies hoogstens {max} diere op 'n slag",
     "bulkSaved": "Behandeling gestoor vir {n} diere",
     "bulkSavedOffline": "Op hierdie foon gestoor vir {n} diere. Dit sinkroniseer wanneer jy aanlyn is.",

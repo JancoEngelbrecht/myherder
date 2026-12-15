@@ -134,6 +134,26 @@ describe('AnimalGroupPicker', () => {
     expect(lastSelection(wrapper)).toEqual([])
   })
 
+  it('Enter in the search box does not submit the surrounding form', async () => {
+    const onSubmit = vi.fn()
+    const Host = {
+      components: { AnimalGroupPicker },
+      data: () => ({ ids: [] as string[] }),
+      template: '<form @submit.prevent="onSubmit"><AnimalGroupPicker v-model="ids" /></form>',
+      methods: { onSubmit },
+    }
+    const animalsStore = useAnimalsStore()
+    animalsStore.animals = herd
+    animalsStore.fetchAll = vi.fn()
+    useBreedTypesStore().fetchActive = vi.fn()
+    const wrapper = mount(Host, { attachTo: document.body })
+    const input = wrapper.find('input[type="search"]')
+    const event = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, bubbles: true })
+    input.element.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    wrapper.unmount()
+  })
+
   it('starts from the given ids', () => {
     const wrapper = mountPicker(herd, { modelValue: ['yb'] })
     expect(lastSelection(wrapper)).toEqual(['yb'])

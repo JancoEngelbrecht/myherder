@@ -23,6 +23,8 @@
       class="form-input"
       :placeholder="t('animalGroup.search')"
       :aria-label="t('animalGroup.search')"
+      enterkeyhint="search"
+      @keydown.enter.prevent
     />
 
     <div class="pick-head">

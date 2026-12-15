@@ -139,6 +139,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - Migration 043 index steps are now idempotent (named-index check), down() too.
   - `TreatmentDetailView` delete-batch error uses `resolveError(extractApiError(err), t)`.
   - Misleading server test title fixed; new tests: DELETED on push/re-post, timeout + undo (online / 404 / offline), failed undo keeps queued creates, Dexie v13 → v14 upgrade.
+- **Self-check after round 1 (Opus), fixed:** Enter in the picker's search box submitted the surrounding treatment form (saving the batch early); it is now swallowed. The bulk cost label leaves out "(R0.00 each)" until a cost is entered (new key `treatments.bulkCostNoTotal`).
 - **Review round 1, not changed (recorded):**
   - _Any `batch_id` on a single create:_ needed so queued offline creates carry the batch. A user with `can_log_treatments` could attach a treatment to someone else's batch, so "Delete whole batch" (admin only, shows the count first) would remove it too. Low risk, same farm only.
   - _Audit shape:_ an online batch writes one `treatment_batch` create entry; a batch synced from the offline queue writes one `treatment` create entry per row (it goes through the single create path). Undo always writes one `treatment_batch` delete entry.

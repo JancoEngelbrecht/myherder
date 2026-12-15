@@ -517,6 +517,7 @@
     "modeOne": "One animal",
     "modeMany": "Many animals",
     "bulkCost": "Total cost (R), split across {n} (R{each} each)",
+    "bulkCostNoTotal": "Total cost (R), split across {n}",
     "bulkTooMany": "Choose at most {max} animals at a time",
     "bulkSaved": "Treatment saved for {n} animals",
     "bulkSavedOffline": "Saved on this phone for {n} animals. It will sync when you are online.",

@@ -141,7 +141,9 @@
         <div class="form-group">
           <label for="cost">{{
             bulk
-              ? $t('treatments.bulkCost', { n: selectedIds.length, each: eachCost })
+              ? form.cost === '' || form.cost === null
+                ? $t('treatments.bulkCostNoTotal', { n: selectedIds.length })
+                : $t('treatments.bulkCost', { n: selectedIds.length, each: eachCost })
               : $t('treatments.cost')
           }}</label>
           <input

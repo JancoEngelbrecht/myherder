@@ -560,6 +560,14 @@ describe('LogTreatmentView — many animals', () => {
     expect((wrapper.vm as any).eachCost).toBe('33.33')
   })
 
+  it('leaves out the per-animal share until a cost is entered', async () => {
+    const wrapper = await bulkWrapper()
+    await pick(wrapper, ['a', 'b'])
+    expect(wrapper.find('label[for="cost"]').text()).toBe('treatments.bulkCostNoTotal')
+    await wrapper.find('#cost').setValue(10)
+    expect(wrapper.find('label[for="cost"]').text()).toBe('treatments.bulkCost')
+  })
+
   it('blocks save when no animal is chosen', async () => {
     const wrapper = await bulkWrapper()
     ;(wrapper.vm as any).form.medications[0].medication_id = 'med-1'
