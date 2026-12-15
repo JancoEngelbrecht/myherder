@@ -28,6 +28,7 @@ import type { MockedApi } from './helpers/mockedApi'
 import db, { ensureDeviceId } from '../db/indexedDB'
 import {
   enqueue,
+  enqueueMany,
   hasPending,
   getPending,
   getPendingCount,
@@ -1400,5 +1401,39 @@ describe('syncManager — init()', () => {
     await init()
 
     expect(pendingCount.value).toBe(1)
+  })
+})
+
+describe('syncManager — enqueueMany', () => {
+  it('queues every item in one go and refreshes the count once', async () => {
+    await enqueueMany('treatments', 'create', [
+      { id: 't-1', data: { id: 't-1' } },
+      { id: 't-2', data: { id: 't-2' } },
+    ])
+    expect(await db.syncQueue.count()).toBe(2)
+    expect(pendingCount.value).toBe(2)
+  })
+
+  it('folds deletes into queued creates like enqueue()', async () => {
+    await enqueueMany('treatments', 'create', [
+      { id: 't-1', data: { id: 't-1' } },
+      { id: 't-2', data: { id: 't-2' } },
+    ])
+    await enqueueMany('treatments', 'delete', [
+      { id: 't-1', data: { id: 't-1' } },
+      { id: 't-3', data: { id: 't-3' } },
+    ])
+    const entries = await db.syncQueue.toArray()
+    expect(entries.map((e) => `${e.action}:${e.id}`).sort()).toEqual(['create:t-2', 'delete:t-3'])
+  })
+
+  it('is all or nothing: one bad item queues none', async () => {
+    await expect(
+      enqueueMany('treatments', 'create', [
+        { id: 't-1', data: { id: 't-1' } },
+        { id: 't-2', data: { id: 't-2', bad: BigInt(1) as any } },
+      ])
+    ).rejects.toThrow()
+    expect(await db.syncQueue.count()).toBe(0)
   })
 })

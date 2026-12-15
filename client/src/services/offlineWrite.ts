@@ -9,7 +9,7 @@
 //     with the same client id, so a request the server did receive converges on
 //     one record instead of a duplicate (creates are idempotent by id).
 //   • Any other API error (validation, permission, 409) is thrown to the caller.
-import { enqueue, hasPending, isOfflineError } from './syncManager'
+import { enqueue, enqueueMany, hasPending, isOfflineError } from './syncManager'
 
 type Action = 'create' | 'update' | 'delete'
 
@@ -46,8 +46,11 @@ export async function writeThrough<T>(
  * receive converges on the same records instead of duplicating them.
  *
  * `maybeOnServer`: the request was sent while the device was online and failed
- * without an answer (timeout, dropped reply), so the server may already hold the
- * records. Whoever undoes them must also delete them on the server.
+ * without an answer (timeout, signal lost mid-request, dropped reply), so the server
+ * may already hold the records. Whoever undoes them must also delete them on the
+ * server. Judged by whether the device was online when the request STARTED: by the
+ * time a lost-signal error arrives, navigator.onLine is already false.
+ * All creates are queued in one transaction: all or none.
  */
 export async function writeThroughCreateBatch<T>(options: {
   entityType: string
@@ -59,17 +62,29 @@ export async function writeThroughCreateBatch<T>(options: {
   // Fresh client ids never have queued changes, but stay consistent with writeThrough
   const pending = await Promise.all(creates.map((c) => hasPending(entityType, c.id)))
   if (!pending.some(Boolean)) {
+    const onlineAtStart = navigator.onLine !== false
     try {
       return { result: await request(), queued: false, maybeOnServer: false }
     } catch (err) {
       if (!isOfflineError(err)) throw err
-      maybeOnServer = navigator.onLine !== false
+      maybeOnServer = onlineAtStart
     }
   }
-  for (const create of creates) {
-    await enqueue(entityType, 'create', create.id, create.data)
-  }
+  await enqueueMany(entityType, 'create', creates)
   return { result: null, queued: true, maybeOnServer }
+}
+
+/**
+ * Queue deletes for many records in one transaction, without a request (the caller
+ * already knows the server can't be reached, or the records were never sent: a
+ * delete of a record with a queued create drops both).
+ */
+export async function queueDeletes(entityType: string, ids: string[]): Promise<void> {
+  await enqueueMany(
+    entityType,
+    'delete',
+    ids.map((id) => ({ id, data: { id } }))
+  )
 }
 
 /**

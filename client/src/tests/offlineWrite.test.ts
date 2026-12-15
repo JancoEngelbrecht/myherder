@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { writeThrough, writeThroughBatch, writeThroughCreateBatch } from '../services/offlineWrite'
-import { enqueue, hasPending, isOfflineError } from '../services/syncManager'
+import {
+  queueDeletes,
+  writeThrough,
+  writeThroughBatch,
+  writeThroughCreateBatch,
+} from '../services/offlineWrite'
+import { enqueue, enqueueMany, hasPending, isOfflineError } from '../services/syncManager'
 
 vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
+  enqueueMany: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn((err) => !err.response),
 }))
@@ -141,14 +147,27 @@ describe('writeThroughCreateBatch', () => {
     const request = vi.fn().mockRejectedValue(new Error('Network Error'))
     const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
     expect(out.queued).toBe(true)
-    expect(enqueue).toHaveBeenCalledTimes(2)
-    expect(enqueue).toHaveBeenCalledWith('treatments', 'create', 't-2', creates[1].data)
+    // One call (one transaction) for all of them
+    expect(enqueueMany).toHaveBeenCalledTimes(1)
+    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'create', creates)
   })
 
   it('flags maybeOnServer when the request failed while the device was online', async () => {
     const request = vi.fn().mockRejectedValue(new Error('timeout'))
     const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
     expect(out.maybeOnServer).toBe(true)
+  })
+
+  it('flags maybeOnServer when the signal is lost mid-request (online at start)', async () => {
+    let online = true
+    const spy = vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
+    const request = vi.fn().mockImplementation(async () => {
+      online = false // coverage drops before the reply
+      throw new Error('Network Error')
+    })
+    const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
+    expect(out.maybeOnServer).toBe(true)
+    spy.mockRestore()
   })
 
   it('does not flag maybeOnServer when the device is offline', async () => {
@@ -168,6 +187,17 @@ describe('writeThroughCreateBatch', () => {
         request: vi.fn().mockRejectedValue(err),
       })
     ).rejects.toThrow('Bad')
-    expect(enqueue).not.toHaveBeenCalled()
+    expect(enqueueMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('queueDeletes', () => {
+  it('queues a delete per id in one call', async () => {
+    vi.clearAllMocks()
+    await queueDeletes('treatments', ['a', 'b'])
+    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'delete', [
+      { id: 'a', data: { id: 'a' } },
+      { id: 'b', data: { id: 'b' } },
+    ])
   })
 })

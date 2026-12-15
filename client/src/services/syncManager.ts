@@ -58,50 +58,82 @@ async function enqueue(
   data,
   options: { baseUpdatedAt?: string | null } = {}
 ) {
-  const payload = plain(data) || {}
+  const user = await currentUser()
+  await db.transaction('rw', db.syncQueue, () =>
+    queueOne(user, entityType, action, id, data, options)
+  )
+  await refreshPendingCount()
+  requestBackgroundSync()
+}
+
+/**
+ * Many changes of one kind in ONE transaction (all queued or none), with the same
+ * folding rules as enqueue() and one count refresh: "treat a group" queues up to 500.
+ */
+async function enqueueMany(
+  entityType,
+  action,
+  items: Array<{ id: string; data: Record<string, unknown>; baseUpdatedAt?: string | null }>
+) {
+  if (!items.length) return
   const user = await currentUser()
   await db.transaction('rw', db.syncQueue, async () => {
-    const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
-      (e) => !isInFlight(e)
-    )
-    const pendingCreate = open.find((e) => e.action === 'create')
-    const pendingUpdate = open.find((e) => e.action === 'update')
-    // An edit folds only into this worker's own waiting change, so it is
-    // never sent under another worker's name
-    const ownCreate = pendingCreate && isOwnEntry(pendingCreate, user?.id)
-    const ownUpdate = pendingUpdate && isOwnEntry(pendingUpdate, user?.id)
-
-    if (action === 'update' && (ownCreate || ownUpdate)) {
-      const target = ownCreate ? pendingCreate : pendingUpdate
-      await db.syncQueue.update(target.autoId, {
-        data: { ...target.data, ...payload },
-        attempts: 0,
-        lastError: null,
-      })
-      return
+    for (const item of items) {
+      await queueOne(user, entityType, action, item.id, item.data, item)
     }
-    if (action === 'delete' && pendingCreate) {
-      await db.syncQueue.bulkDelete(open.map((e) => e.autoId))
-      return
-    }
-    if (action === 'delete' && pendingUpdate) {
-      await db.syncQueue.bulkDelete(open.filter((e) => e.action === 'update').map((e) => e.autoId))
-    }
-    await db.syncQueue.add({
-      id,
-      entityType,
-      action,
-      data: payload,
-      baseUpdatedAt: action === 'update' ? (options.baseUpdatedAt ?? null) : null,
-      userId: user?.id ?? null,
-      userName: user?.full_name ?? null,
-      createdAt: new Date().toISOString(),
-      attempts: 0,
-      lastError: null,
-    })
   })
   await refreshPendingCount()
   requestBackgroundSync()
+}
+
+/** Queue one change inside the caller's syncQueue transaction (see enqueue). */
+async function queueOne(
+  user,
+  entityType,
+  action,
+  id,
+  data,
+  options: { baseUpdatedAt?: string | null } = {}
+) {
+  const payload = plain(data) || {}
+  const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
+    (e) => !isInFlight(e)
+  )
+  const pendingCreate = open.find((e) => e.action === 'create')
+  const pendingUpdate = open.find((e) => e.action === 'update')
+  // An edit folds only into this worker's own waiting change, so it is
+  // never sent under another worker's name
+  const ownCreate = pendingCreate && isOwnEntry(pendingCreate, user?.id)
+  const ownUpdate = pendingUpdate && isOwnEntry(pendingUpdate, user?.id)
+
+  if (action === 'update' && (ownCreate || ownUpdate)) {
+    const target = ownCreate ? pendingCreate : pendingUpdate
+    await db.syncQueue.update(target.autoId, {
+      data: { ...target.data, ...payload },
+      attempts: 0,
+      lastError: null,
+    })
+    return
+  }
+  if (action === 'delete' && pendingCreate) {
+    await db.syncQueue.bulkDelete(open.map((e) => e.autoId))
+    return
+  }
+  if (action === 'delete' && pendingUpdate) {
+    await db.syncQueue.bulkDelete(open.filter((e) => e.action === 'update').map((e) => e.autoId))
+  }
+  await db.syncQueue.add({
+    id,
+    entityType,
+    action,
+    data: payload,
+    baseUpdatedAt: action === 'update' ? (options.baseUpdatedAt ?? null) : null,
+    userId: user?.id ?? null,
+    userName: user?.full_name ?? null,
+    createdAt: new Date().toISOString(),
+    attempts: 0,
+    lastError: null,
+  })
 }
 
 /** Whether this record still has unsent local changes (they must reach the server first). */
@@ -669,6 +701,7 @@ export {
 
   // Queue operations
   enqueue,
+  enqueueMany,
   hasPending,
   getPending,
   getPendingCount,

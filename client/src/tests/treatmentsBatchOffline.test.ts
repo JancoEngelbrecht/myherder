@@ -215,6 +215,38 @@ describe('treat a group — save timed out (the server may have it)', () => {
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
   })
 
+  it('signal lost mid-save (offline by the time the error arrives): undo still deletes on the server', async () => {
+    const ids = await seedHerd(3)
+    api.post.mockImplementation(async () => {
+      online = false // coverage drops after the request left the phone
+      throw NETWORK_ERROR
+    })
+    const store = useTreatmentsStore()
+    const { batchId, queued } = await store.createBatch(baseInput(ids))
+    expect(queued).toBe(true)
+    online = true
+    api.delete.mockResolvedValue({ data: {} })
+
+    await store.removeBatch(batchId)
+
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`)
+    expect(await getPending()).toHaveLength(0)
+  })
+
+  it('the detail count includes rows of the batch still waiting on this phone', async () => {
+    const ids = await seedHerd(3)
+    api.post.mockRejectedValue(TIMEOUT)
+    const store = useTreatmentsStore()
+    const { batchId } = await store.createBatch(baseInput(ids))
+    const first = (await db.treatments.where('batch_id').equals(batchId).first())!
+    // The server knows only one of them so far
+    api.get.mockResolvedValue({ data: { ...first, batch_size: 1 } })
+
+    const shown = await store.fetchOne(first.id)
+
+    expect(shown.batch_size).toBe(3)
+  })
+
   it('undo online when the save never arrived (404) is fine', async () => {
     const ids = await seedHerd(2)
     api.post.mockRejectedValue(TIMEOUT)

@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
+import { queueDeletes, writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
 import { hasPending, isOfflineError } from '../services/syncManager'
 import { splitCost } from '../utils/splitCost'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
@@ -270,44 +270,22 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     const backup = treatments.value.filter((t) => t.batch_id === batchId)
     treatments.value = treatments.value.filter((t) => t.batch_id !== batchId)
     try {
-      let offlineErr: unknown = null
+      let serverUnreachable = false
       if (serverIds.length) {
         try {
           await api.delete(`/treatments/batch/${batchId}`)
         } catch (err: any) {
-          if (isOfflineError(err)) offlineErr = err
+          if (isOfflineError(err)) serverUnreachable = true
           // 404: none of it is on the server (it never arrived) — nothing to delete there
           else if (err?.response?.status !== 404) throw err
         }
       }
 
-      for (const id of unsent) {
-        // Has a queued create, so writeThrough queues the delete and the queue drops both
-        await writeThrough({
-          entityType: 'treatments',
-          action: 'delete',
-          id,
-          data: { id },
-          request: () => api.delete(`/treatments/${id}`),
-        })
-      }
-
-      if (offlineErr) {
-        // Queue a delete per server row. writeThrough gets the error we already have,
-        // so it queues at once instead of trying (and timing out) once per row.
-        // A server delete of a row that never arrived is applied as a no-op.
-        for (const id of serverIds) {
-          await writeThrough({
-            entityType: 'treatments',
-            action: 'delete',
-            id,
-            data: { id },
-            request: async () => {
-              throw offlineErr
-            },
-          })
-        }
-      }
+      // Unsent rows: a delete of a record with a queued create drops both from the queue
+      await queueDeletes('treatments', [...unsent])
+      // Offline: the server rows get a queued delete each (one transaction). A server
+      // delete of a row that never arrived is applied as a no-op.
+      if (serverUnreachable) await queueDeletes('treatments', serverIds)
       await db.treatments.bulkDelete(ids)
     } catch (err) {
       treatments.value.unshift(...backup)
@@ -321,6 +299,11 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     error.value = null
     try {
       const { data } = await api.get(`/treatments/${id}`)
+      if (data.batch_id) {
+        // Rows of the batch still waiting on this phone count too (Delete whole batch removes them)
+        const local = await db.treatments.where('batch_id').equals(data.batch_id).count()
+        data.batch_size = Math.max(data.batch_size ?? 0, local)
+      }
       const idx = treatments.value.findIndex((t) => t.id === id)
       if (idx >= 0) treatments.value[idx] = data
       else treatments.value.push(data)
