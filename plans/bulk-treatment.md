@@ -15,7 +15,7 @@
 | Status        | IN REVIEW          |
 | Current slice | all slices done    |
 | Branch        | `phase-20c`        |
-| Last commit   | S4 (see Handoff)   |
+| Last commit   | see Handoff log    |
 | Last updated  | 2026-12-15         |
 | Blockers      | none (20B is DONE) |
 
@@ -97,7 +97,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - `removeBatch`: rows with unsent changes (`hasPending`) go through per-row `writeThrough` delete (queue compaction drops them); the rest go in one `DELETE /treatments/batch/:id` online, or per-row queued deletes offline
   - Verify: online save of 50 → 1 request + Undo toast (admin only); offline save of 50 → 50 queued, synced on reconnect; offline Undo before sync → queue emptied, nothing reaches the server
 
-- [x] **Slice 4: Batch info on treatment detail** — `S4HASH`
+- [x] **Slice 4: Batch info on treatment detail** — `b8cfc7d`
   - Files: `TreatmentDetailView.vue`: "Part of a batch of N animals" + admin "Delete whole batch" via `ConfirmDialog`; `GET /api/treatments/:id` returns `batch_size` when `batch_id` is set
   - Verify: confirm → all N gone, return to list; non-admin sees info, no button
 
@@ -128,9 +128,21 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - `GET /:id` `batch_size` moved into Slice 1 (server) so Slice 4 is UI only.
   - Owns extended: help topic files, CLAUDE.md. Plan file itself holds the user's earlier uncommitted edits; they ride along in the first plan commit.
 - **S1:** a batch writes ONE audit entry (`treatment_batch`) on create as well as delete, not one per animal. `POST /batch` answers `{ batch_id, count, treatments[] }` (rows joined like `GET /treatments`). MariaDB showed rows of one batch share a `created_at` second, so tests key by animal, not order.
-- **S3 Dexie:** v7–v13 now declare a `SCHEMA_V13` without `batch_id`; only v14 declares it. All versions used to share one schema object, and Dexie only builds a new index on upgrade when the previous version's declared schema lacks it.
+- **S3 Dexie:** v7–v13 declare a `SCHEMA_V13` without `batch_id`; only v14 declares it, matching Dexie's documented model. (Review round 1 showed Dexie 4 reads the installed schema on upgrade, so the old shared object would also have worked; `indexedDBUpgrade.test.ts` now guards the v13 → v14 upgrade either way.)
 - **S3 extra files:** `client/src/utils/splitCost.ts` (client copy of the server split, parity-tested in `server/tests/clientParity.test.ts`), `client/src/tests/treatmentsBatchOffline.test.ts` (real fake-indexeddb queue + `pushChanges`).
 - **S3 offline undo of synced rows:** if the batch DELETE fails offline, `removeBatch` queues a delete per row passing `writeThrough` the error it already got, so no second request per row is attempted.
+- **Plan names:** the test file is `server/tests/treatments-batch.test.ts` (this repo's tests are `.ts`); the service function is `removeBatch` (plan: `deleteBatch`).
+- **Review round 1 (Opus auditor), fixed:**
+  - _Undo after a save that timed out_ (important): `writeThroughCreateBatch` now reports `maybeOnServer` (the request failed while the device was online), the store flags those local rows `maybe_on_server`, and `removeBatch` also deletes them on the server (`DELETE /batch`, 404 = fine; offline = a queued delete per row, applied as a no-op if the row never arrived).
+  - _Failed undo left unsyncable rows_ (important): `removeBatch` now sends the server DELETE first and drops queued creates only after it succeeded (or 404 / offline); a real server error changes nothing on the phone.
+  - _Undone batch coming back_ (minor ×2): a treatment create (single, sync push, or batch) whose client id has a `sync_tombstones` row is refused `409 DELETED` (not retryable; shows in the Sync panel). Migration 043 adds index `(farm_id, entity_id)` on `sync_tombstones` for that lookup.
+  - Migration 043 index steps are now idempotent (named-index check), down() too.
+  - `TreatmentDetailView` delete-batch error uses `resolveError(extractApiError(err), t)`.
+  - Misleading server test title fixed; new tests: DELETED on push/re-post, timeout + undo (online / 404 / offline), failed undo keeps queued creates, Dexie v13 → v14 upgrade.
+- **Review round 1, not changed (recorded):**
+  - _Any `batch_id` on a single create:_ needed so queued offline creates carry the batch. A user with `can_log_treatments` could attach a treatment to someone else's batch, so "Delete whole batch" (admin only, shows the count first) would remove it too. Low risk, same farm only.
+  - _Audit shape:_ an online batch writes one `treatment_batch` create entry; a batch synced from the offline queue writes one `treatment` create entry per row (it goes through the single create path). Undo always writes one `treatment_batch` delete entry.
+  - _Undo toast without ConfirmDialog:_ the plan asks for an Undo toast; tapping Undo is itself the explicit choice, and it only removes what was just saved. "Delete whole batch" on the detail screen does use ConfirmDialog.
 
 ## Handoff log
 
@@ -147,4 +159,11 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 > - Notes / open questions: …
 > ```
 
-_No sessions yet._
+### 2026-12-15 — plan check + S1–S4 + Release + review round 1 — DONE (IN REVIEW)
+
+- Done: prerequisite check (BE 905 / FE 1011 green on `main` `0fe5ed4`); plan check (see Deviations); all four slices; CLAUDE.md; help topic; Opus auditor review round 1, fixes above.
+- Commit(s): `12300de` S1, `48e3471` S2, `1d017c8` S3, `b8cfc7d` S4, then the review-fix commit. Branch `phase-20c`, not pushed.
+- Tests: see the final summary of the session (BE + FE full suites, lint, both typechecks, knip clean on new code); MariaDB 11.4 (TZ=UTC) 37/37 after S1 and after the last server change.
+- Production (read-only, 2026-12-15): MariaDB 11.4.14, migrations at 042, `treatments` empty, no `batch_id` column or index-name clash; 043 is safe.
+- Next: orchestrator `/code-review`, phone check, then merge + deploy. MEMORY.md: latest migration 043 (orchestrator).
+- Notes: this plan file also carried the user's earlier uncommitted edits; they went in with the S1 commit.

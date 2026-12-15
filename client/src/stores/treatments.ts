@@ -215,7 +215,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
         },
       }
     })
-    const { result, queued } = await writeThroughCreateBatch({
+    const { result, queued, maybeOnServer } = await writeThroughCreateBatch({
       entityType: 'treatments',
       creates,
       request: async () =>
@@ -232,8 +232,16 @@ export const useTreatmentsStore = defineStore('treatments', () => {
           })
         ).data,
     })
+    // A save that timed out may still have reached the server: remembered on the
+    // local rows so an undo also deletes the batch there (local-only flag; a pull
+    // replaces the row with the server copy)
     const rows: any[] = queued
-      ? await Promise.all(creates.map((c) => buildLocalTreatment(c.data)))
+      ? await Promise.all(
+          creates.map(async (c) => ({
+            ...(await buildLocalTreatment(c.data)),
+            ...(maybeOnServer ? { maybe_on_server: true } : {}),
+          }))
+        )
       : result.treatments
     await db.treatments.bulkPut(rows)
     treatments.value.unshift(...rows)
@@ -241,56 +249,63 @@ export const useTreatmentsStore = defineStore('treatments', () => {
   }
 
   /**
-   * Undo a batch (admin). Rows still unsent in the queue are dropped from it (the
-   * queue folds create+delete); the rest go in one DELETE online, or as queued
-   * deletes offline.
+   * Undo a batch (admin).
+   *  1. Rows the server has (or may have, after a save that timed out) are deleted
+   *     there first, in one DELETE. A real server error stops here with nothing
+   *     changed on the phone.
+   *  2. Rows still unsent in the queue are then dropped from it (the queue folds
+   *     create + delete into nothing).
+   *  3. Offline, step 1 becomes a queued delete per row.
    */
   async function removeBatch(batchId: string) {
     const rows: any[] = await db.treatments.where('batch_id').equals(batchId).toArray()
+    const maybeOnServer = new Set(rows.filter((r) => r.maybe_on_server).map((r) => r.id))
     const known = new Set(rows.map((r) => r.id))
     for (const t of treatments.value) if (t.batch_id === batchId) known.add(t.id)
     const ids = [...known]
     const unsent = new Set<string>()
     for (const id of ids) if (await hasPending('treatments', id)) unsent.add(id)
+    const serverIds = ids.filter((id) => !unsent.has(id) || maybeOnServer.has(id))
 
     const backup = treatments.value.filter((t) => t.batch_id === batchId)
     treatments.value = treatments.value.filter((t) => t.batch_id !== batchId)
     try {
-      // The queue entry's own delete can't reach the server; no request is made for these
-      const dropUnsent = (id: string) =>
-        writeThrough({
+      let offlineErr: unknown = null
+      if (serverIds.length) {
+        try {
+          await api.delete(`/treatments/batch/${batchId}`)
+        } catch (err: any) {
+          if (isOfflineError(err)) offlineErr = err
+          // 404: none of it is on the server (it never arrived) — nothing to delete there
+          else if (err?.response?.status !== 404) throw err
+        }
+      }
+
+      for (const id of unsent) {
+        // Has a queued create, so writeThrough queues the delete and the queue drops both
+        await writeThrough({
           entityType: 'treatments',
           action: 'delete',
           id,
           data: { id },
           request: () => api.delete(`/treatments/${id}`),
         })
-      for (const id of unsent) await dropUnsent(id)
+      }
 
-      const sent = ids.filter((id) => !unsent.has(id))
-      if (sent.length) {
-        try {
-          await api.delete(`/treatments/batch/${batchId}`)
-        } catch (err: any) {
-          if (err?.response?.status === 404) {
-            // Already gone on the server (unsent rows never reached it)
-          } else if (isOfflineError(err)) {
-            // Offline: queue a delete per row. Hand writeThrough the error we just got so
-            // it queues at once instead of trying (and timing out) once per row.
-            for (const id of sent) {
-              await writeThrough({
-                entityType: 'treatments',
-                action: 'delete',
-                id,
-                data: { id },
-                request: async () => {
-                  throw err
-                },
-              })
-            }
-          } else {
-            throw err
-          }
+      if (offlineErr) {
+        // Queue a delete per server row. writeThrough gets the error we already have,
+        // so it queues at once instead of trying (and timing out) once per row.
+        // A server delete of a row that never arrived is applied as a no-op.
+        for (const id of serverIds) {
+          await writeThrough({
+            entityType: 'treatments',
+            action: 'delete',
+            id,
+            data: { id },
+            request: async () => {
+              throw offlineErr
+            },
+          })
         }
       }
       await db.treatments.bulkDelete(ids)

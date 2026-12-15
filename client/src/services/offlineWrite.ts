@@ -44,26 +44,32 @@ export async function writeThrough<T>(
  * (e.g. "treat a group"). Offline, or on any network failure, each record is
  * queued as its own create with its client id, so a request the server did
  * receive converges on the same records instead of duplicating them.
+ *
+ * `maybeOnServer`: the request was sent while the device was online and failed
+ * without an answer (timeout, dropped reply), so the server may already hold the
+ * records. Whoever undoes them must also delete them on the server.
  */
 export async function writeThroughCreateBatch<T>(options: {
   entityType: string
   creates: Array<{ id: string; data: Record<string, unknown> }>
   request: () => Promise<T>
-}): Promise<{ result: T | null; queued: boolean }> {
+}): Promise<{ result: T | null; queued: boolean; maybeOnServer: boolean }> {
   const { entityType, creates, request } = options
+  let maybeOnServer = false
   // Fresh client ids never have queued changes, but stay consistent with writeThrough
   const pending = await Promise.all(creates.map((c) => hasPending(entityType, c.id)))
   if (!pending.some(Boolean)) {
     try {
-      return { result: await request(), queued: false }
+      return { result: await request(), queued: false, maybeOnServer: false }
     } catch (err) {
       if (!isOfflineError(err)) throw err
+      maybeOnServer = navigator.onLine !== false
     }
   }
   for (const create of creates) {
     await enqueue(entityType, 'create', create.id, create.data)
   }
-  return { result: null, queued: true }
+  return { result: null, queued: true, maybeOnServer }
 }
 
 /**

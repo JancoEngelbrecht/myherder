@@ -105,6 +105,22 @@ async function skipsMilkWithdrawal(
   return NON_MILKING_PHASES.has(computeLifePhase(animal, breedType, speciesCode))
 }
 
+/**
+ * Treatments are hard-deleted, so a re-sent create would bring a deleted one back
+ * (e.g. the rest of an offline batch still queued on a worker's phone after an admin
+ * undid it). A tombstone for the id means it was deleted: refuse with DELETED.
+ */
+async function assertNotDeleted(ctx: WriteContext, ids: string[]) {
+  for (let i = 0; i < ids.length; i += 200) {
+    const hit = await ctx
+      .trx('sync_tombstones')
+      .where({ farm_id: ctx.farmId, entity_type: entityType })
+      .whereIn('entity_id', ids.slice(i, i + 200))
+      .first('entity_id')
+    if (hit) throw new DomainError(409, 'This record was deleted', { code: 'DELETED' })
+  }
+}
+
 /** Active medications of the farm by id; 404 when one is missing or inactive. */
 async function loadMedications(ctx: WriteContext, medications: Array<{ medication_id: string }>) {
   const medIds = medications.map((item) => item.medication_id)
@@ -204,6 +220,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
 
   const existing = await findExistingForCreate(ctx, table, value.id, 'administered_by')
   if (existing) return { created: false, row: existing }
+  if (value.id) await assertNotDeleted(ctx, [value.id])
 
   const animal = await findAnimal(ctx, value.animal_id)
   if (value.health_issue_id) {
@@ -267,6 +284,8 @@ export async function createBatch(ctx: WriteContext, input: Record<string, unkno
     return { created: false, batchId: value.batch_id, count: existing.length }
   }
   if (clientIds.length) {
+    // An undone batch re-sent with the same ids must not come back
+    await assertNotDeleted(ctx, clientIds)
     const taken = await ctx.trx(table).whereIn('id', clientIds).first('id')
     if (taken) throw new DomainError(409, 'Id already in use')
   }

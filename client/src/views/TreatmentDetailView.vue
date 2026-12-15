@@ -155,6 +155,7 @@ import { useI18n } from 'vue-i18n'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useAuthStore } from '../stores/auth'
 import { formatDateTime } from '../utils/format'
+import { extractApiError, resolveError } from '../utils/apiError'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
@@ -206,8 +207,8 @@ async function handleDeleteBatch() {
   try {
     await treatmentsStore.removeBatch(treatment.value.batch_id)
     router.back()
-  } catch {
-    error.value = t('common.error')
+  } catch (err) {
+    error.value = resolveError(extractApiError(err), t)
     showBatchDialog.value = false
   } finally {
     deleting.value = false

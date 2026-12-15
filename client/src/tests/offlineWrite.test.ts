@@ -133,7 +133,7 @@ describe('writeThroughCreateBatch', () => {
   it('one request, nothing queued, when online', async () => {
     const request = vi.fn().mockResolvedValue({ ok: true })
     const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
-    expect(out).toEqual({ result: { ok: true }, queued: false })
+    expect(out).toEqual({ result: { ok: true }, queued: false, maybeOnServer: false })
     expect(enqueue).not.toHaveBeenCalled()
   })
 
@@ -143,6 +143,20 @@ describe('writeThroughCreateBatch', () => {
     expect(out.queued).toBe(true)
     expect(enqueue).toHaveBeenCalledTimes(2)
     expect(enqueue).toHaveBeenCalledWith('treatments', 'create', 't-2', creates[1].data)
+  })
+
+  it('flags maybeOnServer when the request failed while the device was online', async () => {
+    const request = vi.fn().mockRejectedValue(new Error('timeout'))
+    const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
+    expect(out.maybeOnServer).toBe(true)
+  })
+
+  it('does not flag maybeOnServer when the device is offline', async () => {
+    const spy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const request = vi.fn().mockRejectedValue(new Error('Network Error'))
+    const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
+    expect(out.maybeOnServer).toBe(false)
+    spy.mockRestore()
   })
 
   it('throws server errors instead of queueing', async () => {

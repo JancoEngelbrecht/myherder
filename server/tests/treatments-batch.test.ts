@@ -463,7 +463,7 @@ describe('sync push of a batch', () => {
     expect(rows.reduce((sum, r) => sum + Math.round(Number(r.cost) * 100), 0)).toBe(10000)
   })
 
-  it('deletes every queued row of a batch and leaves tombstones; a REST create of the same batch later is rejected as deleted rows are gone', async () => {
+  it('deletes every queued row of a batch and leaves tombstones', async () => {
     const medId = await createMedication()
     const body = batchBody([await createAnimal(), await createAnimal()], medId)
     expect((await post(body)).status).toBe(201)
@@ -486,6 +486,52 @@ describe('sync push of a batch', () => {
       .set('Authorization', adminToken())
     const tombstoned = pull.body.deleted.map((d) => d.id)
     for (const t of body.treatments) expect(tombstoned).toContain(t.id)
+  })
+
+  it('the rest of an offline batch, pushed after an undo, is refused as DELETED (no partial batch comes back)', async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal(), await createAnimal()], medId)
+    expect((await post(body)).status).toBe(201)
+    await request(app)
+      .delete(`/api/treatments/batch/${body.batch_id}`)
+      .set('Authorization', adminToken())
+
+    // A phone still holding the queued create of one of those rows pushes it now
+    const t = body.treatments[0]
+    const res = await push([
+      {
+        entityType: 'treatments',
+        action: 'create',
+        id: t.id,
+        data: {
+          id: t.id,
+          animal_id: t.animal_id,
+          batch_id: body.batch_id,
+          medications: body.medications,
+          treatment_date: body.treatment_date,
+        },
+      },
+    ])
+
+    expect(res.body.results[0].status).toBe('error')
+    expect(res.body.results[0].code).toBe('DELETED')
+    expect(res.body.results[0].retryable).toBe(false)
+    expect(await rowsOf(body.batch_id)).toHaveLength(0)
+  })
+
+  it('re-posting an undone batch is refused as DELETED', async () => {
+    const medId = await createMedication()
+    const body = batchBody([await createAnimal(), await createAnimal()], medId)
+    expect((await post(body)).status).toBe(201)
+    await request(app)
+      .delete(`/api/treatments/batch/${body.batch_id}`)
+      .set('Authorization', adminToken())
+
+    const res = await post(body)
+
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('This record was deleted')
+    expect(await rowsOf(body.batch_id)).toHaveLength(0)
   })
 
   it("a worker's queued delete of a batch row is refused (admin only)", async () => {

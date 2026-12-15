@@ -14,7 +14,8 @@ vi.mock('../services/api', () => ({
   },
 }))
 
-Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true })
+let online = true
+Object.defineProperty(navigator, 'onLine', { get: () => online, configurable: true })
 if (!('serviceWorker' in navigator)) {
   Object.defineProperty(navigator, 'serviceWorker', { value: undefined, configurable: true })
 }
@@ -78,11 +79,16 @@ beforeEach(async () => {
   if (!db.isOpen()) await db.open()
   for (const t of db.tables) await t.clear()
   pendingCount.value = 0
+  online = true
 })
 
 afterEach(() => destroyListeners())
 
 describe('treat a group — offline', () => {
+  beforeEach(() => {
+    online = false
+  })
+
   it('queues one create per animal, all with the batch_id and the split cost', async () => {
     const ids = await seedHerd(50)
     api.post.mockRejectedValue(NETWORK_ERROR)
@@ -154,6 +160,7 @@ describe('treat a group — offline', () => {
     const ids = await seedHerd(5)
     const store = useTreatmentsStore()
     // Saved online first: the server answered, nothing queued
+    online = true
     api.post.mockImplementation(async (url: string, body: any) => ({
       data: {
         batch_id: body.batch_id,
@@ -170,6 +177,7 @@ describe('treat a group — offline', () => {
     expect(await getPending()).toHaveLength(0)
 
     // Now the phone is offline: the single batch DELETE fails
+    online = false
     api.delete.mockRejectedValue(NETWORK_ERROR)
     await store.removeBatch(batchId)
 
@@ -181,9 +189,58 @@ describe('treat a group — offline', () => {
     )
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
 
+    online = true
     mockPushApplied()
     await pushChanges()
     expect(await getPending()).toHaveLength(0)
+  })
+})
+
+describe('treat a group — save timed out (the server may have it)', () => {
+  const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
+
+  it('undo online also deletes the batch on the server, and the queue empties', async () => {
+    const ids = await seedHerd(4)
+    api.post.mockRejectedValue(TIMEOUT)
+    const store = useTreatmentsStore()
+    const { batchId, queued } = await store.createBatch(baseInput(ids))
+    expect(queued).toBe(true)
+    expect(await getPending()).toHaveLength(4)
+    api.delete.mockResolvedValue({ data: { count: 4 } })
+
+    await store.removeBatch(batchId)
+
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`)
+    expect(await getPending()).toHaveLength(0)
+    expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
+  })
+
+  it('undo online when the save never arrived (404) is fine', async () => {
+    const ids = await seedHerd(2)
+    api.post.mockRejectedValue(TIMEOUT)
+    const store = useTreatmentsStore()
+    const { batchId } = await store.createBatch(baseInput(ids))
+    api.delete.mockRejectedValue(Object.assign(new Error('nf'), { response: { status: 404 } }))
+
+    await store.removeBatch(batchId)
+
+    expect(await getPending()).toHaveLength(0)
+  })
+
+  it('undo offline drops the creates and queues a delete per row for the server', async () => {
+    const ids = await seedHerd(3)
+    api.post.mockRejectedValue(TIMEOUT)
+    const store = useTreatmentsStore()
+    const { batchId } = await store.createBatch(baseInput(ids))
+    online = false
+    api.delete.mockRejectedValue(NETWORK_ERROR)
+
+    await store.removeBatch(batchId)
+
+    const queue = await getPending()
+    expect(queue).toHaveLength(3)
+    expect(queue.every((q: any) => q.action === 'delete')).toBe(true)
+    expect(api.delete).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -256,6 +313,32 @@ describe('treat a group — online', () => {
     expect(api.delete).toHaveBeenCalledTimes(1)
     expect(await getPending()).toHaveLength(0) // the unsent create is gone, no delete queued
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
+  })
+
+  it('a failed undo with unsent rows changes nothing: their creates stay queued', async () => {
+    const ids = await seedHerd(2)
+    const store = useTreatmentsStore()
+    api.post.mockImplementation(async (url: string, body: any) => ({
+      data: {
+        treatments: body.treatments.map((t: any) => ({
+          id: t.id,
+          animal_id: t.animal_id,
+          batch_id: body.batch_id,
+        })),
+      },
+    }))
+    const { batchId } = await store.createBatch(baseInput(ids))
+    const { enqueue } = await import('../services/syncManager')
+    await db.treatments.put({ id: 'unsent-2', animal_id: 'cow-0', batch_id: batchId })
+    await enqueue('treatments', 'create', 'unsent-2', { id: 'unsent-2', batch_id: batchId })
+    api.delete.mockRejectedValue(Object.assign(new Error('Server'), { response: { status: 500 } }))
+
+    await expect(store.removeBatch(batchId)).rejects.toThrow('Server')
+
+    const queue = await getPending()
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({ id: 'unsent-2', action: 'create' })
+    expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(3)
   })
 
   it('treats an already-gone batch (404) as undone', async () => {
