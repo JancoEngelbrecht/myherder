@@ -183,10 +183,12 @@ function handleInput(event) {
   gap: 1rem;
 }
 
+/* Name sits under the tag: beside it, the litres input + status badge left it ~1 char */
 .cow-info {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
   flex: 1;
   min-width: 0;
 }
@@ -199,7 +201,8 @@ function handleInput(event) {
 }
 
 .cow-name {
-  font-size: 0.9rem;
+  max-width: 100%;
+  font-size: 0.85rem;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
