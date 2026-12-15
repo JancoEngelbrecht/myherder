@@ -72,7 +72,7 @@
         :sync-status="milkStore.getStatus(cow.id)"
         :on-withdrawal="isOnWithdrawal(cow.id)"
         :withdrawal-until="withdrawalEndDate(cow.id)"
-        :readonly="milkStore.offlineUnavailable"
+        :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
         @update="(litres) => handleUpdate(cow.id, litres)"
       />
     </div>
@@ -214,7 +214,12 @@ function handleUpdate(cowId, litres) {
   )
 }
 
+// The date box is empty or half typed: entries would land on the previous date
+// while the box shows something else, so the cards are read-only until it's valid
+const dateFieldEmpty = ref(false)
+
 function onDateChange(value: string) {
+  dateFieldEmpty.value = !value
   if (!value || value === selectedDate.value) return
   selectedDate.value = value
   // Reset to a sensible default time for the newly chosen date. The computed

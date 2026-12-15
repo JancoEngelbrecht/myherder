@@ -224,4 +224,45 @@ describe('DateInput', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.date-input-error').text()).toBe('dateInput.invalid')
   })
+
+  it('says a required field is empty once the user leaves it', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14', required: true })
+    await textInput(wrapper).setValue('')
+    await textInput(wrapper).trigger('blur')
+    expect(wrapper.find('.date-input-error').text()).toBe('common.required')
+  })
+
+  it('emits change on blur after leaving a date half retyped', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await textInput(wrapper).setValue('14/12/20')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    await textInput(wrapper).trigger('blur')
+    expect(wrapper.emitted('change')).toEqual([['']])
+    await textInput(wrapper).trigger('blur')
+    expect(wrapper.emitted('change')).toHaveLength(1)
+  })
+
+  it('keeps the caret in place when a digit is typed mid-date', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    const el = textInput(wrapper).element as HTMLInputElement
+    el.value = '14/102/2026'
+    el.setSelectionRange(5, 5)
+    await textInput(wrapper).trigger('input')
+    expect(el.value).toBe('14/10/2202') // later digits shift right, extra dropped
+    expect(el.selectionStart).toBe(5)
+  })
+
+  it('links the error text to the field for screen readers', async () => {
+    const wrapper = mountInput()
+    await textInput(wrapper).setValue('31/02/2026')
+    const errorId = wrapper.find('.date-input-error').attributes('id')
+    expect(errorId).toBeTruthy()
+    expect(textInput(wrapper).attributes('aria-describedby')).toBe(errorId)
+  })
+
+  it('never gives the hidden picker an out-of-range value', async () => {
+    const wrapper = mountInput({ modelValue: '2026-12-14' })
+    await wrapper.setProps({ max: '2026-12-01' })
+    expect((nativeInput(wrapper).element as HTMLInputElement).value).toBe('')
+  })
 })

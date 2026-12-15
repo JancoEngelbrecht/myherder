@@ -23,7 +23,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 Two small, independent items (Part 0 already shipped with Phase 19.5). No migrations, no API changes.
 
-**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`), `CLAUDE.md` (components table only), this plan file.
+**Owns** (stage only these): `client/src/components/molecules/DateInput.vue`, `MedicationFormFields.vue`, `MedicationQuickAddDialog.vue`, `client/src/utils/format.ts`, the 8 views listed in Part 1 Slice 2, `admin/MedicationManagement.vue`, `LogTreatmentView.vue`, `client/src/i18n/{en,af}.json`, new tests under `client/src/tests/` plus the existing tests that select `input[type="date"]` (`AnimalFormView.test.ts`, `MilkHistoryView.test.ts`, `ReportsView.test.ts`, `AuditLogView.test.ts`, `MilkRecordingView.test.ts`) and `LogTreatmentView.test.ts`, `CLAUDE.md` (components table only), this plan file.
 
 ### Scope
 
@@ -136,6 +136,17 @@ Native `type="date"` shows the phone's own locale format (mm/dd on "English (US)
   - Clearing filters while a `DateInput` holds half-typed text (model already `''`) leaves that text showing. Vue sees no model change, so the field can't tell. The field keeps showing its error state, so it can't pass for an applied filter. A fix needs a `clear()` method on every filter screen; not worth it for 20A.
   - `toLocaleString()` in `SyncPanel`, `SettingsView` and `SystemHealthView` (sync/system timestamps, not farm records) is left for a follow-up.
   - The quick-add dialog has its own overlay CSS rather than sharing `ConfirmDialog`'s, because both are scoped. Sharing it means a global style change.
+- **Review round 2 fixes:**
+  - `MilkRecordingView` makes the cow cards read-only while the date box is empty or half typed. Entries used to go to the previous date while the box showed nothing.
+  - `DateInput` with `required` says "Required" once an empty field is left. Screens without a `<form>` get no browser message.
+  - Blurring the field after leaving a date half retyped emits `change('')`, so filter screens refetch to match their filter state.
+  - The caret stays put when typing mid-date.
+  - The error text is linked to the field via `aria-describedby`.
+  - The hidden picker only ever holds the current valid value, so it can't fail range validation in a form.
+  - A test now covers the local `today`.
+- **Review round 2, not changed:**
+  - The parent resets the model to `''` while the field holds half-typed text: same cause as the round 1 clear-filters case, and needs the same `clear()` method. In forms the field shows its error and blocks submit until the user clears or fixes it, so it can't save wrong data.
+  - No focus trap in the quick-add dialog: `ConfirmDialog` has none either. Focus starts in the dialog (Escape works from there) and goes back to the select on close. A shared focus trap would be a separate change.
 
 ## Handoff log
 

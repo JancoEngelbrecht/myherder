@@ -351,4 +351,28 @@ describe('MilkRecordingView', () => {
     expect(reloaded.length).toBeGreaterThan(0)
     expect(JSON.stringify(reloaded[0][1])).toContain('2026-01-15')
   })
+
+  it("limits the date to the phone's local today, not the UTC date", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 0, 30)) // 00:30 local
+    try {
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.find('.session-date input[type="date"]').attributes('max')).toBe('2026-01-15')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('makes the cow cards read-only while the date box is empty', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    const dateInput = wrapper.find('.session-date .date-input-text')
+    await dateInput.setValue('')
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.dateFieldEmpty).toBe(true)
+    await dateInput.setValue('15/01/2026')
+    expect(vm.dateFieldEmpty).toBe(false)
+  })
 })

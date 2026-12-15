@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Date field that always reads dd/mm/yyyy, whatever the phone's locale.
 // v-model stays ISO 'YYYY-MM-DD' ('' while empty, incomplete or invalid).
-import { ref, computed, watch, watchEffect, useAttrs } from 'vue'
+import { ref, computed, watch, watchEffect, useAttrs, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
 import { toDisplayDate, parseDisplayDate, maskDisplayDate } from '../../utils/format'
@@ -35,8 +35,11 @@ const text = ref(toDisplayDate(props.modelValue))
 const touched = ref(false)
 const picker = ref<HTMLInputElement | null>(null)
 const textInput = ref<HTMLInputElement | null>(null)
+const errorId = `date-input-error-${useId()}`
+/** The model changed while a date was being retyped, but no change event went out yet. */
+let changePending = false
 
-type DateError = '' | 'incomplete' | 'invalid' | 'tooEarly' | 'tooLate'
+type DateError = '' | 'incomplete' | 'invalid' | 'tooEarly' | 'tooLate' | 'required'
 
 function check(value: string): { iso: string; error: DateError } {
   if (!value) return { iso: '', error: '' }
@@ -49,6 +52,8 @@ function check(value: string): { iso: string; error: DateError } {
 
 const state = computed<{ iso: string; error: DateError }>(() => {
   const result = check(text.value)
+  // A required field left empty: say so (screens without a <form> get no browser message)
+  if (!text.value && props.required && touched.value) return { iso: '', error: 'required' }
   // Incomplete text only counts as an error once the user has left the field
   if (result.error === 'incomplete') return { ...result, error: touched.value ? 'invalid' : '' }
   return result
@@ -63,6 +68,8 @@ function messageFor(error: DateError) {
       return t('dateInput.tooEarly', { date: toDisplayDate(props.min) })
     case 'tooLate':
       return t('dateInput.tooLate', { date: toDisplayDate(props.max) })
+    case 'required':
+      return t('common.required')
     default:
       return ''
   }
@@ -91,20 +98,44 @@ function commit(iso: string) {
   emit('update:modelValue', iso)
   // Like a native date input: change only for a usable date or a cleared field,
   // not while a date is being retyped (filter screens refetch on change)
-  if (iso || !text.value) emit('change', iso)
+  if (iso || !text.value) {
+    changePending = false
+    emit('change', iso)
+  } else {
+    changePending = true
+  }
 }
 
 function onInput(event: Event) {
   const el = event.target as HTMLInputElement
   const pasted = parseDisplayDate(el.value)
   const formatted = pasted ? toDisplayDate(pasted) : maskDisplayDate(el.value)
-  if (el.value !== formatted) el.value = formatted
+  if (el.value !== formatted) {
+    // Keep the caret after the same number of digits (rewriting the value moves it to the end)
+    const caret = el.selectionStart ?? el.value.length
+    const digitsBefore = el.value.slice(0, caret).replace(/\D/g, '').length
+    const atEnd = caret >= el.value.length
+    el.value = formatted
+    if (!atEnd) {
+      let pos = 0
+      for (let seen = 0; pos < formatted.length && seen < digitsBefore; pos++) {
+        if (/\d/.test(formatted[pos])) seen++
+      }
+      el.setSelectionRange(pos, pos)
+    }
+  }
   text.value = formatted
   commit(check(formatted).iso)
 }
 
 function onBlur() {
   touched.value = true
+  // Left the field mid-retype: tell the screen the date is gone, so a filtered
+  // list doesn't keep using a date its filter state no longer holds
+  if (changePending) {
+    changePending = false
+    emit('change', props.modelValue)
+  }
 }
 
 function onPick(event: Event) {
@@ -148,6 +179,7 @@ function openPicker() {
         :required="required"
         :disabled="disabled"
         :aria-invalid="state.error ? 'true' : undefined"
+        :aria-describedby="errorMessage ? errorId : undefined"
         @input="onInput"
         @blur="onBlur"
         @invalid="touched = true"
@@ -168,13 +200,13 @@ function openPicker() {
         class="date-input-native"
         tabindex="-1"
         aria-hidden="true"
-        :value="state.iso || modelValue"
+        :value="state.iso"
         :min="min || undefined"
         :max="max || undefined"
         @change="onPick"
       />
     </div>
-    <span v-if="errorMessage" class="date-input-error">{{ errorMessage }}</span>
+    <span v-if="errorMessage" :id="errorId" class="date-input-error">{{ errorMessage }}</span>
   </div>
 </template>
 
