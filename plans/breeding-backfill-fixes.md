@@ -114,7 +114,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `npm test -- --testPathPatterns="breeding|sync"` + `cd client && npx vitest run src/tests/breedingEvents.store.test.ts`; MariaDB run (first server slice with raw SQL)
   - Commit: `fix(20E-S4): backdated breeding events don't overwrite current status`
 
-- [ ] **Slice 5: Preg check prefill uses the service before the check** (problem 6)
+- [x] **Slice 5: Preg check prefill uses the service before the check** (problem 6) — `90ccdac`
   - Server `create()`: `latestInsem` adds `.where('event_date', '<=', value.event_date)`
   - Client: `findLatestInsemCalving(cowId, beforeDate)` reads the cow's events from `db.breedingEvents` (not the paged `events` list), filtered to `event_date <= beforeDate` (compared as instants: cached rows can mix `…Z` and older formats). The lookup is async, so the view loads the cow's events into a ref when the animal changes; `prefillSource` reads that ref. The prefill watch also reacts to `form.event_date`
   - Tests: insemination after the check date is ignored (server + client); no earlier insemination → empty, hint hidden

@@ -436,4 +436,44 @@ describe('LogBreedingView', () => {
       expect(api.patch.mock.calls[0][1].event_date).toBe('2026-01-15T10:00:00.000Z')
     })
   })
+  describe('Phase 20E: backfilled calving and the "now" default', () => {
+    it('registering the calf after a backdated calving uses the calving day as dob', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      const calvingBtn = wrapper
+        .findAll('.event-type-btn')
+        .find((b) => b.text().includes('breeding.eventTypes.calving'))
+      await calvingBtn.trigger('click')
+      vm.form.animal_id = 'cow-1'
+      vm.form.event_date = '2026-03-04T23:30'
+      api.post.mockResolvedValueOnce({ data: { id: 'be-new', animal_id: 'cow-1' } })
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      vm.goRegisterOffspring()
+      expect(mockReplace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: '/animals/new',
+          query: expect.objectContaining({ dob: '2026-03-04' }),
+        })
+      )
+    })
+
+    it('shows the "now" hint until the date is changed', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.find('.date-now-hint').exists()).toBe(true)
+      ;(wrapper.vm as any).form.event_date = '2026-03-04T08:00'
+      await flushPromises()
+      expect(wrapper.find('.date-now-hint').exists()).toBe(false)
+    })
+
+    it('no "now" hint when editing', async () => {
+      mockRouteParams = { id: 'be-1' }
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.find('.date-now-hint').exists()).toBe(false)
+    })
+  })
 })

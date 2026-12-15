@@ -844,6 +844,7 @@
       "autoDatesPreview": "Outomaties berekende datums",
       "expectedCalving": "Verwagte Geboortedatum",
       "expectedCalvingHint": "Vooraf ingevul vanaf laaste inseminasie. Jy kan dit oorskryf.",
+      "dateIsNow": "Nou: verander die datum vir 'n vorige geleentheid",
       "complications": "Komplikasies / Notas"
     },
     "pregCheckMethod": {

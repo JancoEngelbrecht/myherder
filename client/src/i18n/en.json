@@ -898,6 +898,7 @@
       "autoDatesPreview": "Auto-calculated dates",
       "expectedCalving": "Expected Birth Date",
       "expectedCalvingHint": "Pre-filled from last insemination. You can override.",
+      "dateIsNow": "Now: change the date for a past event",
       "complications": "Complications / Notes"
     }
   },

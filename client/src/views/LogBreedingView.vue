@@ -52,6 +52,9 @@
         <div class="form-group">
           <label for="event-date">{{ t('breeding.form.eventDate') }} *</label>
           <DateTimeInput id="event-date" v-model="form.event_date" :max="maxDateTime" required />
+          <span v-if="dateIsNow" class="field-hint date-now-hint">{{
+            t('breeding.form.dateIsNow')
+          }}</span>
           <span v-if="errors.event_date" class="field-error">{{ errors.event_date }}</span>
         </div>
 
@@ -304,6 +307,11 @@ const form = ref({
   expected_calving: '',
 })
 
+// Until the farmer changes it, the date is "now": say so, as history is often
+// entered after the fact (a calving left on "now" is logged as today)
+const initialEventDate = form.value.event_date
+const dateIsNow = computed(() => !editMode.value && form.value.event_date === initialEventDate)
+
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 const submitError = ref(null)
@@ -312,6 +320,7 @@ const showOffspringPrompt = ref(false)
 const lastSavedOffspringCount = ref(0)
 const lastSavedEventId = ref(null)
 const lastSavedAnimalId = ref(null)
+const lastSavedEventDay = ref('')
 
 const backRoute = computed(() => {
   if (route.query.from) return String(route.query.from)
@@ -459,7 +468,8 @@ function goRegisterOffspring() {
     dam_id: lastSavedAnimalId.value,
     offspring_total: String(lastSavedOffspringCount.value),
     offspring_index: '1',
-    dob: new Date().toISOString().slice(0, 10),
+    // The calf was born on the calving's (local) day, not on the day it was logged
+    dob: lastSavedEventDay.value,
   }
   router.replace({ path: '/animals/new', query: q })
 }
@@ -549,6 +559,7 @@ async function submit() {
         lastSavedOffspringCount.value = form.value.offspring_count || 1
         lastSavedEventId.value = created.id
         lastSavedAnimalId.value = created.animal_id
+        lastSavedEventDay.value = form.value.event_date.slice(0, 10)
         showOffspringPrompt.value = true
       } else {
         router.replace(backRoute.value)
