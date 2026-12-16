@@ -7,7 +7,13 @@ import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
-import { STATUS_TRANSITIONS, HEIFER_EVENTS, ALERT_CLEARED_BY } from '../config/breedingEventTypes'
+import {
+  STATUS_TRANSITIONS,
+  HEIFER_EVENTS,
+  ALERT_CLEARED_BY,
+  PREGNANCY_END_EVENTS,
+} from '../config/breedingEventTypes'
+import { useBreedingAlertsStore } from './breedingAlerts'
 
 const FINAL_STATUSES = ['sold', 'dead']
 
@@ -42,6 +48,30 @@ interface DeriveOptions {
   breedTypes?: any[]
   /** 'cattle' | 'sheep' | … of an animal; animals without species count as cattle */
   speciesCodeFor?: (animal: any) => string | null
+  /** Cached alert mutes: every item gets `muted` (phone alerts off, still listed) */
+  mutes?: any[]
+}
+
+// Result key of each alert type, as the server's RESULT_KEY
+const LIST_FOR_ALERT = {
+  heat: 'heats',
+  preg_check: 'pregChecks',
+  dry_off: 'dryOffs',
+  calving: 'calvings',
+  overdue: 'needsAttention',
+  heifer_ready: 'heifersReady',
+} as const
+
+/** Mark every item muted or not, as the server does (an overdue item honours its own type's mute too). */
+function flagMuted(result: Record<string, any[]>, mutes: any[]) {
+  const muted = new Set(mutes.map((m) => `${m.animal_id}:${m.event_type}`))
+  for (const [type, key] of Object.entries(LIST_FOR_ALERT)) {
+    for (const item of result[key]) {
+      item.muted =
+        muted.has(`${item.animal_id}:${type}`) ||
+        (type === 'overdue' && muted.has(`${item.animal_id}:${item.alert_type}`))
+    }
+  }
 }
 
 /**
@@ -185,6 +215,7 @@ export function deriveUpcoming(
   result.needsAttention.sort((a, b) =>
     String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? ''))
   )
+  flagMuted(result, options.mutes ?? [])
   return result
 }
 
@@ -264,15 +295,17 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       upcoming.heifersReady = data.heifersReady ?? []
     } catch {
       // Offline: the same rules over the cached events and animals
-      const [events, animals, breedTypes] = await Promise.all([
+      const [events, animals, breedTypes, mutes] = await Promise.all([
         db.breedingEvents.toArray(),
         db.animals.toArray(),
         db.breedTypes.toArray(),
+        db.breedingAlertMutes.toArray(),
       ])
       Object.assign(
         upcoming,
         deriveUpcoming(events, animals, Date.now(), {
           breedTypes,
+          mutes,
           speciesCodeFor: (a) => useSpeciesStore().speciesCodeFor(a),
         })
       )
@@ -329,6 +362,12 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     event_date: string
   }) {
     const { id, animal_id: animalId, event_type: eventType, event_date: eventDate } = event
+    // A new cycle starts: the animal's alert mutes end (the server does the same)
+    if (PREGNANCY_END_EVENTS.includes(eventType)) {
+      await useBreedingAlertsStore()
+        .clearForAnimal(animalId)
+        .catch(() => {})
+    }
     const status = STATUS_TRANSITIONS[eventType]
     const heiferEvent = HEIFER_EVENTS.includes(eventType)
     if (!status && !heiferEvent) return

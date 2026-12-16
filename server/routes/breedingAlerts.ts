@@ -1,5 +1,5 @@
 // @ts-nocheck
-// ── Breeding alerts: farm rules (and, from Slice 4, per-cow mutes) ─
+// ── Breeding alerts: farm rules and per-animal mutes ─────────────
 const express = require('express')
 const Joi = require('joi')
 const db = require('../config/database')
@@ -7,10 +7,12 @@ const authenticate = require('../middleware/auth')
 const authorize = require('../middleware/authorize')
 const { requireAdmin } = authorize
 const tenantScope = require('../middleware/tenantScope')
-const { joiMsg, validateBody } = require('../helpers/constants')
+const { joiMsg, validateBody, validateQuery } = require('../helpers/constants')
 const { logAudit } = require('../services/auditService')
 const { ALERT_TYPES } = require('../services/breedingDueService')
 const { getSettings, saveSettings } = require('../services/breedingAlertSettings')
+const mutes = require('../services/writes/breedingAlertMutes')
+const { withWrite } = require('../services/writes/context')
 
 const router = express.Router()
 router.use(authenticate)
@@ -75,6 +77,43 @@ router.put('/settings', requireAdmin, async (req, res, next) => {
       newValues: settings,
     })
     res.json(settings)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ── Mutes ────────────────────────────────────────────────────────
+
+const mutesQuerySchema = Joi.object({ animal_id: Joi.string().uuid() })
+
+// GET /api/breeding-alerts/mutes?animal_id= — the farm's mutes (one animal's with animal_id)
+router.get('/mutes', authorize('can_log_breeding'), async (req, res, next) => {
+  try {
+    const { error, value } = validateQuery(mutesQuerySchema, req.query)
+    if (error) return res.status(400).json({ error: joiMsg(error) })
+    const query = db('breeding_alert_mutes').where({ farm_id: req.farmId }).orderBy('created_at')
+    if (value.animal_id) query.where({ animal_id: value.animal_id })
+    res.json(await query)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/breeding-alerts/mutes — { id, animal_id, event_type }; idempotent by id
+router.post('/mutes', authorize('can_log_breeding'), async (req, res, next) => {
+  try {
+    const { created, row } = await withWrite(req, (ctx) => mutes.create(ctx, req.body))
+    res.status(created ? 201 : 200).json(row)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// DELETE /api/breeding-alerts/mutes/:id — unmute
+router.delete('/mutes/:id', authorize('can_log_breeding'), async (req, res, next) => {
+  try {
+    await withWrite(req, (ctx) => mutes.remove(ctx, req.params.id))
+    res.status(204).end()
   } catch (err) {
     next(err)
   }

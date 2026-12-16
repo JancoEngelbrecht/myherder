@@ -14,7 +14,7 @@
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                     |
-| Current slice | Slice 3 done; Slice 4 next                                      |
+| Current slice | Slice 4 done; Slice 5 next                                      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
 | Last updated  | 2026-12-16                                                      |
@@ -103,7 +103,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - i18n (en + af)
   - Verify: PUT persists; invalid time → 400; worker PUT → 403; a new farm gets defaults
 
-- [x] **Slice 3: Cron sender** — `S3_HASH`
+- [x] **Slice 3: Cron sender** — `ffae8336`
   - Files:
     - `server/cron/breedingAlerts.js`: entry like `retention.js` (own knex instance, `NODE_ENV=production`, `--dry-run`)
     - `server/services/breedingAlertSender.ts`. For each active farm with enabled settings + breeding flag:
@@ -118,7 +118,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests with fixed clock: window hit/miss, dedup on overlapping runs, muted excluded, empty type sends nothing, ≤3 tags + "+N", Afrikaans payload, flag off → nothing; late run at 06:40 still sends the 06:00 alert, a run at 07:01 doesn't; a failed send is retried once and then marked sent; due list at 00:30 SAST (22:30 UTC the day before) uses the SAST date
   - Verify: `--dry-run` on dev prints planned pushes per farm/type
 
-- [ ] **Slice 4: Per-cow mute (online + offline) + cycle reset + 🔕 in list**
+- [x] **Slice 4: Per-cow mute (online + offline) + cycle reset + 🔕 in list**
   - Mute ids are deterministic so two phones muting the same thing offline don't create duplicates: `id = uuidv5(`${animal_id}:${event_type}`, MUTE_NS)`. Shared namespace constant in `server/helpers/constants.ts` + a client mirror.
   - Files:
     - `server/routes/breedingAlerts.ts`:
@@ -192,6 +192,8 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **Service worker:** a restarted worker no longer knows which farm database is open, so the shown-receipt and `pushsubscriptionchange` look for a stored login via `indexedDB.databases()` (payload `farm_id` first). Tapping an alert focuses and navigates an open window instead of opening a second one.
 - **Slice 2:** the settings panel is its own organism `components/organisms/BreedingAlertSettings.vue` (own save button), shown in `admin/SettingsView.vue` when the breeding flag is on; the rules live in `server/services/breedingAlertSettings.ts` (defaults + read/write, shared with the sender). Defaults for a farm with no row: master on, all six types on with the windows above, one send time `06:00`, every day (days are 1 = Mon … 7 = Sun, farm time).
 - **Slice 3:** a send time is live while it is 0–60 minutes in the past (inclusive: the Delivery rules say "≤ 60 min", Slice 3 said `(now-60m, now]`); the 07:00 run still retries a 06:00 failure, the 07:01 run does not. `push_deliveries.status` also uses `pending` (claimed, send in flight; a claim older than 10 min is retried, covering a crashed run); a send claims its row by an insert or an optimistic update, so overlapping runs send once. TTL is counted from the run's clock (fake or real) less the time the run has used. A mute row's `event_type` holds the alert type (`heat`, `preg_check`, `dry_off`, `calving`, `overdue`, `heifer_ready`); an `overdue` item is also hidden by a mute of its own type. `retention.js` also trims `push_deliveries` older than 30 days (`deliveriesDeleted` in its result).
+- **Slice 4:** the client stores mutes through `writeThrough` directly (`stores/breedingAlerts.ts`) with the deterministic id, not `offlineCrud` (that generates random ids; `offlineCrud.ts` is not changed). `uuid` is ESM-only and breaks Jest, so the server uses a small `server/helpers/uuidV5.ts` (output pinned equal to the `uuid` package; a parity test reads `client/src/config/alertMutes.ts`). Because the id is deterministic, a re-mute after an unmute would collide with the old sync tombstone (a pull applies puts and then tombstone deletes, so the phone would drop the mute): `create` deletes the old tombstone for that id. A re-sent create after a delete is therefore not `DELETED` but simply re-mutes (last write wins). The cycle reset (`clearMutesForAnimal`) runs for any `PREGNANCY_END_EVENTS` event whatever its date, so a back-dated calving also resets. Dexie v15 adds `breedingAlertMutes` and deletes `syncMeta.lastPullTimestamp` so every phone does one full pull to fetch existing mutes. `AlertMuteToggles` (molecule) is used in `AnimalReproView`; switch ON = alerts on; `heifer_ready` is offered only before first service/calving. `/upcoming` and the offline `deriveUpcoming` flag every item `muted`; the notifications screen shows a bell-off icon and keeps the animal listed. `package.json` gets `cron:alerts` (`tsx server/cron/breedingAlerts.ts`).
+- **Files outside Owns touched:** `App.vue`, `PushAlertsCard.vue`, `BreedingAlertSettings.vue`, `pushText.ts`, `breedingAlertSettings.ts`, `farmTime.ts`, `farms.test.ts`, `retention` test, `uuidV5.ts`, `alertMutes.ts`, `iconMap.ts`.
 - **Docker app container** runs the compiled server (`tsc` output) with a Linux `npm ci --omit=dev` image, because the repo's `node_modules` are Windows binaries.
 
 ## Handoff log

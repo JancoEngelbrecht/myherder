@@ -62,6 +62,7 @@ import {
   CircleDot,
   // Misc
   Bell,
+  BellOff,
   Sprout,
   BookOpen,
   LogOut,
@@ -227,6 +228,7 @@ export const iconMap: Record<string, object> = {
 
   // ── Misc ─────────────────────────────────────────────────────────
   bell: Bell,
+  'bell-off': BellOff,
   notification: Bell,
   'book-open': BookOpen,
   'log-out': LogOut,

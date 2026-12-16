@@ -228,4 +228,34 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
   }
 }
 
-module.exports = { getDueByType, ALERT_TYPES, RESULT_KEY, DEFAULT_DAYS_AHEAD }
+/** Animal + alert type pairs the farm has muted, as `animalId:type` keys. */
+async function loadMuted(db, farmId) {
+  const rows = await db('breeding_alert_mutes')
+    .where({ farm_id: farmId })
+    .select('animal_id', 'event_type')
+  return new Set(rows.map((r) => `${r.animal_id}:${r.event_type}`))
+}
+
+/** Is this item of the `type` list muted? An overdue item is also hidden by a mute of its own type. */
+function isMuted(muted, type, item) {
+  if (muted.has(`${item.animal_id}:${type}`)) return true
+  return type === 'overdue' && muted.has(`${item.animal_id}:${item.alert_type}`)
+}
+
+/** Mark every item `muted: true|false` (phone alerts only: the item stays in the list). */
+function flagMuted(due, muted) {
+  for (const type of ALERT_TYPES) {
+    for (const item of due[RESULT_KEY[type]]) item.muted = isMuted(muted, type, item)
+  }
+  return due
+}
+
+module.exports = {
+  getDueByType,
+  loadMuted,
+  isMuted,
+  flagMuted,
+  ALERT_TYPES,
+  RESULT_KEY,
+  DEFAULT_DAYS_AHEAD,
+}

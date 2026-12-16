@@ -10,6 +10,7 @@ const milkRecords = require('./milkRecords')
 const breedingEvents = require('./breedingEvents')
 const breedTypes = require('./breedTypes')
 const issueTypes = require('./issueTypes')
+const breedingAlertMutes = require('./breedingAlertMutes')
 
 export interface EntityService {
   entityType: string
@@ -35,6 +36,7 @@ export const SYNC_ENTITIES: Record<string, EntityService> = {
   breedingEvents,
   breedTypes,
   issueTypes,
+  breedingAlertMutes,
 }
 
 /** Push also accepts the legacy 'cows' alias from phones with old queued changes. */

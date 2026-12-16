@@ -4,7 +4,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
 const mockRouter = { push: vi.fn() }
-vi.mock('vue-router', () => ({ useRouter: () => mockRouter, useRoute: () => ({ query: {} }) }))
+const mockRoute: { query: Record<string, string> } = { query: {} }
+vi.mock('vue-router', () => ({ useRouter: () => mockRouter, useRoute: () => mockRoute }))
 
 vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -99,6 +100,7 @@ function seedUpcoming(store, data = {}) {
   store.upcoming.calvings = (data as any).calvings || []
   store.upcoming.pregChecks = (data as any).pregChecks || []
   store.upcoming.dryOffs = (data as any).dryOffs || []
+  store.upcoming.heifersReady = (data as any).heifersReady || []
   store.loading = false
 }
 
@@ -112,6 +114,7 @@ describe('BreedingNotificationsView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRoute.query = {}
     setActivePinia(createPinia())
     store = useBreedingEventsStore()
     // Prevent actual API call on mount
@@ -253,5 +256,67 @@ describe('BreedingNotificationsView', () => {
     // Click show more
     await wrapper.find('.show-more-btn').trigger('click')
     expect(wrapper.findAll('.alert-row').length).toBe(8)
+  })
+
+  describe('Phase 20D: push alert links, muted animals, heifers', () => {
+    const heat = (id, tag, extra = {}) => ({
+      id,
+      animal_id: `c-${id}`,
+      tag_number: tag,
+      expected_next_heat: tomorrow,
+      ...extra,
+    })
+
+    it('?type=heat opens on the heats list', async () => {
+      mockRoute.query = { type: 'heat' }
+      seedUpcoming(store, {
+        heats: [heat('h1', 'H001')],
+        calvings: [{ id: 'ca1', animal_id: 'c2', tag_number: 'C002', expected_calving: in3Days }],
+      })
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.findAll('.chip')[1].classes()).toContain('active')
+      expect(wrapper.text()).toContain('H001')
+      expect(wrapper.text()).not.toContain('C002')
+    })
+
+    it('an unknown ?type= falls back to All', async () => {
+      mockRoute.query = { type: 'nonsense' }
+      seedUpcoming(store, { heats: [heat('h1', 'H001')] })
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.findAll('.chip')[0].classes()).toContain('active')
+    })
+
+    it('shows the muted icon only on muted rows (the animal stays listed)', async () => {
+      seedUpcoming(store, { heats: [heat('h1', 'H001', { muted: true }), heat('h2', 'H002')] })
+      const wrapper = createWrapper()
+      await flushPromises()
+      const rows = wrapper.findAll('.alert-row')
+      expect(rows).toHaveLength(2)
+      expect(rows[0].find('.muted-icon').exists()).toBe(true)
+      expect(rows[1].find('.muted-icon').exists()).toBe(false)
+    })
+
+    it('lists heifers ready to breed with a filter chip, and ?type=heifer_ready opens it', async () => {
+      mockRoute.query = { type: 'heifer_ready' }
+      seedUpcoming(store, {
+        heifersReady: [
+          {
+            id: 'f1',
+            animal_id: 'f1',
+            tag_number: 'F001',
+            ready_date: '2026-01-01',
+            alert_type: 'heifer_ready',
+          },
+        ],
+      })
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.findAll('.chip')[5].classes()).toContain('active')
+      expect(wrapper.findAll('.chip')[5].text()).toContain('1')
+      expect(wrapper.text()).toContain('F001')
+      expect(wrapper.text()).toContain('breeding.alert.heiferReady')
+    })
   })
 })

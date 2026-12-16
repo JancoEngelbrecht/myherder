@@ -56,6 +56,13 @@
             <div class="attention-top">
               <span class="alert-cow mono">{{ item.tag_number }}</span>
               <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+              <AppIcon
+                v-if="item.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="alert-badge overdue">{{ overdueLabel(item.alert_type) }}</span>
             </div>
             <button class="btn-secondary btn-sm-dismiss" @click.stop="openDismiss(item)">
@@ -78,6 +85,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge heat">{{ alertLabel(ev.expected_next_heat) }}</span>
             </div>
@@ -109,6 +123,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge calving">{{ alertLabel(ev.expected_calving) }}</span>
             </div>
@@ -140,6 +161,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge check">{{ alertLabel(ev.expected_preg_check) }}</span>
             </div>
@@ -167,6 +195,13 @@
               <div class="alert-row" @click="goToRepro(ev.animal_id)">
                 <span class="alert-cow mono">{{ ev.tag_number }}</span>
                 <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+                <AppIcon
+                  v-if="ev.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge dryoff">{{ alertLabel(ev.expected_dry_off) }}</span>
               </div>
@@ -207,6 +242,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge heifer">{{ heiferLabel(ev.ready_date) }}</span>
             </div>
@@ -243,6 +285,13 @@
               <div class="alert-row" @click="goToRepro(item.animal_id)">
                 <span class="alert-cow mono">{{ item.tag_number }}</span>
                 <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+                <AppIcon
+                  v-if="item.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
               </div>
@@ -261,6 +310,13 @@
               <div class="alert-row-inner" @click="goToRepro(item.animal_id)">
                 <span class="alert-cow mono">{{ item.tag_number }}</span>
                 <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+                <AppIcon
+                  v-if="item.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
               </div>
@@ -703,6 +759,11 @@ onMounted(() => {
   font-weight: 700;
   font-size: 0.9rem;
   color: var(--primary);
+}
+
+.muted-icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
 }
 
 .alert-name {

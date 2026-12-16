@@ -894,6 +894,17 @@
     "filterPregChecks": "Drag. Toetse",
     "filterDryOffs": "Droogmaak",
     "filterHeifers": "Verse",
+    "muted": "Foonwaarskuwings is af vir hierdie dier",
+    "alertMutes": {
+      "title": "Foonwaarskuwings vir hierdie dier",
+      "desc": "Skakel 'n tipe af om foonwaarskuwings vir hierdie dier te stop. Sy wys steeds in die Kennisgewings-lys. Waarskuwings kom vanself terug ná 'n kalwing, 'n negatiewe dragtigheidstoets of 'n aborsie.",
+      "heat": "Bronstigheid",
+      "preg_check": "Dragtigheidstoets",
+      "dry_off": "Droogmaak",
+      "calving": "Kalwing",
+      "overdue": "Agterstallige items",
+      "heifer_ready": "Gereed vir teling"
+    },
     "filterAnytime": "Enige Tyd",
     "filterToday": "Vandag",
     "filterTomorrow": "Môre",

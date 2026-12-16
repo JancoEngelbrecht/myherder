@@ -21,6 +21,13 @@ vi.mock('../services/api', () => ({
 vi.mock('../db/indexedDB', () => ({
   default: {
     breedTypes: { toArray: vi.fn().mockResolvedValue([]) },
+    breedingAlertMutes: {
+      toArray: vi.fn().mockResolvedValue([]),
+      where: vi.fn().mockReturnValue({
+        equals: vi.fn().mockReturnValue({ primaryKeys: vi.fn().mockResolvedValue([]) }),
+      }),
+      bulkDelete: vi.fn().mockResolvedValue(undefined),
+    },
     animals: {
       get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
@@ -351,6 +358,43 @@ describe('useBreedingEventsStore', () => {
       const store = useBreedingEventsStore()
       await store.fetchUpcoming()
       expect(store.upcoming.needsAttention.map((r: any) => r.alert_type)).toEqual(['heat'])
+    })
+  })
+
+  describe('offline muted flags', () => {
+    const NOW = Date.parse('2026-12-15T10:00:00.000Z')
+    const dateIn = (n: number) => new Date(NOW + n * 86400000).toISOString().slice(0, 10)
+    const events = [
+      {
+        id: 'i',
+        animal_id: 'a',
+        event_type: 'ai_insemination',
+        event_date: new Date(NOW - 25 * 86400000).toISOString(),
+        expected_next_heat: dateIn(1),
+        expected_calving: dateIn(8),
+      },
+    ]
+    const animals = [{ id: 'a', tag_number: 'T-a', status: 'active', sex: 'female' }]
+
+    it('marks only the muted animal and alert type', () => {
+      const result = deriveUpcoming(events, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'heat' }],
+      })
+      expect(result.heats[0].muted).toBe(true)
+      expect(result.calvings[0].muted).toBe(false)
+    })
+
+    it('an overdue item is muted by its own type or by "overdue"', () => {
+      const overdue = [{ ...events[0], expected_next_heat: dateIn(-3) }]
+      const own = deriveUpcoming(overdue, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'heat' }],
+      })
+      expect(own.needsAttention[0].muted).toBe(true)
+      const general = deriveUpcoming(overdue, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'overdue' }],
+      })
+      expect(general.needsAttention[0].muted).toBe(true)
+      expect(deriveUpcoming(overdue, animals, NOW).needsAttention[0].muted).toBe(false)
     })
   })
 

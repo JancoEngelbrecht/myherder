@@ -14,7 +14,7 @@ const {
 } = require('../helpers/breedingSchemas')
 
 const tenantScope = require('../middleware/tenantScope')
-const { getDueByType } = require('../services/breedingDueService')
+const { getDueByType, loadMuted, flagMuted } = require('../services/breedingDueService')
 const { farmClock } = require('../helpers/farmTime')
 
 const router = express.Router()
@@ -47,13 +47,15 @@ const parseJsonFields = breedingWrites.parseRow
 
 // GET /api/breeding-events/upcoming — events with alert dates in the next 14 days
 // Returns: { heats, calvings, pregChecks, dryOffs, needsAttention, heifersReady }
+// - every item carries `muted` (phone alerts off for that animal + type; still listed)
 // - heats/calvings/pregChecks/dryOffs: upcoming items within their lookahead window
 // - needsAttention: overdue items from the past 30 days with is_overdue flag
 // - All categories exclude dismissed events and deduplicate to latest event per cow
 // - An alert clears once a later event replaces it (whereNotReplaced)
 router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    res.json(await getDueByType(db, req.farmId, { today: farmClock().date }))
+    const due = await getDueByType(db, req.farmId, { today: farmClock().date })
+    res.json(flagMuted(due, await loadMuted(db, req.farmId)))
   } catch (err) {
     next(err)
   }

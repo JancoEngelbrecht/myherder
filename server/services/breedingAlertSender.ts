@@ -15,7 +15,13 @@ const { randomUUID } = require('crypto')
 const { farmClock } = require('../helpers/farmTime')
 const { sendPush, isPushConfigured } = require('../helpers/pushNotification')
 const { alertText } = require('../helpers/pushText')
-const { getDueByType, ALERT_TYPES, RESULT_KEY } = require('./breedingDueService')
+const {
+  getDueByType,
+  loadMuted,
+  isMuted,
+  ALERT_TYPES,
+  RESULT_KEY,
+} = require('./breedingDueService')
 const { getSettings } = require('./breedingAlertSettings')
 
 /** A send time stays live this many minutes after it. */
@@ -65,20 +71,9 @@ async function recipientsFor(db, farmId) {
   return subscriptions.map((s) => ({ subscription: s, language: byUser.get(s.user_id).language }))
 }
 
-/** Items of one alert type, minus animals muted for it (an overdue item also honours its own type's mute). */
-function itemsForType(due, type, muted) {
-  return due[RESULT_KEY[type]].filter((item) => {
-    if (muted.has(`${item.animal_id}:${type}`)) return false
-    return !(type === 'overdue' && muted.has(`${item.animal_id}:${item.alert_type}`))
-  })
-}
-
-async function loadMuted(db, farmId) {
-  const rows = await db('breeding_alert_mutes')
-    .where({ farm_id: farmId })
-    .select('animal_id', 'event_type')
-  return new Set(rows.map((r) => `${r.animal_id}:${r.event_type}`))
-}
+/** Items of one alert type, minus animals muted for it. */
+const itemsForType = (due, type, muted) =>
+  due[RESULT_KEY[type]].filter((item) => !isMuted(muted, type, item))
 
 /**
  * Claim the (alert, phone) delivery row so two overlapping runs never both send.

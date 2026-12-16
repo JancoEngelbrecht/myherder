@@ -12,6 +12,7 @@ const {
 const { decodeJson, encodeJson } = require('./jsonColumns')
 const { recordTombstone } = require('./tombstones')
 const { audit } = require('./audit')
+const { clearMutesForAnimal } = require('./breedingAlertMutes')
 const { calcDates, getBreedTimings } = require('../../helpers/breedingCalc')
 const {
   STATUS_TRANSITIONS,
@@ -108,6 +109,8 @@ async function hasLaterStatusEvent(ctx: WriteContext, eventId: string, animalId:
  *   (life_phase_override = 'cow'); an insemination, bull service or positive
  *   preg check makes an uncalved one on Auto a heifer. Deleting the calving
  *   later does not undo it; an admin can change it in the animal form.
+ * - Alert mutes: a calving, lambing, negative preg check or abortion ends the
+ *   animal's mutes (a new cycle; PREGNANCY_END_EVENTS), whatever the date.
  * Any change is audited on the animal.
  */
 async function applyStatusTransition(
@@ -117,6 +120,8 @@ async function applyStatusTransition(
   eventType: string,
   now: string
 ) {
+  // A new cycle starts: alert mutes of the old one end, whatever the event's date
+  if (PREGNANCY_END_EVENTS.includes(eventType)) await clearMutesForAnimal(ctx, animalId)
   const status = STATUS_TRANSITIONS[eventType]
   const heiferEvent = HEIFER_EVENTS.includes(eventType)
   if (!status && !heiferEvent) return

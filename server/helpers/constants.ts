@@ -96,8 +96,16 @@ export function validateQuery<T>(schema: Schema<T>, query: unknown): ValidationR
   return schema.validate(query, QUERY_OPTS)
 }
 
+/**
+ * Namespace of the deterministic ids of breeding alert mutes: uuidv5("<animal id>:<alert type>").
+ * Two phones muting the same cow + alert type offline create the same row.
+ * Mirrored in client/src/config/alertMutes.ts (clientParity test).
+ */
+export const MUTE_NS = '6f1d5a52-3c1e-4b7a-9d2f-8a4c0e7b1d93'
+
 module.exports = {
   ISO_DATE_RE,
+  MUTE_NS,
   toCode,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,

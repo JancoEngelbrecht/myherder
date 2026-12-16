@@ -14,6 +14,7 @@ const CURRENT_SCHEMA = {
     'id, animal_id, event_type, event_date, expected_calving, expected_next_heat, updated_at',
   breedTypes: 'id, code, name, is_active, sort_order',
   issueTypes: 'id, code, is_active, sort_order',
+  breedingAlertMutes: 'id, animal_id, event_type, updated_at',
   syncQueue: '++autoId, id, entityType, action, createdAt, attempts, [entityType+id]',
   // Offline changes the server did not apply because someone else edited the record
   syncConflicts: '++autoId, entityType, entityId, at',
@@ -22,10 +23,15 @@ const CURRENT_SCHEMA = {
   species: 'id, code, is_active',
 }
 
+// Schema as of v14 (before breedingAlertMutes): older versions must not declare the new table,
+// so the v15 upgrade sees it as new.
+const { breedingAlertMutes: _mutes, ...SCHEMA_V14 } = CURRENT_SCHEMA
+void _mutes
+
 // Schema as of v13 (before treatments.batch_id). Dexie only creates an index on upgrade
 // when the previous version's declared schema lacks it, so v7–v13 must NOT see batch_id.
 const SCHEMA_V13 = {
-  ...CURRENT_SCHEMA,
+  ...SCHEMA_V14,
   treatments: 'id, animal_id, medication_id, treatment_date, withdrawal_end_milk, updated_at',
 }
 
@@ -55,7 +61,13 @@ function createDb(dbName: string): AppDb {
   // v13: syncConflicts table (visible clashes instead of silently dropped edits)
   instance.version(13).stores(SCHEMA_V13)
   // v14: batch_id index on treatments ("treat a group")
-  instance.version(14).stores(CURRENT_SCHEMA)
+  instance.version(14).stores(SCHEMA_V14)
+  // v15: breedingAlertMutes table (per-animal alert mutes). The next pull is a full
+  // one, so mutes other phones made before this phone upgraded are not missed.
+  instance
+    .version(15)
+    .stores(CURRENT_SCHEMA)
+    .upgrade((tx) => tx.table('syncMeta').delete('lastPullTimestamp'))
   return instance
 }
 
