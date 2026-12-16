@@ -9,6 +9,7 @@
 
 const AUDIT_RETENTION_MS = 2 * 365 * 86400 * 1000 // 2 years
 const SYNC_RETENTION_MS = 90 * 86400 * 1000 // 90 days
+const DELIVERY_RETENTION_MS = 30 * 86400 * 1000 // 30 days: push delivery receipts
 const BATCH_SIZE = 5000 // rows per DELETE — keeps InnoDB lock time + undo log small
 
 // 'YYYY-MM-DD HH:MM:SS' (UTC) — matches DATETIME/TIMESTAMP format on MySQL and
@@ -34,7 +35,7 @@ async function deleteInBatches(db, table, column, cutoff) {
 
 /**
  * Delete (or count, when dryRun) audit_log rows older than 2 years, and
- * sync_log + sync_tombstones rows older than 90 days. Phones whose last pull is
+ * sync_log + sync_tombstones rows older than 90 days, push_deliveries older than 30 days. Phones whose last pull is
  * older than that get a full pull instead (see syncService.pullData).
  * @param {import('knex').Knex} db
  * @param {{ dryRun?: boolean, now?: number, log?: (msg: string) => void }} [opts]
@@ -54,29 +55,46 @@ async function runRetention(db, { dryRun = false, now = Date.now(), log = () => 
   const tombstoneCutoff = new Date(now - SYNC_RETENTION_MS).toISOString()
   const tombstoneQuery = db('sync_tombstones').where('deleted_at', '<', tombstoneCutoff)
 
+  // push_deliveries.created_at is an ISO string like sync_tombstones.deleted_at
+  const deliveryCutoff = new Date(now - DELIVERY_RETENTION_MS).toISOString()
+  const deliveryQuery = db('push_deliveries').where('created_at', '<', deliveryCutoff)
+
   let auditDeleted
   let syncDeleted
   let tombstonesDeleted
+  let deliveriesDeleted
   if (dryRun) {
-    const [a, s, t] = await Promise.all([
+    const [a, s, t, d] = await Promise.all([
       auditQuery.count('* as count').first(),
       syncQuery.count('* as count').first(),
       tombstoneQuery.count('* as count').first(),
+      deliveryQuery.count('* as count').first(),
     ])
     auditDeleted = Number(a?.count ?? 0)
     syncDeleted = Number(s?.count ?? 0)
     tombstonesDeleted = Number(t?.count ?? 0)
+    deliveriesDeleted = Number(d?.count ?? 0)
   } else {
     auditDeleted = await deleteInBatches(db, 'audit_log', 'created_at', auditCutoff)
     syncDeleted = await deleteInBatches(db, 'sync_log', 'synced_at', syncCutoff)
     tombstonesDeleted = await deleteInBatches(db, 'sync_tombstones', 'deleted_at', tombstoneCutoff)
+    deliveriesDeleted = await deleteInBatches(db, 'push_deliveries', 'created_at', deliveryCutoff)
   }
 
   log(`[retention] audit_log rows ${verb}: ${auditDeleted}`)
   log(`[retention] sync_log  rows ${verb}: ${syncDeleted}`)
   log(`[retention] sync_tombstones rows ${verb}: ${tombstonesDeleted}`)
+  log(`[retention] push_deliveries rows ${verb}: ${deliveriesDeleted}`)
 
-  return { auditDeleted, syncDeleted, tombstonesDeleted, auditCutoff, syncCutoff, dryRun }
+  return {
+    auditDeleted,
+    syncDeleted,
+    tombstonesDeleted,
+    deliveriesDeleted,
+    auditCutoff,
+    syncCutoff,
+    dryRun,
+  }
 }
 
 module.exports = { runRetention, BATCH_SIZE }

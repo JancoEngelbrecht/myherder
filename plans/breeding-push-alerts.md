@@ -14,7 +14,7 @@
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                     |
-| Current slice | Slice 2 done; Slice 3 next                                      |
+| Current slice | Slice 3 done; Slice 4 next                                      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
 | Last updated  | 2026-12-16                                                      |
@@ -96,14 +96,14 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests: subscribe idempotent, unsubscribe, tenant isolation, worker without `can_log_breeding` → 403; send options carry `TTL` ≤ seconds to farm midnight + `urgency: 'high'`; `/shown` sets `shown_at` only for the caller's own delivery; SW `push` handler (vitest, mocked `self.registration`) always shows a notification, even for a malformed payload
   - Verify: unit tests green. (Real-phone check deferred: user chose Docker-only testing on 2026-12-16; Slice 5 covers delivery end to end.)
 
-- [x] **Slice 2: Admin breeding alert settings** — `S2_HASH`
+- [x] **Slice 2: Admin breeding alert settings** — `2082513b`
   - Files:
     - `server/routes/breedingAlerts.ts` (new, mounted under tenantScope like the others): `GET /api/breeding-alerts/settings` (`can_log_breeding`), `PUT` (admin; Joi: days_ahead 0–30, times `HH:MM`, 1–4 times, days 1–7); defaults returned when no row exists
     - `admin/SettingsView.vue`: "Breeding alerts" section with master toggle, per-type toggle + days-ahead input, send times (add/remove), day chips
     - i18n (en + af)
   - Verify: PUT persists; invalid time → 400; worker PUT → 403; a new farm gets defaults
 
-- [ ] **Slice 3: Cron sender**
+- [x] **Slice 3: Cron sender** — `S3_HASH`
   - Files:
     - `server/cron/breedingAlerts.js`: entry like `retention.js` (own knex instance, `NODE_ENV=production`, `--dry-run`)
     - `server/services/breedingAlertSender.ts`. For each active farm with enabled settings + breeding flag:
@@ -191,6 +191,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **Shared phones:** `POST /push/subscribe` removes other users' rows for the same endpoint (a phone belongs to whoever enabled alerts on it last), and the app re-sends the subscription on open only for the user who tapped Enable (kept in `localStorage.myherder_push_user`), so one worker's login never takes over another's phone.
 - **Service worker:** a restarted worker no longer knows which farm database is open, so the shown-receipt and `pushsubscriptionchange` look for a stored login via `indexedDB.databases()` (payload `farm_id` first). Tapping an alert focuses and navigates an open window instead of opening a second one.
 - **Slice 2:** the settings panel is its own organism `components/organisms/BreedingAlertSettings.vue` (own save button), shown in `admin/SettingsView.vue` when the breeding flag is on; the rules live in `server/services/breedingAlertSettings.ts` (defaults + read/write, shared with the sender). Defaults for a farm with no row: master on, all six types on with the windows above, one send time `06:00`, every day (days are 1 = Mon … 7 = Sun, farm time).
+- **Slice 3:** a send time is live while it is 0–60 minutes in the past (inclusive: the Delivery rules say "≤ 60 min", Slice 3 said `(now-60m, now]`); the 07:00 run still retries a 06:00 failure, the 07:01 run does not. `push_deliveries.status` also uses `pending` (claimed, send in flight; a claim older than 10 min is retried, covering a crashed run); a send claims its row by an insert or an optimistic update, so overlapping runs send once. TTL is counted from the run's clock (fake or real) less the time the run has used. A mute row's `event_type` holds the alert type (`heat`, `preg_check`, `dry_off`, `calving`, `overdue`, `heifer_ready`); an `overdue` item is also hidden by a mute of its own type. `retention.js` also trims `push_deliveries` older than 30 days (`deliveriesDeleted` in its result).
 - **Docker app container** runs the compiled server (`tsc` output) with a Linux `npm ci --omit=dev` image, because the repo's `node_modules` are Windows binaries.
 
 ## Handoff log

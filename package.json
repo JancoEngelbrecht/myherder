@@ -23,6 +23,7 @@
     "typecheck": "tsc -p server/tsconfig.json --noEmit",
     "knip": "knip",
     "cron:retention": "node server/cron/retention.js",
+    "cron:alerts": "tsx server/cron/breedingAlerts.ts",
     "prepare": "husky || true"
   },
   "engines": {

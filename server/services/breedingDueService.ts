@@ -5,7 +5,9 @@
 const { addDays } = require('../helpers/farmTime')
 const { ALERT_CLEARED_BY } = require('../helpers/breedingSchemas')
 const { computeLifePhase } = require('../helpers/lifePhase')
-const { parseRow } = require('./writes/breedingEvents')
+const { decodeJson } = require('./writes/jsonColumns')
+
+const parseRow = (row) => decodeJson(row, ['heat_signs', 'calving_details'])
 
 /** Alert types an admin can switch on, in display order. */
 const ALERT_TYPES = ['heat', 'preg_check', 'dry_off', 'calving', 'overdue', 'heifer_ready']
