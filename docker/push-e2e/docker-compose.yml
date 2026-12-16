@@ -1,0 +1,48 @@
+# Phase 20D Slice 5: end-to-end push delivery test. Driven by scripts/push-e2e.js
+# (`npm run test:push-e2e`); not meant to be started by hand.
+name: mh-push-e2e
+
+services:
+  db:
+    image: mariadb:11.4
+    command: --sql-mode=NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+    environment:
+      MARIADB_ROOT_PASSWORD: e2e
+      MARIADB_DATABASE: mh_e2e
+      TZ: UTC
+    ports:
+      - '127.0.0.1::3306'
+
+  # Stands in for Google/Apple/Mozilla push services: records what it receives
+  fakepush:
+    build: ./build
+    command: node fakepush.js
+    ports:
+      - '127.0.0.1::8443'
+
+  app:
+    build: ./build
+    command: node dist/index.js
+    depends_on:
+      - db
+      - fakepush
+    environment:
+      TZ: UTC
+      NODE_ENV: production
+      PORT: '3000'
+      JWT_SECRET: e2e-secret-e2e-secret-e2e-secret-e2e-secret
+      ALLOWED_ORIGINS: http://localhost
+      DB_HOST: db
+      DB_USER: root
+      DB_PASSWORD: e2e
+      DB_NAME: mh_e2e
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
+      VAPID_SUBJECT: mailto:e2e@example.com
+      ALLOW_FAKE_NOW: '1'
+      # test-only: the fake push service host passes the endpoint allow-list
+      PUSH_ENDPOINT_HOSTS_EXTRA: fakepush
+      # fakepush uses a self-signed certificate
+      NODE_TLS_REJECT_UNAUTHORIZED: '0'
+    ports:
+      - '127.0.0.1::3000'

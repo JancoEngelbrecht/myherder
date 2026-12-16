@@ -63,9 +63,12 @@ import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
 import UpdateBanner from './components/molecules/UpdateBanner.vue'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
+import { followLoggedInUser } from './composables/usePushNotifications'
+import { usePushNavigation } from './composables/usePushNavigation'
 
 const { t } = useI18n()
 const router = useRouter()
+usePushNavigation()
 const authStore = useAuthStore()
 const syncStore = useSyncStore()
 
@@ -93,6 +96,27 @@ watch(
       destroySync()
       syncInitialized = false
     }
+  },
+  { immediate: true }
+)
+
+// The phone's breeding alerts follow whoever is logged in: re-attach it whenever the
+// user or farm changes (login, PIN, remember-me restore, switch farm, enter/exit farm)
+watch(
+  () =>
+    authStore.isAuthenticated && authStore.hydrated && authStore.user?.id
+      ? `${authStore.user.id}:${authStore.user.farm_id ?? ''}`
+      : null,
+  (key) => {
+    if (!key || !authStore.user?.id) return
+    const mayGetAlerts = !!authStore.user.farm_id && authStore.hasPermission('can_log_breeding')
+    followLoggedInUser(String(authStore.user.id), mayGetAlerts, {
+      key,
+      current: () =>
+        authStore.isAuthenticated && authStore.user?.id
+          ? `${authStore.user.id}:${authStore.user.farm_id ?? ''}`
+          : null,
+    }).catch(() => {})
   },
   { immediate: true }
 )

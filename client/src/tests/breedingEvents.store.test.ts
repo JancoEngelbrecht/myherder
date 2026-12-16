@@ -20,6 +20,14 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../db/indexedDB', () => ({
   default: {
+    breedTypes: { toArray: vi.fn().mockResolvedValue([]) },
+    breedingAlertMutes: {
+      toArray: vi.fn().mockResolvedValue([]),
+      where: vi.fn().mockReturnValue({
+        equals: vi.fn().mockReturnValue({ primaryKeys: vi.fn().mockResolvedValue([]) }),
+      }),
+      bulkDelete: vi.fn().mockResolvedValue(undefined),
+    },
     animals: {
       get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
@@ -350,6 +358,132 @@ describe('useBreedingEventsStore', () => {
       const store = useBreedingEventsStore()
       await store.fetchUpcoming()
       expect(store.upcoming.needsAttention.map((r: any) => r.alert_type)).toEqual(['heat'])
+    })
+  })
+
+  describe('offline lists use the farm date (South Africa), not the UTC date', () => {
+    // 22:30Z on the 15th is 00:30 on the 16th for the farm
+    const NIGHT = Date.parse('2026-12-15T22:30:00.000Z')
+    const events = [
+      {
+        id: 'h16',
+        animal_id: 'a',
+        event_type: 'ai_insemination',
+        event_date: '2026-11-25T08:00:00.000Z',
+        expected_next_heat: '2026-12-16',
+      },
+      {
+        id: 'h15',
+        animal_id: 'b',
+        event_type: 'ai_insemination',
+        event_date: '2026-11-25T08:00:00.000Z',
+        expected_next_heat: '2026-12-15',
+      },
+    ]
+    const animals = [
+      { id: 'a', tag_number: 'A', status: 'active', sex: 'female' },
+      { id: 'b', tag_number: 'B', status: 'active', sex: 'female' },
+    ]
+
+    it('a heat due on the farm date is today; the day before is overdue', () => {
+      const result = deriveUpcoming(events, animals, NIGHT)
+      expect(result.heats.map((h) => h.id)).toEqual(['h16'])
+      expect(result.needsAttention.map((h) => h.id)).toEqual(['h15'])
+    })
+
+    it('heifers ready: the window starts from the farm date', () => {
+      // breeding age 15 months from dob 2025-09-16 = ~2026-12-16: ready within 30 days
+      const heifer = {
+        id: 'f',
+        tag_number: 'F',
+        status: 'active',
+        sex: 'female',
+        dob: '2025-09-17',
+      }
+      const result = deriveUpcoming([], [heifer], NIGHT)
+      expect(result.heifersReady.map((h) => h.animal_id)).toEqual(['f'])
+      const overrideCow = { ...heifer, id: 'g', life_phase_override: 'cow' }
+      expect(deriveUpcoming([], [overrideCow], NIGHT).heifersReady).toEqual([])
+    })
+  })
+
+  describe('offline muted flags', () => {
+    const NOW = Date.parse('2026-12-15T10:00:00.000Z')
+    const dateIn = (n: number) => new Date(NOW + n * 86400000).toISOString().slice(0, 10)
+    const events = [
+      {
+        id: 'i',
+        animal_id: 'a',
+        event_type: 'ai_insemination',
+        event_date: new Date(NOW - 25 * 86400000).toISOString(),
+        expected_next_heat: dateIn(1),
+        expected_calving: dateIn(8),
+      },
+    ]
+    const animals = [{ id: 'a', tag_number: 'T-a', status: 'active', sex: 'female' }]
+
+    it('marks only the muted animal and alert type', () => {
+      const result = deriveUpcoming(events, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'heat' }],
+      })
+      expect(result.heats[0].muted).toBe(true)
+      expect(result.calvings[0].muted).toBe(false)
+    })
+
+    it('an overdue item is muted by its own type or by "overdue"', () => {
+      const overdue = [{ ...events[0], expected_next_heat: dateIn(-3) }]
+      const own = deriveUpcoming(overdue, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'heat' }],
+      })
+      expect(own.needsAttention[0].muted).toBe(true)
+      const general = deriveUpcoming(overdue, animals, NOW, {
+        mutes: [{ animal_id: 'a', event_type: 'overdue' }],
+      })
+      expect(general.needsAttention[0].muted).toBe(true)
+      expect(deriveUpcoming(overdue, animals, NOW).needsAttention[0].muted).toBe(false)
+    })
+  })
+
+  describe('offline heifers ready to breed', () => {
+    const dobMonthsAgo = (months: number) =>
+      new Date(Date.now() - months * 30.44 * 86400000).toISOString().slice(0, 10)
+    const heifer = (id: string, dob: string, extra = {}) => ({
+      id,
+      tag_number: id,
+      status: 'active',
+      sex: 'female',
+      dob,
+      ...extra,
+    })
+
+    it('lists an unserved heifer at breeding age, not one served, a cow or a young calf', () => {
+      const animals = [
+        heifer('ready', dobMonthsAgo(16)),
+        heifer('served', dobMonthsAgo(16)),
+        heifer('cow', dobMonthsAgo(40), { life_phase_override: 'cow' }),
+        heifer('calf', dobMonthsAgo(6)),
+        heifer('soon', dobMonthsAgo(14.5)),
+      ]
+      const events = [
+        {
+          id: 's',
+          animal_id: 'served',
+          event_type: 'ai_insemination',
+          event_date: new Date().toISOString(),
+        },
+      ]
+      const ids = deriveUpcoming(events, animals).heifersReady.map((h: any) => h.animal_id)
+      expect(ids.sort()).toEqual(['ready', 'soon'])
+    })
+
+    it("uses the breed's own breeding age", () => {
+      const animals = [heifer('early', dobMonthsAgo(14), { breed_type_id: 'b13' })]
+      const withBreed = deriveUpcoming([], animals, Date.now(), {
+        breedTypes: [{ id: 'b13', heifer_min_months: 13 }],
+      })
+      expect(withBreed.heifersReady).toHaveLength(1)
+      const without = deriveUpcoming([], [heifer('early', dobMonthsAgo(10))])
+      expect(without.heifersReady).toHaveLength(0)
     })
   })
 

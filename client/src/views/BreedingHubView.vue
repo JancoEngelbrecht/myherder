@@ -123,7 +123,8 @@ const upcomingOnlyCount = computed(
     breedingStore.upcoming.heats.length +
     breedingStore.upcoming.calvings.length +
     breedingStore.upcoming.pregChecks.length +
-    breedingStore.upcoming.dryOffs.length
+    breedingStore.upcoming.dryOffs.length +
+    breedingStore.upcoming.heifersReady.length
 )
 
 const notificationSubtitle = computed(() => {

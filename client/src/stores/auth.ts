@@ -10,6 +10,7 @@ import {
   isSyncing,
 } from '../services/syncManager'
 import { useFeatureFlagsStore } from './featureFlags'
+import { releasePhone } from '../services/pushRelease'
 
 // Remember-me tokens are renewed on app open once older than this. Renewal is
 // age-based because these tokens last ~90 days, so the near-expiry rule alone
@@ -440,6 +441,8 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       // Offline or server error — the queue stays on the device
     }
+    // Stop this phone's breeding alerts while the token still works (best effort)
+    await releasePhone()
     token.value = null
     user.value = null
     isOfflineMode.value = false

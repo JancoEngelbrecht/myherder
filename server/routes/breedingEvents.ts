@@ -4,27 +4,28 @@ const db = require('../config/database')
 const authenticate = require('../middleware/auth')
 const authorize = require('../middleware/authorize')
 const { requireAdmin } = authorize
-const { joiMsg, MS_PER_DAY, validateQuery } = require('../helpers/constants')
+const { joiMsg, validateQuery } = require('../helpers/constants')
 const breedingWrites = require('../services/writes/breedingEvents')
 const { withWrite } = require('../services/writes/context')
 const {
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
-  ALERT_CLEARED_BY,
   breedingQuerySchema,
 } = require('../helpers/breedingSchemas')
 
 const tenantScope = require('../middleware/tenantScope')
+const {
+  getDueByType,
+  loadMuted,
+  flagMuted,
+  ALERT_TYPES,
+} = require('../services/breedingDueService')
+const { getSettings } = require('../services/breedingAlertSettings')
+const { farmClock } = require('../helpers/farmTime')
 
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
-
-// ── Constants ─────────────────────────────────────────────────────────────────
-
-const UPCOMING_HEAT_DAYS = 7
-const UPCOMING_CALVING_DAYS = 14
-const OVERDUE_LOOKBACK_DAYS = 30
 
 // ── Query helpers ─────────────────────────────────────────────────────────────
 
@@ -48,136 +49,24 @@ function breedingQuery(farmId) {
 
 const parseJsonFields = breedingWrites.parseRow
 
-// Alert type raised by each expected-date column
-const ALERT_FOR_COLUMN = {
-  expected_next_heat: 'heat',
-  expected_preg_check: 'preg_check',
-  expected_calving: 'calving',
-  expected_dry_off: 'dry_off',
-}
-
-// An alert from `be` clears once the animal has a later event (event_date >) of the
-// alert's clearing set: a heat alert after a positive check, a calving alert once
-// the calving is logged, a backfilled old insemination followed by its calving.
-function whereNotReplaced(q, alertType) {
-  return q.whereNotExists(function () {
-    this.select(db.raw('1'))
-      .from('breeding_events as later')
-      .whereRaw('later.farm_id = be.farm_id')
-      .whereRaw('later.animal_id = be.animal_id')
-      .whereRaw('later.event_date > be.event_date')
-      .whereIn('later.event_type', ALERT_CLEARED_BY[alertType])
-    // A positive check replaces calving/dry-off alerts only with its own dates
-    if (alertType === 'calving' || alertType === 'dry_off') {
-      this.where((w) =>
-        w
-          .whereNot('later.event_type', 'preg_check_positive')
-          .orWhereNotNull('later.expected_calving')
-      )
-    }
-  })
-}
-
 // ── Routes ────────────────────────────────────────────────────────────────────
 
 // GET /api/breeding-events/upcoming — events with alert dates in the next 14 days
-// Returns: { heats, calvings, pregChecks, dryOffs, needsAttention }
+// Returns: { heats, calvings, pregChecks, dryOffs, needsAttention, heifersReady }
+// - every item carries `muted` (phone alerts off for that animal + type; still listed)
 // - heats/calvings/pregChecks/dryOffs: upcoming items within their lookahead window
 // - needsAttention: overdue items from the past 30 days with is_overdue flag
 // - All categories exclude dismissed events and deduplicate to latest event per cow
 // - An alert clears once a later event replaces it (whereNotReplaced)
 router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    const today = new Date().toISOString().slice(0, 10)
-    const yesterday = new Date(Date.now() - MS_PER_DAY).toISOString().slice(0, 10)
-    const heatDeadline = new Date(Date.now() + UPCOMING_HEAT_DAYS * MS_PER_DAY)
-      .toISOString()
-      .slice(0, 10)
-    const calvingDeadline = new Date(Date.now() + UPCOMING_CALVING_DAYS * MS_PER_DAY)
-      .toISOString()
-      .slice(0, 10)
-    const overdueCutoff = new Date(Date.now() - OVERDUE_LOOKBACK_DAYS * MS_PER_DAY)
-      .toISOString()
-      .slice(0, 10)
-
-    // Base query: join cow+sire+user, exclude dismissed events
-    const baseQuery = () => breedingQuery(req.farmId).whereNull('be.dismissed_at')
-
-    // Build a date-range query for a specific auto-date column.
-    // extraFilters: optional callback to add category-specific conditions (e.g. dry-off checks cow status)
-    function dateRangeQuery(dateCol, from, to, extraFilters) {
-      const q = baseQuery()
-        .whereNotNull(`be.${dateCol}`)
-        .where(`be.${dateCol}`, '>=', from)
-        .where(`be.${dateCol}`, '<=', to)
-        .orderBy(`be.${dateCol}`, 'asc')
-      whereNotReplaced(q, ALERT_FOR_COLUMN[dateCol])
-      if (extraFilters) extraFilters(q)
-      return q
-    }
-
-    // Dry-off only applies to pregnant cows that aren't already dry
-    const dryOffFilters = (q) => q.where('c.status', 'pregnant')
-
-    // Fetch upcoming + overdue for all categories in parallel
-    const [
-      heatsRaw,
-      calvingsRaw,
-      pregChecksRaw,
-      dryOffsRaw,
-      overdueHeats,
-      overdueCalvings,
-      overduePregChecks,
-      overdueDryOffs,
-    ] = await Promise.all([
-      // Upcoming
-      dateRangeQuery('expected_next_heat', today, heatDeadline),
-      dateRangeQuery('expected_calving', today, calvingDeadline),
-      dateRangeQuery('expected_preg_check', today, heatDeadline),
-      dateRangeQuery('expected_dry_off', today, calvingDeadline, dryOffFilters),
-      // Overdue (past 30 days, strictly before today)
-      dateRangeQuery('expected_next_heat', overdueCutoff, yesterday),
-      dateRangeQuery('expected_calving', overdueCutoff, yesterday),
-      dateRangeQuery('expected_preg_check', overdueCutoff, yesterday),
-      dateRangeQuery('expected_dry_off', overdueCutoff, yesterday, dryOffFilters),
-    ])
-
-    // Deduplicate: keep only the latest event per cow for each category
-    const latestPerCow = (rows, dateField) => {
-      const map = {}
-      for (const row of rows) {
-        if (!map[row.animal_id] || row[dateField] > map[row.animal_id][dateField]) {
-          map[row.animal_id] = row
-        }
-      }
-      return Object.values(map).sort((a, b) =>
-        String(a[dateField] ?? '').localeCompare(String(b[dateField] ?? ''))
-      )
-    }
-
-    // Build needs-attention list: overdue items with alert metadata
-    const toOverdueItems = (rows, alertType, dateField) =>
-      latestPerCow(rows, dateField).map((row) => ({
-        ...parseJsonFields(row),
-        alert_type: alertType,
-        alert_date: row[dateField],
-        is_overdue: true,
-      }))
-
-    const needsAttention = [
-      ...toOverdueItems(overdueHeats, 'heat', 'expected_next_heat'),
-      ...toOverdueItems(overduePregChecks, 'preg_check', 'expected_preg_check'),
-      ...toOverdueItems(overdueCalvings, 'calving', 'expected_calving'),
-      ...toOverdueItems(overdueDryOffs, 'dry_off', 'expected_dry_off'),
-    ].sort((a, b) => String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? '')))
-
-    res.json({
-      heats: latestPerCow(heatsRaw, 'expected_next_heat').map(parseJsonFields),
-      calvings: latestPerCow(calvingsRaw, 'expected_calving').map(parseJsonFields),
-      pregChecks: latestPerCow(pregChecksRaw, 'expected_preg_check').map(parseJsonFields),
-      dryOffs: latestPerCow(dryOffsRaw, 'expected_dry_off').map(parseJsonFields),
-      needsAttention,
-    })
+    // The farm's own windows (settings), so the list and the phone alerts agree
+    const settings = await getSettings(db, req.farmId)
+    const daysAhead = Object.fromEntries(
+      ALERT_TYPES.map((type) => [type, settings.types[type].days_ahead])
+    )
+    const due = await getDueByType(db, req.farmId, { today: farmClock().date, daysAhead })
+    res.json(flagMuted(due, await loadMuted(db, req.farmId)))
   } catch (err) {
     next(err)
   }

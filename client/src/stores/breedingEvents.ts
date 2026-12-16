@@ -7,7 +7,15 @@ import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
-import { STATUS_TRANSITIONS, HEIFER_EVENTS, ALERT_CLEARED_BY } from '../config/breedingEventTypes'
+import {
+  STATUS_TRANSITIONS,
+  HEIFER_EVENTS,
+  ALERT_CLEARED_BY,
+  PREGNANCY_END_EVENTS,
+} from '../config/breedingEventTypes'
+import { useBreedingAlertsStore } from './breedingAlerts'
+import { computeLifePhase } from '../utils/lifePhase'
+import { farmDate, addDays } from '../utils/farmTime'
 
 const FINAL_STATUSES = ['sold', 'dead']
 
@@ -16,6 +24,9 @@ const DAY_MS = 86400000
 const UPCOMING_HEAT_DAYS = 7
 const UPCOMING_CALVING_DAYS = 14
 const OVERDUE_LOOKBACK_DAYS = 30
+const HEIFER_READY_DAYS = 30
+const BREEDING_AGE_DEFAULT = 15
+const AVG_MONTH_MS = 30.44 * DAY_MS
 
 // Alert type raised by each expected-date column (as the server)
 const ALERT_COLUMNS = [
@@ -34,15 +45,97 @@ function latestPerCow(arr: any[], field: string): any[] {
   return Object.values(map).sort((a, b) => (a[field] || '').localeCompare(b[field] || ''))
 }
 
+interface DeriveOptions {
+  /** Cached breed types: the breeding age of each breed (heifers ready to breed) */
+  breedTypes?: any[]
+  /** 'cattle' | 'sheep' | … of an animal; animals without species count as cattle */
+  speciesCodeFor?: (animal: any) => string | null
+  /** Cached alert mutes: every item gets `muted` (phone alerts off, still listed) */
+  mutes?: any[]
+}
+
+// Result key of each alert type, as the server's RESULT_KEY
+const LIST_FOR_ALERT = {
+  heat: 'heats',
+  preg_check: 'pregChecks',
+  dry_off: 'dryOffs',
+  calving: 'calvings',
+  overdue: 'needsAttention',
+  heifer_ready: 'heifersReady',
+} as const
+
+/** Mark every item muted or not, as the server does (an overdue item honours its own type's mute too). */
+function flagMuted(result: Record<string, any[]>, mutes: any[]) {
+  const muted = new Set(mutes.map((m) => `${m.animal_id}:${m.event_type}`))
+  for (const [type, key] of Object.entries(LIST_FOR_ALERT)) {
+    for (const item of result[key]) {
+      item.muted =
+        muted.has(`${item.animal_id}:${type}`) ||
+        (type === 'overdue' && muted.has(`${item.animal_id}:${item.alert_type}`))
+    }
+  }
+}
+
+/**
+ * Offline mirror of the server's heifersReady: uncalved female cattle that have
+ * never been served and reach their breed's breeding age within the window.
+ */
+function deriveHeifersReady(
+  events: any[],
+  animals: any[],
+  today: string,
+  { breedTypes = [], speciesCodeFor }: DeriveOptions
+) {
+  const served = new Set(
+    events
+      .filter((e) => e.event_type === 'ai_insemination' || e.event_type === 'bull_service')
+      .map((e) => e.animal_id)
+  )
+  const breedById = new Map(breedTypes.map((b) => [b.id, b]))
+  const horizon = Date.parse(`${addDays(today, HEIFER_READY_DAYS)}T00:00:00Z`)
+  const items: any[] = []
+  for (const a of animals) {
+    if (a.deleted_at || a.sex !== 'female' || !a.dob || served.has(a.id)) continue
+    if (a.status === 'sold' || a.status === 'dead') continue
+    if (a.life_phase_override && a.life_phase_override !== 'heifer') continue
+    const code = (a.species_id && speciesCodeFor ? speciesCodeFor(a) : null) ?? 'cattle'
+    if (code !== 'cattle') continue
+    const breed = breedById.get(a.breed_type_id)
+    const breedingAge = breed?.heifer_min_months ?? BREEDING_AGE_DEFAULT
+    const readyMs = Date.parse(String(a.dob).slice(0, 10)) + breedingAge * AVG_MONTH_MS
+    if (readyMs > horizon) continue
+    // Same phase rule as the server and the animal screens: only calves and heifers
+    const phase = computeLifePhase(a, breed ?? null)
+    if (phase !== 'calf' && phase !== 'heifer') continue
+    items.push({
+      id: a.id,
+      animal_id: a.id,
+      tag_number: a.tag_number,
+      animal_name: a.name ?? null,
+      animal_status: a.status,
+      dob: String(a.dob).slice(0, 10),
+      ready_date: new Date(readyMs).toISOString().slice(0, 10),
+      alert_type: 'heifer_ready',
+    })
+  }
+  return items.sort((a, b) => a.ready_date.localeCompare(b.ready_date))
+}
+
 /**
  * Offline mirror of GET /api/breeding-events/upcoming over the cached events and
  * animals: same windows, dismissed events left out, dry-offs only for pregnant
  * animals, and an alert clears once the animal has a later event of the alert's
  * ALERT_CLEARED_BY set (Phase 20E).
  */
-export function deriveUpcoming(events: any[], animals: any[], now = Date.now()) {
-  const day = (offset: number) => new Date(now + offset * DAY_MS).toISOString().slice(0, 10)
-  const today = day(0)
+export function deriveUpcoming(
+  events: any[],
+  animals: any[],
+  now = Date.now(),
+  options: DeriveOptions = {}
+) {
+  // The farm's date (Africa/Johannesburg), as the server's /upcoming and the phone alerts use
+  const today = farmDate(now)
+  const day = (offset: number) => addDays(today, offset)
   const animalById = new Map(animals.filter((a) => !a.deleted_at).map((a) => [a.id, a]))
   const byAnimal: Record<string, any[]> = {}
   for (const e of events) (byAnimal[e.animal_id] ??= []).push(e)
@@ -61,12 +154,20 @@ export function deriveUpcoming(events: any[], animals: any[], now = Date.now()) 
     )
   }
 
-  const result = { heats: [], calvings: [], pregChecks: [], dryOffs: [], needsAttention: [] } as {
+  const result = {
+    heats: [],
+    calvings: [],
+    pregChecks: [],
+    dryOffs: [],
+    needsAttention: [],
+    heifersReady: deriveHeifersReady(events, animals, today, options),
+  } as {
     heats: any[]
     calvings: any[]
     pregChecks: any[]
     dryOffs: any[]
     needsAttention: any[]
+    heifersReady: any[]
   }
   const upcomingKey = {
     heat: 'heats',
@@ -121,6 +222,7 @@ export function deriveUpcoming(events: any[], animals: any[], now = Date.now()) 
   result.needsAttention.sort((a, b) =>
     String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? ''))
   )
+  flagMuted(result, options.mutes ?? [])
   return result
 }
 
@@ -133,6 +235,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     pregChecks: [] as any[],
     dryOffs: [] as any[],
     needsAttention: [] as any[],
+    heifersReady: [] as any[],
   })
   const loading = ref(false)
   const error = ref<string | null>(null)
@@ -196,13 +299,23 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       upcoming.pregChecks = data.pregChecks ?? []
       upcoming.dryOffs = data.dryOffs ?? []
       upcoming.needsAttention = data.needsAttention ?? []
+      upcoming.heifersReady = data.heifersReady ?? []
     } catch {
       // Offline: the same rules over the cached events and animals
-      const [events, animals] = await Promise.all([
+      const [events, animals, breedTypes, mutes] = await Promise.all([
         db.breedingEvents.toArray(),
         db.animals.toArray(),
+        db.breedTypes.toArray(),
+        db.breedingAlertMutes.toArray(),
       ])
-      Object.assign(upcoming, deriveUpcoming(events, animals))
+      Object.assign(
+        upcoming,
+        deriveUpcoming(events, animals, Date.now(), {
+          breedTypes,
+          mutes,
+          speciesCodeFor: (a) => useSpeciesStore().speciesCodeFor(a),
+        })
+      )
     }
   }
 
@@ -256,6 +369,12 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     event_date: string
   }) {
     const { id, animal_id: animalId, event_type: eventType, event_date: eventDate } = event
+    // A new cycle starts: the animal's alert mutes end (the server does the same)
+    if (PREGNANCY_END_EVENTS.includes(eventType)) {
+      await useBreedingAlertsStore()
+        .clearForAnimal(animalId)
+        .catch(() => {})
+    }
     const status = STATUS_TRANSITIONS[eventType]
     const heiferEvent = HEIFER_EVENTS.includes(eventType)
     if (!status && !heiferEvent) return
@@ -383,7 +502,8 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       upcoming.calvings.length +
       upcoming.pregChecks.length +
       upcoming.dryOffs.length +
-      upcoming.needsAttention.length
+      upcoming.needsAttention.length +
+      upcoming.heifersReady.length
   )
 
   // Latest event per animal — used in AnimalDetailView repro summary

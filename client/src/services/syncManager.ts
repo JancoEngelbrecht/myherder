@@ -364,6 +364,7 @@ const PULL_TABLES = [
   'breedingEvents',
   'breedTypes',
   'issueTypes',
+  'breedingAlertMutes',
 ]
 
 /**

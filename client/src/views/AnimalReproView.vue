@@ -101,6 +101,8 @@
           </div>
         </div>
 
+        <AlertMuteToggles :animal-id="animalId" :types="muteTypes" />
+
         <!-- Action button -->
         <div class="actions-section">
           <RouterLink :to="`/breed/log?animal_id=${animalId}`" class="btn-primary action-btn">
@@ -151,6 +153,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import BreedingEventCard from '../components/molecules/BreedingEventCard.vue'
+import AlertMuteToggles from '../components/molecules/AlertMuteToggles.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { useAnimalsStore } from '../stores/animals'
@@ -160,6 +163,7 @@ import { useToast } from '../composables/useToast'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { formatDate } from '../utils/format'
 import { lastPregnancyEndMs } from '../config/breedingEventTypes'
+import { ALERT_TYPES } from '../config/alertMutes'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -220,6 +224,17 @@ const hasKeyDates = computed(() => {
 })
 
 const isPregnant = computed(() => animal.value?.status === 'pregnant')
+
+// "Ready to breed" only matters until her first service
+const muteTypes = computed(() =>
+  ALERT_TYPES.filter(
+    (type) =>
+      type !== 'heifer_ready' ||
+      !animalEvents.value.some((e) =>
+        ['ai_insemination', 'bull_service', 'calving'].includes(e.event_type)
+      )
+  )
+)
 
 const breedGestation = computed(() => {
   if (!animal.value?.breed_type_id) return 283

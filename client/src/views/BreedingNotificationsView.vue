@@ -56,6 +56,13 @@
             <div class="attention-top">
               <span class="alert-cow mono">{{ item.tag_number }}</span>
               <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+              <AppIcon
+                v-if="item.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="alert-badge overdue">{{ overdueLabel(item.alert_type) }}</span>
             </div>
             <button class="btn-secondary btn-sm-dismiss" @click.stop="openDismiss(item)">
@@ -78,6 +85,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge heat">{{ alertLabel(ev.expected_next_heat) }}</span>
             </div>
@@ -109,6 +123,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge calving">{{ alertLabel(ev.expected_calving) }}</span>
             </div>
@@ -140,6 +161,13 @@
             >
               <span class="alert-cow mono">{{ ev.tag_number }}</span>
               <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
               <span class="spacer" />
               <span class="alert-badge check">{{ alertLabel(ev.expected_preg_check) }}</span>
             </div>
@@ -167,6 +195,13 @@
               <div class="alert-row" @click="goToRepro(ev.animal_id)">
                 <span class="alert-cow mono">{{ ev.tag_number }}</span>
                 <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+                <AppIcon
+                  v-if="ev.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge dryoff">{{ alertLabel(ev.expected_dry_off) }}</span>
               </div>
@@ -193,6 +228,44 @@
           </div>
         </section>
 
+        <!-- Heifers ready to breed -->
+        <section v-if="timeFilteredHeifers.length" class="section">
+          <div class="alert-group">
+            <h3 class="group-label">
+              <AppIcon name="sprout" :size="13" /> {{ t('breeding.upcoming.heifersReady') }}
+            </h3>
+            <div
+              v-for="ev in visibleHeifers"
+              :key="ev.id"
+              class="alert-row card"
+              @click="goToRepro(ev.animal_id)"
+            >
+              <span class="alert-cow mono">{{ ev.tag_number }}</span>
+              <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
+              <AppIcon
+                v-if="ev.muted"
+                name="bell-off"
+                :size="14"
+                class="muted-icon"
+                :title="t('breeding.muted')"
+              />
+              <span class="spacer" />
+              <span class="alert-badge heifer">{{ heiferLabel(ev.ready_date) }}</span>
+            </div>
+            <button
+              v-if="timeFilteredHeifers.length > ALERT_PREVIEW"
+              class="show-more-btn"
+              @click="showAll.heifersReady = !showAll.heifersReady"
+            >
+              {{
+                showAll.heifersReady
+                  ? t('breeding.showLess')
+                  : t('breeding.showAll', { count: timeFilteredHeifers.length })
+              }}
+            </button>
+          </div>
+        </section>
+
         <!-- Empty -->
         <div v-if="filteredTotalCount === 0" class="empty-state">
           <p>{{ t('breeding.noNotifications') }}</p>
@@ -212,6 +285,13 @@
               <div class="alert-row" @click="goToRepro(item.animal_id)">
                 <span class="alert-cow mono">{{ item.tag_number }}</span>
                 <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+                <AppIcon
+                  v-if="item.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
               </div>
@@ -230,6 +310,13 @@
               <div class="alert-row-inner" @click="goToRepro(item.animal_id)">
                 <span class="alert-cow mono">{{ item.tag_number }}</span>
                 <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
+                <AppIcon
+                  v-if="item.muted"
+                  name="bell-off"
+                  :size="14"
+                  class="muted-icon"
+                  :title="t('breeding.muted')"
+                />
                 <span class="spacer" />
                 <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
               </div>
@@ -277,7 +364,7 @@
 <script setup lang="ts">
 import { ref, computed, reactive, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
@@ -287,16 +374,31 @@ import { extractApiError, resolveError } from '../utils/apiError'
 import { isOfflineError } from '../services/syncManager'
 
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const breedingStore = useBreedingEventsStore()
 const toast = useToast()
 
 // ── Filter state ─────────────────────────────────────────────────────────────
-const activeFilter = ref('all')
+// A push alert opens /breed/notifications?type=<alert type>: start on that list
+const FILTER_FOR_TYPE = {
+  heat: 'heats',
+  calving: 'calvings',
+  preg_check: 'pregChecks',
+  dry_off: 'dryOffs',
+  heifer_ready: 'heifersReady',
+}
+const activeFilter = ref(FILTER_FOR_TYPE[String(route.query.type)] ?? 'all')
 const activeTimeFilter = ref('anytime')
 
 const ALERT_PREVIEW = 5
-const showAll = reactive({ heats: false, calvings: false, pregChecks: false, dryOffs: false })
+const showAll = reactive({
+  heats: false,
+  calvings: false,
+  pregChecks: false,
+  dryOffs: false,
+  heifersReady: false,
+})
 
 // ── Time filter helper ───────────────────────────────────────────────────────
 const attentionDateField = {
@@ -350,6 +452,9 @@ const timeFilteredPregChecks = computed(() =>
 const timeFilteredDryOffs = computed(() =>
   breedingStore.upcoming.dryOffs.filter((i) => isInTimeRange(i.expected_dry_off))
 )
+const timeFilteredHeifers = computed(() =>
+  breedingStore.upcoming.heifersReady.filter((i) => isInTimeRange(i.ready_date))
+)
 
 // ── Counts (reflect active time filter) ─────────────────────────────────────
 function countOverdueByType(alertType) {
@@ -366,9 +471,11 @@ const pregChecksCount = computed(
 const dryOffsCount = computed(
   () => timeFilteredDryOffs.value.length + countOverdueByType('dry_off')
 )
+const heifersCount = computed(() => timeFilteredHeifers.value.length)
 const totalCount = computed(
   () =>
     timeFilteredAttention.value.length +
+    timeFilteredHeifers.value.length +
     timeFilteredHeats.value.length +
     timeFilteredCalvings.value.length +
     timeFilteredPregChecks.value.length +
@@ -382,6 +489,7 @@ const filters = computed(() => [
   { value: 'calvings', label: t('breeding.filterCalvings'), count: calvingsCount.value },
   { value: 'pregChecks', label: t('breeding.filterPregChecks'), count: pregChecksCount.value },
   { value: 'dryOffs', label: t('breeding.filterDryOffs'), count: dryOffsCount.value },
+  { value: 'heifersReady', label: t('breeding.filterHeifers'), count: heifersCount.value },
 ])
 
 function countForTimeRange(range) {
@@ -393,7 +501,8 @@ function countForTimeRange(range) {
   const c = u.calvings.filter((i) => matchesTimeRange(i.expected_calving, range)).length
   const p = u.pregChecks.filter((i) => matchesTimeRange(i.expected_preg_check, range)).length
   const d = u.dryOffs.filter((i) => matchesTimeRange(i.expected_dry_off, range)).length
-  return att + h + c + p + d
+  const f = u.heifersReady.filter((i) => matchesTimeRange(i.ready_date, range)).length
+  return att + h + c + p + d + f
 }
 
 const timeFilters = computed(() => [
@@ -418,6 +527,11 @@ const visiblePregChecks = computed(() =>
 )
 const visibleDryOffs = computed(() =>
   showAll.dryOffs ? timeFilteredDryOffs.value : timeFilteredDryOffs.value.slice(0, ALERT_PREVIEW)
+)
+const visibleHeifers = computed(() =>
+  showAll.heifersReady
+    ? timeFilteredHeifers.value
+    : timeFilteredHeifers.value.slice(0, ALERT_PREVIEW)
 )
 
 // ── Category filter — flat list ──────────────────────────────────────────────
@@ -446,6 +560,12 @@ const categoryConfig = {
     badgeClass: 'dryoff',
     isDryOff: true,
   },
+  heifersReady: {
+    dateField: 'ready_date',
+    alertType: 'heifer_ready',
+    badgeClass: 'heifer',
+    isDryOff: false,
+  },
 }
 
 const filteredItems = computed(() => {
@@ -470,7 +590,8 @@ const filteredItems = computed(() => {
       ...i,
       _isOverdue: false,
       _badgeClass: cfg.badgeClass,
-      _label: alertLabel(i[cfg.dateField]),
+      _label:
+        cfg.alertType === 'heifer_ready' ? heiferLabel(i.ready_date) : alertLabel(i[cfg.dateField]),
       _isDryOff: cfg.isDryOff,
     }))
     .sort((a, b) => (a[cfg.dateField] || '').localeCompare(b[cfg.dateField] || ''))
@@ -500,6 +621,18 @@ function alertLabel(dateStr) {
   if (diff === 0) return t('breeding.alert.today')
   if (diff < 0) return t('breeding.alert.overdue')
   return `${diff}d`
+}
+
+// Past or today: she is old enough now; ahead: days until breeding age
+function heiferLabel(dateStr) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const d = new Date(dateStr)
+  d.setHours(0, 0, 0, 0)
+  const diff = Math.round((d.getTime() - today.getTime()) / 86400000)
+  return diff <= 0
+    ? t('breeding.alert.heiferReady')
+    : t('breeding.alert.heiferReadyIn', { days: diff })
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
@@ -628,6 +761,11 @@ onMounted(() => {
   color: var(--primary);
 }
 
+.muted-icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
 .alert-name {
   font-size: 0.85rem;
   color: var(--text-secondary);
@@ -665,6 +803,7 @@ onMounted(() => {
   color: var(--danger);
 }
 
+.alert-badge.heifer,
 .alert-badge.dryoff {
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);

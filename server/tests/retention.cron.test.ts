@@ -48,6 +48,8 @@ beforeEach(async () => {
   await setForeignKeys(db, false)
   await db('sync_log').del()
   await db('sync_tombstones').del()
+  await db('push_deliveries').del()
+  await db('push_subscriptions').del()
   await db('audit_log').del()
   await db('users').del()
   await db('farms').del()
@@ -126,6 +128,41 @@ describe('retention cron — sync_tombstones', () => {
     expect(result.tombstonesDeleted).toBe(2)
     const remaining = await db('sync_tombstones').count('* as count').first()
     expect(Number(remaining!.count)).toBe(1)
+  })
+})
+
+describe('retention cron — push_deliveries', () => {
+  it('deletes delivery receipts older than 30 days and keeps recent ones', async () => {
+    const { ADMIN_ID } = require('./helpers/setup')
+    const subscriptionId = randomUUID()
+    await db('push_subscriptions').insert({
+      id: subscriptionId,
+      user_id: ADMIN_ID,
+      farm_id: DEFAULT_FARM_ID,
+      endpoint: 'https://push.example/x',
+      endpoint_hash: 'b'.repeat(64),
+      p256dh: 'p',
+      auth: 'a',
+      created_at: daysAgo(100),
+    })
+    for (const [i, createdAt] of [daysAgo(31), daysAgo(90), daysAgo(2)].entries()) {
+      await db('push_deliveries').insert({
+        id: randomUUID(),
+        farm_id: DEFAULT_FARM_ID,
+        scope_key: `k${i}`,
+        subscription_id: subscriptionId,
+        status: 'sent',
+        created_at: createdAt,
+      })
+    }
+
+    const dry = await runRetentionWithDb(db, { dryRun: true })
+    expect(dry.deliveriesDeleted).toBe(2)
+    expect(await db('push_deliveries')).toHaveLength(3)
+
+    const result = await runRetentionWithDb(db)
+    expect(result.deliveriesDeleted).toBe(2)
+    expect(await db('push_deliveries')).toHaveLength(1)
   })
 })
 
