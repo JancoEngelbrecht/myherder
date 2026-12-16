@@ -13,8 +13,8 @@
 
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
-| Status        | IN PROGRESS                                                     |
-| Current slice | Slice 4 done; Slice 5 next                                      |
+| Status        | IN REVIEW                                                       |
+| Current slice | All slices built; release checklist done except prod items      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
 | Last updated  | 2026-12-16                                                      |
@@ -136,7 +136,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests: mute → excluded from sender, still in `/upcoming` with `muted:true`; calving (online + sync) clears mutes **and** an incremental pull returns their tombstones; a heat mute doesn't affect the calving alert; offline mute → queued → synced → sender respects it; two devices muting the same cow+type → one row
   - Verify: phone in airplane mode → mute heat for cow 123 → 🔕 shows → reconnect → next send has no 123 under heats; log her calving on another phone → mute gone on both after sync
 
-- [x] **Slice 5: Docker end-to-end delivery test** (user, 2026-12-16: "test with docker")
+- [x] **Slice 5: Docker end-to-end delivery test** (commit b3af7d14) (user, 2026-12-16: "test with docker")
   - Why: unit tests prove what gets sent; this proves a real push leaves the real server, through real web-push encryption, at the right farm time, on the production engine (MariaDB, server on UTC).
   - Files:
     - `docker/push-e2e/docker-compose.yml`:
@@ -194,6 +194,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **Slice 3:** a send time is live while it is 0–60 minutes in the past (inclusive: the Delivery rules say "≤ 60 min", Slice 3 said `(now-60m, now]`); the 07:00 run still retries a 06:00 failure, the 07:01 run does not. `push_deliveries.status` also uses `pending` (claimed, send in flight; a claim older than 10 min is retried, covering a crashed run); a send claims its row by an insert or an optimistic update, so overlapping runs send once. TTL is counted from the run's clock (fake or real) less the time the run has used. A mute row's `event_type` holds the alert type (`heat`, `preg_check`, `dry_off`, `calving`, `overdue`, `heifer_ready`); an `overdue` item is also hidden by a mute of its own type. `retention.js` also trims `push_deliveries` older than 30 days (`deliveriesDeleted` in its result).
 - **Slice 4:** the client stores mutes through `writeThrough` directly (`stores/breedingAlerts.ts`) with the deterministic id, not `offlineCrud` (that generates random ids; `offlineCrud.ts` is not changed). `uuid` is ESM-only and breaks Jest, so the server uses a small `server/helpers/uuidV5.ts` (output pinned equal to the `uuid` package; a parity test reads `client/src/config/alertMutes.ts`). Because the id is deterministic, a re-mute after an unmute would collide with the old sync tombstone (a pull applies puts and then tombstone deletes, so the phone would drop the mute): `create` deletes the old tombstone for that id. A re-sent create after a delete is therefore not `DELETED` but simply re-mutes (last write wins). The cycle reset (`clearMutesForAnimal`) runs for any `PREGNANCY_END_EVENTS` event whatever its date, so a back-dated calving also resets. Dexie v15 adds `breedingAlertMutes` and deletes `syncMeta.lastPullTimestamp` so every phone does one full pull to fetch existing mutes. `AlertMuteToggles` (molecule) is used in `AnimalReproView`; switch ON = alerts on; `heifer_ready` is offered only before first service/calving. `/upcoming` and the offline `deriveUpcoming` flag every item `muted`; the notifications screen shows a bell-off icon and keeps the animal listed. `package.json` gets `cron:alerts` (`tsx server/cron/breedingAlerts.ts`).
 - **Files outside Owns touched:** `App.vue`, `PushAlertsCard.vue`, `BreedingAlertSettings.vue`, `pushText.ts`, `breedingAlertSettings.ts`, `farmTime.ts`, `farms.test.ts`, `retention` test, `uuidV5.ts`, `alertMutes.ts`, `iconMap.ts`.
+- **Alert tag order:** the sender sorts the tags (natural order) so the three shown and the `+N` are the same on every run and phone; found by the MariaDB run, where row order differs from SQLite.
 - **Slice 5 (Docker):** `scripts/push-e2e.js` drives everything (`npm run test:push-e2e`): it compiles the server with `tsc` into `docker/push-e2e/build/` (git-ignored; the build context), builds one Linux image (`npm ci --omit=dev --ignore-scripts`; the repo's `node_modules` are Windows binaries) used for both the app (`node dist/index.js`) and `fakepush.js` (HTTPS with a throw-away self-signed certificate, because web-push always uses `https`; the app container sets `NODE_TLS_REJECT_UNAUTHORIZED=0` for that). Compose project `mh-push-e2e`, MariaDB 11.4 with the production sql-mode, random host ports, so `mh-rehearsal` is never touched. VAPID keys are generated on each run. Data is seeded straight into the database (not through the REST routes); migrations run from the host. The cron is the real compiled `dist/cron/breedingAlerts.js` run with `--now=` inside the app container (`ALLOW_FAKE_NOW=1`); the shown receipt goes through the real running server (login + `POST /api/push/shown`). Teardown (`down -v --rmi local`) runs even when a check fails. 42 checks, passed twice in a row.
 
 ## Handoff log
@@ -216,3 +217,11 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Done: added the Delivery rules (TTL to farm midnight, urgency high, 60-min catch-up, per-phone delivery + retry, farm-local date, shown receipts, support check), folded them into Slices 1 and 3, and added Slice 5 (Docker end-to-end delivery test). Real-phone testing deferred by the user.
 - Found while checking: mycultivar's `sendPush` passes no TTL/urgency (web-push default TTL = 4 weeks); 20B/20C/20E are on main, so the old blocker is gone; migration 044 is free.
 - Next: fresh-eyes plan check against the code, then build Foundation → Slice 5 on `phase-20d`.
+
+### 2026-12-16 — Foundation, Slices 1-5, release checklist — DONE (IN REVIEW)
+
+- Done: Foundation (shared due query, heifers ready), S1 device opt-in + test push, S2 admin settings, S3 cron sender, S4 per-animal mutes + cycle reset, S5 Docker end-to-end test. Release checklist run except the production-server items.
+- Commit(s): 38de2eb6 (foundation), 62578bb3 (S1), 2082513b (S2), ffae8336 (S3), b6043571 (S4), b3af7d14 (S5), plus the closing docs/fix commit.
+- Tests: BE 52 suites / 1136 pass, FE 94 files / 1224 pass; lint, both typechecks clean; `test:mysql` 47/47 files on MariaDB 11.4 (after the tag-order fix); `test:push-e2e` 42/42, run three times, no containers or volumes left; `dist/cron/breedingAlerts.js` is emitted by `build:server`.
+- Next (production, not done here): set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; run migration 044; rebuild client/dist; `pkill lsnode`; add the cPanel cron `*/15 * * * *` for `dist/cron/breedingAlerts.js` (see the header of `server/cron/breedingAlerts.ts`); write the Help topic (not written); test on a real phone.
+- Notes / open questions: shared phones (logging out does not unsubscribe; a phone belongs to whoever enabled alerts on it last); a back-dated calving also clears mutes; Dexie v15 forces one full pull per phone.

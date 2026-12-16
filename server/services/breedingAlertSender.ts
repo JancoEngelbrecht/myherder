@@ -158,7 +158,10 @@ async function runBreedingAlerts(db, { now = new Date(), dryRun = false, log = (
       for (const type of types) {
         const items = itemsForType(due, type, muted)
         if (!items.length) continue
-        const tags = [...new Set(items.map((item) => item.tag_number))]
+        // Sorted so the three tags shown (and the +N) are the same on every phone and run
+        const tags = [...new Set(items.map((item) => item.tag_number))].sort((a, b) =>
+          a.localeCompare(b, undefined, { numeric: true })
+        )
         const scopeKey = `${farm.id}:${clock.date}:${time}:${type}`
         if (dryRun) {
           summary.planned += recipients.length

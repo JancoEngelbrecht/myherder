@@ -457,11 +457,7 @@ async function scenario() {
     console.log('\nCase 6: decrypted content')
     const en = ok1[0].payload
     check('English title', en && en.title === '2 heats due', en && en.title)
-    check(
-      'English body lists the tags',
-      en && en.body.split(', ').sort().join(', ') === 'A1, A2',
-      en && en.body
-    )
+    check('English body lists the tags', en && en.body === 'A1, A2', en && en.body)
     check(
       'payload opens the right screen',
       en && en.url === '/breed/notifications?type=heat',
