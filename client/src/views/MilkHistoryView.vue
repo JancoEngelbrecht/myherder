@@ -328,7 +328,8 @@ async function getLocalRecords() {
       (r) =>
         (r.tag_number || '').toLowerCase().includes(q) ||
         (r.animal_name || '').toLowerCase().includes(q) ||
-        (r.recorded_by_name || '').toLowerCase().includes(q)
+        (r.recorded_by_name || '').toLowerCase().includes(q) ||
+        (r.sample_number || '').toLowerCase().includes(q)
     )
   }
   local.sort((a, b) => (b.recording_date || '').localeCompare(a.recording_date || ''))

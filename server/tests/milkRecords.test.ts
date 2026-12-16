@@ -300,6 +300,21 @@ describe('GET /api/milk-records (paginated)', () => {
     expect(res.body.data.length).toBeGreaterThanOrEqual(1)
   })
 
+  it('filters by search on sample_number', async () => {
+    const sampleAnimal = await createAnimal({ tag_number: 'SMPL-001', name: 'Sampled' })
+    const id = await createRecord(sampleAnimal, {
+      recording_date: '2026-03-03',
+      sample_number: 'LAB-7781',
+    })
+    const res = await request(app)
+      .get('/api/milk-records?page=1&limit=50&search=lab-778')
+      .set('Authorization', adminToken())
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.map((r) => r.id)).toEqual([id])
+    expect(res.body.data[0].sample_number).toBe('LAB-7781')
+  })
+
   it('filters by discarded=true', async () => {
     // Create a discarded record
     const discardAnimal = await createAnimal({ tag_number: 'DISC-001', name: 'Discard' })

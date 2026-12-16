@@ -13,9 +13,9 @@
 | Field         | Value       |
 | ------------- | ----------- |
 | Status        | IN PROGRESS |
-| Current slice | 1           |
+| Current slice | 3           |
 | Branch        | `phase-20f` |
-| Last commit   | —           |
+| Last commit   | `6f37a46c`  |
 | Last updated  | 2026-12-16  |
 | Blockers      | —           |
 
@@ -72,7 +72,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Slices
 
-- [ ] **Slice 1: Column + write service** (D1, D3)
+- [x] **Slice 1: Column + write service** (D1, D3) — `6f37a46c`
   - Migration `045_add_milk_sample_number.js`: `milk_records.sample_number` `string(20)` nullable. Down drops it. No index (searched only together with farm/date filters, like `notes`).
   - `writes/milkRecords.ts`: `sample_number: Joi.string().trim().max(20).allow('', null)` in `createSchema` and `updateSchema`; normalise `''` → `null` before insert/update (same spot as `notes`). Include it in the audit values (comes for free if the insert/patch object is audited).
   - Tests (`milkRecords.test.ts`): create with sample → stored trimmed; `''` → null; 21 chars → 400; update sample only → saved, litres unchanged; sync push create + update carry it (milk case in the sync test file).
@@ -145,6 +145,7 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 - **Slice 3, queued saves:** `_write`'s queued result (`{ ...(cached || createData), ...payload }`) must carry `sample_number` too, or the local copy loses it until the next pull.
 - **Slice 3, tests:** `milkRecords.store.test.ts` has 13 positional `autoSave` calls; all move to the new signature. `MilkRecordingView.test.ts` doesn't call `autoSave`.
 - **Slice 5:** copy the discarded-milk date filter (`>= from`, `<= to` on the DATE column), not milk-production's `whereBetween(from, endTs)`.
+- **Slice 2 i18n:** `milkHistory.sampleNumber` is added in Slice 2 (the history card needs it), not Slice 4. `milkHistory.searchPlaceholder` now mentions sample no. so farmers know search finds it.
 - **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
 
 ## Handoff log

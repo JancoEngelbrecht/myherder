@@ -16,6 +16,9 @@
       <span class="detail">{{ sessionLabel }} &bull; {{ formattedDate }}</span>
       <span v-if="record.session_time" class="detail"> &bull; {{ record.session_time }}</span>
     </div>
+    <div v-if="record.sample_number" class="card-meta sample-line">
+      {{ t('milkHistory.sampleNumber') }} <span class="mono">{{ record.sample_number }}</span>
+    </div>
     <div v-if="record.recorded_by_name" class="card-meta">
       {{ t('milkHistory.recordedBy', { name: record.recorded_by_name }) }}
     </div>
@@ -133,6 +136,11 @@ const formattedDate = computed(() => {
   margin-top: 0.2rem;
   font-size: 0.78rem;
   color: var(--text-muted);
+}
+
+.sample-line .mono {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .discard-reason {
