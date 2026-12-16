@@ -203,6 +203,7 @@ All frontend components live under `client/src/components/` in atomic tiers:
 - Always import from the correct tier path (e.g. `../components/organisms/AppHeader.vue`)
 - Never place components in the flat `components/` root — always use a tier subfolder
 - New components must be assigned to the lowest fitting tier
+- **Reuse before building:** before writing new UI, check `components/` tiers and the global classes in `client/src/style.css` (e.g. `.btn-icon`, `.chip`, `.badge`, `.card`) and use what exists — never re-create an existing style/component under a new name; override only size/colour in scoped CSS. When the same markup or styling is needed in a second place, extract it into a shared component (lowest fitting tier) or a global class instead of copying it
 - **Every delete action** must use `ConfirmDialog` (`molecules/ConfirmDialog.vue`) — never inline a delete dialog
   - Props: `:show`, `:message`, `:confirm-label`, `:cancel-label`, `:loading`; emits `@confirm`, `@cancel`
 - Display issue types via `issueTypesStore.getByCode(code)?.name|emoji` — never i18n keys

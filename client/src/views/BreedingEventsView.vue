@@ -10,18 +10,29 @@
           :key="f.value"
           class="chip"
           :class="{ active: eventFilter === f.value }"
+          :aria-pressed="eventFilter === f.value"
           @click="setEventFilter(f.value)"
         >
           <AppIcon v-if="f.icon" :name="f.icon" :size="14" class="chip-icon" />
-          <span v-if="f.label">{{ f.label }}</span>
+          <span>{{ f.label }}</span>
         </button>
       </div>
 
       <!-- Advanced filters toggle -->
-      <button class="advanced-toggle" @click="showAdvanced = !showAdvanced">
+      <button
+        class="advanced-toggle"
+        :aria-expanded="showAdvanced"
+        @click="showAdvanced = !showAdvanced"
+      >
+        <AppIcon name="filter" :size="14" />
         {{ t('breeding.advancedFilters') }}
         <span v-if="advancedFilterCount > 0" class="filter-badge">{{ advancedFilterCount }}</span>
-        <span class="toggle-arrow" :class="{ open: showAdvanced }">&#9662;</span>
+        <AppIcon
+          name="chevron-down"
+          :size="14"
+          class="toggle-arrow"
+          :class="{ open: showAdvanced }"
+        />
       </button>
 
       <div v-if="showAdvanced" class="advanced-filters">
@@ -188,14 +199,22 @@ const dateTo = ref('')
 const deleteTargetId = ref(null)
 const deleting = ref(false)
 
-const eventFilters = [
+const eventFilters = computed(() => [
   { value: '', label: t('cows.filterAll'), icon: null },
-  { value: 'heat_observed', label: null, icon: 'flame' },
-  { value: 'ai_insemination,bull_service', label: null, icon: 'syringe' },
-  { value: 'preg_check_positive,preg_check_negative', label: null, icon: 'stethoscope' },
-  { value: 'calving', label: null, icon: 'baby' },
-  { value: 'dry_off', label: null, icon: 'leaf' },
-]
+  { value: 'heat_observed', label: t('breeding.filterHeats'), icon: 'flame' },
+  {
+    value: 'ai_insemination,bull_service',
+    label: t('breeding.filterInseminations'),
+    icon: 'syringe',
+  },
+  {
+    value: 'preg_check_positive,preg_check_negative',
+    label: t('breeding.filterPregChecks'),
+    icon: 'stethoscope',
+  },
+  { value: 'calving', label: t('breeding.filterCalvings'), icon: 'baby' },
+  { value: 'dry_off', label: t('breeding.filterDryOffs'), icon: 'leaf' },
+])
 
 const advancedFilterCount = computed(() => {
   let count = 0
@@ -297,11 +316,15 @@ onMounted(() => {
   font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
-  padding: 0;
+  padding: 4px 0;
+  align-self: flex-start;
+}
+
+.advanced-toggle:hover {
+  color: var(--text-primary);
 }
 
 .toggle-arrow {
-  font-size: 0.7rem;
   transition: transform 0.2s;
 }
 
@@ -393,12 +416,13 @@ onMounted(() => {
 .events-list {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 8px;
+  gap: 12px;
 }
 
 @media (min-width: 600px) {
   .events-list {
     grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
   }
 }
 </style>

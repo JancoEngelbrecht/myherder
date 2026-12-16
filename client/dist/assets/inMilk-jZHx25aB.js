@@ -1,1 +1,0 @@
-const u=new Set(["active","pregnant","sick"]),r=new Set(["cow","ewe"]);function a(t,e){return(t==null?void 0:t.sex)==="female"&&u.has(t.status)&&r.has(e)}function c(t,e,n=!0){const s=t.status,i={labelKey:`status.${s}`,badge:s,milkChip:!1};return!n||!a(t,e)?i:s==="active"?{labelKey:"status.milking",badge:"milking",milkChip:!1}:{...i,milkChip:!0}}export{c as d,a as i};
