@@ -583,6 +583,38 @@ async function scenario() {
       token: other.json && other.json.token,
     })
     check('another farm cannot mark it shown', cross.status === 404, cross.status)
+
+    // Shared phone: the phone follows whoever is logged in
+    console.log('\nShared phone')
+    const sharedEndpoint = `${PUSH_HOST}/push/${uuid()}`
+    const bToken = other.json && other.json.token
+    await appRequest(appPort, '/api/push/subscribe', {
+      method: 'POST',
+      token,
+      body: { endpoint: sharedEndpoint, keys: { p256dh: 'p', auth: 'a' } },
+    })
+    await appRequest(appPort, '/api/push/subscribe', {
+      method: 'POST',
+      token: bToken,
+      body: { endpoint: sharedEndpoint, keys: { p256dh: 'p', auth: 'a' } },
+    })
+    let rows = await db('push_subscriptions').where({ endpoint: sharedEndpoint })
+    check(
+      'user B (other farm) logging in on the same phone takes it over from user A',
+      rows.length === 1 && rows[0].farm_id === farms.B,
+      JSON.stringify(rows.map((r) => r.farm_id))
+    )
+    const released = await appRequest(appPort, '/api/push/release', {
+      method: 'POST',
+      token: bToken,
+      body: { endpoint: sharedEndpoint },
+    })
+    rows = await db('push_subscriptions').where({ endpoint: sharedEndpoint })
+    check(
+      'logout releases the phone',
+      released.status === 204 && rows.length === 0,
+      released.status
+    )
   } finally {
     await db.destroy()
   }

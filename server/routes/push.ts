@@ -20,6 +20,24 @@ const { isAllowedPushEndpoint } = require('../helpers/pushEndpoints')
 
 const router = express.Router()
 router.use(authenticate)
+
+// POST /api/push/release — this phone stops getting alerts for whoever had it
+// (logout, or a login that may not get breeding alerts). Open to every logged-in
+// user: the browser holding the subscription proves the phone is in their hand.
+// It can only delete rows with that exact endpoint, whoever owned them.
+router.post('/release', async (req, res, next) => {
+  try {
+    const { error, value } = validateBody(unsubscribeSchema, req.body)
+    if (error) return res.status(400).json({ error: joiMsg(error) })
+    await db('push_subscriptions')
+      .where({ endpoint_hash: hashEndpoint(value.endpoint) })
+      .del()
+    res.status(204).end()
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.use(tenantScope)
 router.use(authorize('can_log_breeding'))
 
@@ -94,10 +112,18 @@ router.post('/subscribe', async (req, res, next) => {
     const { error, value } = validateBody(subscribeSchema, req.body)
     if (error) return res.status(400).json({ error: joiMsg(error) })
 
+    // Breeding switched off for the farm: no alerts to register for
+    const flag = await db('feature_flags')
+      .where({ farm_id: req.farmId, key: 'breeding' })
+      .first('enabled')
+    if (flag && !flag.enabled) {
+      return res.status(409).json({ error: 'Breeding is switched off for this farm' })
+    }
+
     const hash = hashEndpoint(value.endpoint)
     const now = new Date().toISOString()
     const status = await db.transaction(async (trx) => {
-      // A phone belongs to whoever enabled alerts on it last (shared phones)
+      // One phone = one user: a phone belongs to whoever is logged in on it (any farm)
       await trx('push_subscriptions')
         .where('endpoint_hash', hash)
         .whereNot('user_id', req.user.id)

@@ -265,3 +265,129 @@ describe('endpoint allow-list and limits', () => {
     expect(statuses).toEqual([200, 200, 200, 200, 200, 429])
   })
 })
+
+describe('the phone follows whoever is logged in', () => {
+  const { runBreedingAlerts } = require('../services/breedingAlertSender')
+
+  async function otherFarmUser(code: string, { permissions }: { permissions?: string[] } = {}) {
+    const farmId = await seedFarm(db, code, `Farm ${code}`)
+    const userId = await seedFarmUser(db, farmId, { username: `u_${code}`, password: 'x' })
+    await db('feature_flags').insert({ farm_id: farmId, key: 'breeding', enabled: true })
+    const token = tokenForFarm(farmId, userId, {
+      role: 'worker',
+      permissions: permissions ?? ['can_log_breeding'],
+    })
+    return { farmId, userId, token }
+  }
+
+  it('user B (another farm) logging in on the same phone takes it over from user A', async () => {
+    const b = await otherFarmUser('SHAREB')
+    await subscribe(adminToken(), ENDPOINT_A)
+    await subscribe(b.token, ENDPOINT_A)
+    const rows = await db('push_subscriptions')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].user_id).toBe(b.userId)
+    expect(rows[0].farm_id).toBe(b.farmId)
+  })
+
+  it('release removes the phone whoever owned it, for a user who may not get alerts', async () => {
+    await subscribe(adminToken(), ENDPOINT_A)
+    await subscribe(adminToken(), ENDPOINT_B)
+    const noAlerts = await otherFarmUser('SHARENO', { permissions: ['can_record_milk'] })
+    // Not allowed to subscribe ...
+    expect((await subscribe(noAlerts.token, ENDPOINT_A)).status).toBe(403)
+    // ... but may release the phone it holds
+    const res = await request(app)
+      .post('/api/push/release')
+      .set('Authorization', noAlerts.token)
+      .send({ endpoint: ENDPOINT_A })
+    expect(res.status).toBe(204)
+    // only that exact endpoint
+    expect((await db('push_subscriptions')).map((r) => r.endpoint)).toEqual([ENDPOINT_B])
+  })
+
+  it('release needs a login and a valid endpoint', async () => {
+    expect(
+      (await request(app).post('/api/push/release').send({ endpoint: ENDPOINT_A })).status
+    ).toBe(401)
+    const res = await request(app)
+      .post('/api/push/release')
+      .set('Authorization', adminToken())
+      .send({ endpoint: 'not a url' })
+    expect(res.status).toBe(400)
+  })
+
+  it('logout (release) stops the alerts: nothing is sent to that phone', async () => {
+    const heatAnimal = randomUUID()
+    await db('animals').insert({
+      id: heatAnimal,
+      farm_id: DEFAULT_FARM_ID,
+      tag_number: 'FOLLOW1',
+      sex: 'female',
+      status: 'active',
+    })
+    const now = new Date().toISOString()
+    await db('breeding_events').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: heatAnimal,
+      event_type: 'ai_insemination',
+      event_date: '2026-11-25T08:00:00.000Z',
+      expected_next_heat: '2026-12-16',
+      created_at: now,
+      updated_at: now,
+    })
+    await subscribe(adminToken(), ENDPOINT_A)
+    await request(app)
+      .post('/api/push/release')
+      .set('Authorization', adminToken())
+      .send({ endpoint: ENDPOINT_A })
+    await runBreedingAlerts(db, { now: new Date('2026-12-16T04:00:00Z') })
+    expect(webpush.sendNotification).not.toHaveBeenCalled()
+    await db('breeding_events').where({ animal_id: heatAnimal }).del()
+    await db('animals').where({ id: heatAnimal }).del()
+  })
+
+  it("after the phone moves to another farm, the first farm's alert never reaches it", async () => {
+    const heatAnimal = randomUUID()
+    await db('animals').insert({
+      id: heatAnimal,
+      farm_id: DEFAULT_FARM_ID,
+      tag_number: 'FOLLOW2',
+      sex: 'female',
+      status: 'active',
+    })
+    const now = new Date().toISOString()
+    await db('breeding_events').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: heatAnimal,
+      event_type: 'ai_insemination',
+      event_date: '2026-11-25T08:00:00.000Z',
+      expected_next_heat: '2026-12-16',
+      created_at: now,
+      updated_at: now,
+    })
+    await subscribe(adminToken(), ENDPOINT_A)
+    const b = await otherFarmUser('SHAREC')
+    await subscribe(b.token, ENDPOINT_A)
+    await runBreedingAlerts(db, { now: new Date('2026-12-16T04:00:00Z') })
+    expect(webpush.sendNotification).not.toHaveBeenCalled() // farm B has nothing due
+    await db('breeding_events').where({ animal_id: heatAnimal }).del()
+    await db('animals').where({ id: heatAnimal }).del()
+  })
+
+  it('409 when the farm has breeding switched off', async () => {
+    await db('feature_flags')
+      .where({ farm_id: DEFAULT_FARM_ID, key: 'breeding' })
+      .update({ enabled: false })
+    try {
+      expect((await subscribe(adminToken())).status).toBe(409)
+      expect(await db('push_subscriptions')).toHaveLength(0)
+    } finally {
+      await db('feature_flags')
+        .where({ farm_id: DEFAULT_FARM_ID, key: 'breeding' })
+        .update({ enabled: true })
+    }
+  })
+})

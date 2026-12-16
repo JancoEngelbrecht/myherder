@@ -4,6 +4,7 @@ import { useAuthStore } from '../stores/auth'
 import _api from '../services/api'
 import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
+import { releasePhone } from '../services/pushRelease'
 
 const api = _api as unknown as MockedApi
 
@@ -12,6 +13,8 @@ vi.mock('../services/api', () => ({
     post: vi.fn(),
   },
 }))
+
+vi.mock('../services/pushRelease', () => ({ releasePhone: vi.fn().mockResolvedValue(undefined) }))
 
 vi.mock('../db/indexedDB', () => ({
   default: {
@@ -320,6 +323,18 @@ describe('useAuthStore', () => {
       await store.logout()
       expect(store.token).toBeNull()
       expect(store.user).toBeNull()
+    })
+
+    it("stops this phone's breeding alerts while the token is still valid", async () => {
+      const store = useAuthStore()
+      store.token = 'abc'
+      let tokenDuringRelease: string | null = null
+      vi.mocked(releasePhone).mockImplementationOnce(async () => {
+        tokenDuringRelease = store.token
+      })
+      await store.logout()
+      expect(releasePhone).toHaveBeenCalled()
+      expect(tokenDuringRelease).toBe('abc')
     })
 
     it('removes token from localStorage', async () => {

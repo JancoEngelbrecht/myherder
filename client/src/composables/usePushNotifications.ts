@@ -5,11 +5,9 @@ import { ref } from 'vue'
 import api from '../services/api'
 import { useAuthStore } from '../stores/auth'
 import db from '../db/indexedDB'
+import { PUSH_OWNER_KEY as OWNER_KEY, forgetPushOwner, releasePhone } from '../services/pushRelease'
 
 export type PushSupport = 'ok' | 'no-push-api' | 'ios-needs-home-screen' | 'blocked'
-
-/** Who turned alerts on for this phone: only that user's login keeps it registered. */
-const OWNER_KEY = 'myherder_push_user'
 
 function isIos(): boolean {
   const ua = navigator.userAgent
@@ -65,18 +63,28 @@ function registerWithServer(subscription: PushSubscription) {
 }
 
 /**
- * On app open: send this phone's subscription again if this user turned alerts
- * on here. The server refreshes last_seen_at, and a subscription the browser
- * replaced since (new endpoint) is healed without the user doing anything.
+ * Alerts follow whoever is logged in (one phone = one user). Called whenever the
+ * session user or farm changes (login, PIN, restore, switch farm, enter/exit farm)
+ * and on app open: when the browser already has a push subscription and permission
+ * is granted, register it for the current user, or - when this user cannot get
+ * breeding alerts (no permission, no farm, breeding switched off) - release it so
+ * the previous user's alerts stop. No permission prompt is ever shown here.
  */
-export async function refreshPushSubscription(userId: string): Promise<void> {
-  if (localStorage.getItem(OWNER_KEY) !== userId) return
+export async function followLoggedInUser(userId: string, mayGetAlerts: boolean): Promise<void> {
   if (getPushSupport() !== 'ok' || Notification.permission !== 'granted') return
   const subscription = await currentSubscription()
-  if (subscription) {
+  if (!subscription) return
+  if (!mayGetAlerts) return releasePhone()
+  try {
     await registerWithServer(subscription)
-    await rememberOwner(userId).catch(() => {})
+  } catch (err) {
+    // 409 (breeding off) / 403 (no permission): this user gets no alerts here
+    const status = (err as { response?: { status?: number } }).response?.status
+    if (status === 409 || status === 403) return releasePhone()
+    throw err
   }
+  localStorage.setItem(OWNER_KEY, userId)
+  await rememberOwner(userId).catch(() => {})
 }
 
 export function usePushNotifications() {
@@ -133,8 +141,7 @@ export function usePushNotifications() {
         await api.post('/push/unsubscribe', { endpoint: subscription.endpoint })
         await subscription.unsubscribe()
       }
-      localStorage.removeItem(OWNER_KEY)
-      await db.syncMeta.delete('pushOwner').catch(() => {})
+      await forgetPushOwner()
       subscribed.value = false
     } finally {
       loading.value = false

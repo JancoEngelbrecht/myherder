@@ -63,7 +63,7 @@ import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
 import UpdateBanner from './components/molecules/UpdateBanner.vue'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
-import { refreshPushSubscription } from './composables/usePushNotifications'
+import { followLoggedInUser } from './composables/usePushNotifications'
 import { usePushNavigation } from './composables/usePushNavigation'
 
 const { t } = useI18n()
@@ -91,15 +91,26 @@ watch(
     if (ready && !syncInitialized) {
       await initSync()
       syncInitialized = true
-      // Keep this phone's alert registration current (no-op unless this user enabled it)
-      if (authStore.user?.id && authStore.hasPermission('can_log_breeding')) {
-        refreshPushSubscription(String(authStore.user.id)).catch(() => {})
-      }
     }
     if (!ready && syncInitialized) {
       destroySync()
       syncInitialized = false
     }
+  },
+  { immediate: true }
+)
+
+// The phone's breeding alerts follow whoever is logged in: re-attach it whenever the
+// user or farm changes (login, PIN, remember-me restore, switch farm, enter/exit farm)
+watch(
+  () =>
+    authStore.isAuthenticated && authStore.hydrated && authStore.user?.id
+      ? `${authStore.user.id}:${authStore.user.farm_id ?? ''}`
+      : null,
+  (key) => {
+    if (!key || !authStore.user?.id) return
+    const mayGetAlerts = !!authStore.user.farm_id && authStore.hasPermission('can_log_breeding')
+    followLoggedInUser(String(authStore.user.id), mayGetAlerts).catch(() => {})
   },
   { immediate: true }
 )

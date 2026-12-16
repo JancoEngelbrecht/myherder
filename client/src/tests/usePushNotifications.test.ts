@@ -19,9 +19,10 @@ import db from '../db/indexedDB'
 import { useAuthStore } from '../stores/auth'
 import {
   getPushSupport,
-  refreshPushSubscription,
+  followLoggedInUser,
   usePushNotifications,
 } from '../composables/usePushNotifications'
+import { releasePhone } from '../services/pushRelease'
 
 const mockedApi = api as unknown as { get: any; post: any }
 
@@ -151,27 +152,70 @@ describe('usePushNotifications', () => {
   })
 })
 
-describe('refreshPushSubscription (on app open)', () => {
-  it('re-sends the current subscription for the user who enabled it', async () => {
+describe('followLoggedInUser (the phone follows whoever is logged in)', () => {
+  it('registers the existing subscription for the new user, without any prompt', async () => {
     setBrowser({ permission: 'granted' })
     pushManager.getSubscription.mockResolvedValue(subscription)
     localStorage.setItem('myherder_push_user', 'user-1')
-    await refreshPushSubscription('user-1')
+    await followLoggedInUser('user-2', true)
     expect(mockedApi.post).toHaveBeenCalledWith('/push/subscribe', expect.any(Object))
+    expect(Notification.requestPermission).not.toHaveBeenCalled()
+    expect(localStorage.getItem('myherder_push_user')).toBe('user-2')
+    expect((db as any).syncMeta.put).toHaveBeenCalledWith({ key: 'pushOwner', value: 'user-2' })
   })
 
-  it('does nothing for another user on a shared phone', async () => {
+  it('a user who may not get alerts releases the phone instead', async () => {
     setBrowser({ permission: 'granted' })
     pushManager.getSubscription.mockResolvedValue(subscription)
     localStorage.setItem('myherder_push_user', 'user-1')
-    await refreshPushSubscription('user-2')
+    await followLoggedInUser('user-2', false)
+    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', {
+      endpoint: 'https://push.example/abc',
+    })
+    expect(mockedApi.post).not.toHaveBeenCalledWith('/push/subscribe', expect.anything())
+    expect(localStorage.getItem('myherder_push_user')).toBeNull()
+  })
+
+  it('releases the phone when the server says breeding is off for the farm (409)', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
+    mockedApi.post.mockImplementation((url: string) =>
+      url === '/push/subscribe'
+        ? Promise.reject({ response: { status: 409 } })
+        : Promise.resolve({ data: {} })
+    )
+    await followLoggedInUser('user-2', true)
+    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', expect.any(Object))
+  })
+
+  it('does nothing when the permission is not granted or there is no subscription', async () => {
+    setBrowser({ permission: 'default' })
+    await followLoggedInUser('user-1', true)
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(null)
+    await followLoggedInUser('user-1', true)
     expect(mockedApi.post).not.toHaveBeenCalled()
   })
 
-  it('does nothing when the permission is not granted', async () => {
-    setBrowser({ permission: 'default' })
+  it('logout releases the phone and forgets the owner (best effort)', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
     localStorage.setItem('myherder_push_user', 'user-1')
-    await refreshPushSubscription('user-1')
-    expect(mockedApi.post).not.toHaveBeenCalled()
+    await releasePhone()
+    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', {
+      endpoint: 'https://push.example/abc',
+    })
+    expect(localStorage.getItem('myherder_push_user')).toBeNull()
+    // the browser subscription stays for the next login
+    expect(subscription.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('logout offline is silent and still forgets the owner', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
+    mockedApi.post.mockRejectedValue(new Error('offline'))
+    localStorage.setItem('myherder_push_user', 'user-1')
+    await expect(releasePhone()).resolves.toBeUndefined()
+    expect(localStorage.getItem('myherder_push_user')).toBeNull()
   })
 })
