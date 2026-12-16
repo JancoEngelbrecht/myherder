@@ -136,7 +136,7 @@ describe('useMilkRecordsStore', () => {
       store.currentSession = 'morning'
       store.currentDate = '2026-02-22'
 
-      store.autoSave('cow-1', 12.5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
       expect(store.getStatus('cow-1')).toBe('saving')
     })
 
@@ -147,7 +147,7 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 12.5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(api.post).toHaveBeenCalledWith(
@@ -170,7 +170,7 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 15, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 15 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(api.put).toHaveBeenCalledWith(
@@ -193,7 +193,7 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 15, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 15 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(enqueue).toHaveBeenCalledWith(
@@ -227,7 +227,7 @@ describe('useMilkRecordsStore', () => {
 
       expect(store.offlineUnavailable).toBe(true)
       expect(store.error).toBe('errors.milkOfflineTooOld')
-      store.autoSave('cow-1', 12, 'morning', '2025-08-01')
+      store.autoSave('cow-1', { litres: 12 }, { session: 'morning', date: '2025-08-01' })
       await vi.runAllTimersAsync()
       expect(store.getStatus('cow-1')).toBe('error')
       expect(api.post).not.toHaveBeenCalled()
@@ -277,7 +277,7 @@ describe('useMilkRecordsStore', () => {
       // A pending save keeps B in flushPending
       let finishSave: (v: unknown) => void = () => {}
       api.post.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)))
-      store.autoSave('cow-9', 5, 'morning', '2026-02-21')
+      store.autoSave('cow-9', { litres: 5 }, { session: 'morning', date: '2026-02-21' })
       api.get.mockResolvedValueOnce({ data: [] })
       const fetchB = store.fetchSession('2026-02-22', 'morning')
       await vi.advanceTimersByTimeAsync(0)
@@ -310,9 +310,9 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 1, 'morning', '2026-02-22')
-      store.autoSave('cow-1', 2, 'morning', '2026-02-22')
-      store.autoSave('cow-1', 3, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 1 }, { session: 'morning', date: '2026-02-22' })
+      store.autoSave('cow-1', { litres: 2 }, { session: 'morning', date: '2026-02-22' })
+      store.autoSave('cow-1', { litres: 3 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(api.post).toHaveBeenCalledTimes(1)
@@ -329,7 +329,7 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 12.5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(store.getStatus('cow-1')).toBe('error')
@@ -342,7 +342,7 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       await store.fetchSession('2026-02-22', 'morning')
 
-      store.autoSave('cow-1', 12.5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
       await vi.runAllTimersAsync()
 
       expect(store.getStatus('cow-1')).toBe('error')
@@ -360,7 +360,7 @@ describe('useMilkRecordsStore', () => {
       await store.fetchSession('2026-02-22', 'morning')
 
       // User types in morning session
-      store.autoSave('cow-1', 12.5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
 
       // User switches to afternoon BEFORE debounce fires —
       // fetchSession calls flushPending() which persists the morning data immediately
@@ -403,6 +403,146 @@ describe('useMilkRecordsStore', () => {
     })
   })
 
+  // ─── sample number (Phase 20F) ────────────────────────────────────────────
+
+  describe('autoSave sample number', () => {
+    const ctx = { session: 'morning', date: '2026-02-22' }
+
+    it('litres then sample within the debounce → one create with both', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      api.post.mockImplementation(async (_url, body) => ({ data: body }))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { litres: 12 }, ctx)
+      store.autoSave('cow-1', { sampleNumber: ' a-1 ' }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.post).toHaveBeenCalledWith(
+        '/milk-records',
+        expect.objectContaining({ litres: 12, sample_number: 'a-1' })
+      )
+      expect(api.put).not.toHaveBeenCalled()
+    })
+
+    it('sample then litres → one create with both', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      api.post.mockImplementation(async (_url, body) => ({ data: body }))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'B7' }, ctx)
+      await vi.runAllTimersAsync()
+      store.autoSave('cow-1', { litres: 9 }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.post).toHaveBeenCalledWith(
+        '/milk-records',
+        expect.objectContaining({ litres: 9, sample_number: 'B7' })
+      )
+    })
+
+    it('sample alone on a new record → kept on screen, no write', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'B7' }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.post).not.toHaveBeenCalled()
+      expect(api.put).not.toHaveBeenCalled()
+      expect(store.getStatus('cow-1')).toBe('idle')
+      expect(store.getRecord('cow-1').sample_number).toBe('B7')
+      expect(store.getRecord('cow-1').litres).toBeUndefined()
+    })
+
+    it('sample change on an existing record → patch with only sample_number', async () => {
+      api.get.mockResolvedValue({ data: [RECORD] })
+      api.put.mockResolvedValue({ data: { ...RECORD, sample_number: 'C3' } })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'C3' }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: 'C3' })
+      expect(store.getRecord('cow-1').sample_number).toBe('C3')
+    })
+
+    it('blank sample on an existing record → patch clears it to null', async () => {
+      api.get.mockResolvedValue({ data: [{ ...RECORD, sample_number: 'C3' }] })
+      api.put.mockResolvedValue({ data: { ...RECORD, sample_number: null } })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: '   ' }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: null })
+    })
+
+    it('litres and sample edited together on an existing record → one patch with both', async () => {
+      api.get.mockResolvedValue({ data: [RECORD] })
+      api.put.mockImplementation(async (_url, body) => ({ data: { ...RECORD, ...body } }))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'D4' }, ctx)
+      store.autoSave('cow-1', { litres: 14 }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(api.put).toHaveBeenCalledWith(
+        '/milk-records/rec-1',
+        expect.objectContaining({ litres: 14, sample_number: 'D4' })
+      )
+    })
+
+    it('navigating away mid-debounce still saves litres and sample', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      api.post.mockImplementation(async (_url, body) => ({ data: body }))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { litres: 8 }, ctx)
+      store.autoSave('cow-1', { sampleNumber: 'E5' }, ctx)
+      await store.fetchSession('2026-02-22', 'afternoon')
+
+      expect(api.post).toHaveBeenCalledWith(
+        '/milk-records',
+        expect.objectContaining({ litres: 8, sample_number: 'E5', session: 'morning' })
+      )
+    })
+
+    it('offline → the queued create carries the sample number', async () => {
+      const { enqueue, isOfflineError } = await import('../services/syncManager')
+      const db = (await import('../db/indexedDB')).default
+      api.get.mockResolvedValue({ data: [] })
+      api.post.mockRejectedValue(new Error('Network Error'))
+      vi.mocked(isOfflineError).mockReturnValue(true)
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'F6' }, ctx)
+      store.autoSave('cow-1', { litres: 10 }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(enqueue).toHaveBeenCalledWith(
+        'milkRecords',
+        'create',
+        expect.any(String),
+        expect.objectContaining({ litres: 10, sample_number: 'F6' }),
+        expect.anything()
+      )
+      expect(db.milkRecords.put).toHaveBeenLastCalledWith(
+        expect.objectContaining({ litres: 10, sample_number: 'F6' })
+      )
+    })
+  })
+
   describe('getStatus', () => {
     it('returns idle for an untouched cow', () => {
       const store = useMilkRecordsStore()
@@ -414,7 +554,7 @@ describe('useMilkRecordsStore', () => {
       store.currentSession = 'morning'
       store.currentDate = '2026-02-22'
 
-      store.autoSave('cow-1', 5, 'morning', '2026-02-22')
+      store.autoSave('cow-1', { litres: 5 }, { session: 'morning', date: '2026-02-22' })
       expect(store.getStatus('cow-1')).toBe('saving')
     })
   })

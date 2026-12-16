@@ -197,7 +197,8 @@ const summary = computed(() => {
     discarded = 0
   for (const c of qualifyingCows.value) {
     const r = milkStore.getRecord(c.id)
-    if (r) {
+    // A sample number typed without litres is not saved yet: not a recorded milking
+    if (r && r.litres != null) {
       recorded++
       litres += Number(r.litres) || 0
       if (r.milk_discarded) discarded++
@@ -218,13 +219,17 @@ function handleUpdate(cowId, litres) {
 
   milkStore.autoSave(
     cowId,
-    litres,
-    selectedSession.value,
-    selectedDate.value,
-    onWithdrawal,
-    discardReason,
-    selectedTime.value
+    { litres },
+    { ...saveContext(), discarded: onWithdrawal, discardReason }
   )
+}
+
+function saveContext() {
+  return {
+    session: selectedSession.value,
+    date: selectedDate.value,
+    sessionTime: selectedTime.value,
+  }
 }
 
 // The date box is empty or half typed: entries would land on the previous date

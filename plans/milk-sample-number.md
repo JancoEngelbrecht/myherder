@@ -15,7 +15,7 @@
 | Status        | IN PROGRESS |
 | Current slice | 3           |
 | Branch        | `phase-20f` |
-| Last commit   | `6f37a46c`  |
+| Last commit   | `4d4527d3`  |
 | Last updated  | 2026-12-16  |
 | Blockers      | —           |
 
@@ -79,7 +79,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
   - Verify: `npm run migrate` on dev, `npm test -- --testPathPatterns="milkRecords|sync"`
   - Commit: `feat(20F-S1): milk_records.sample_number + write service`
 
-- [ ] **Slice 2: Search by sample number** (D8)
+- [x] **Slice 2: Search by sample number** (D8) — `4d4527d3`
   - `routes/milkRecords.ts` `search`: add `.orWhere('mr.sample_number', 'like', s)`.
   - `MilkHistoryView.vue` offline filter: also match `r.sample_number`.
   - `MilkRecordCard.vue`: show "Sample no. A-0042" (mono) when set.
@@ -141,11 +141,13 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 
 - **Line refs:** Joi schemas are at lines 33–58 of `writes/milkRecords.ts`, `search` at line 68 of `routes/milkRecords.ts`, and the offline search filter in `MilkHistoryView.getLocalRecords()` at ~line 322. All match.
 - **`validate()` uses `stripUnknown`:** today a `sample_number` sent to the server is dropped without an error, so the schema change alone makes it stored.
-- **Slice 3, sample-only drafts:** `records[cowId]` may now hold a draft without litres. `MilkRecordingView`'s `summary` counts every record as "recorded", so it must count only records with litres (owned file, done in Slice 4).
+- **Slice 3, sample-only drafts:** `records[cowId]` may now hold a draft without litres. `MilkRecordingView`'s `summary` counts every record as "recorded", so it must count only records with litres. Done in Slice 3, together with the caller change, since the draft comes from the store change.
 - **Slice 3, queued saves:** `_write`'s queued result (`{ ...(cached || createData), ...payload }`) must carry `sample_number` too, or the local copy loses it until the next pull.
 - **Slice 3, tests:** `milkRecords.store.test.ts` has 13 positional `autoSave` calls; all move to the new signature. `MilkRecordingView.test.ts` doesn't call `autoSave`.
 - **Slice 5:** copy the discarded-milk date filter (`>= from`, `<= to` on the DATE column), not milk-production's `whereBetween(from, endTs)`.
 - **Slice 2 i18n:** `milkHistory.sampleNumber` is added in Slice 2 (the history card needs it), not Slice 4. `milkHistory.searchPlaceholder` now mentions sample no. so farmers know search finds it.
+- **Slice 3 shape:** `autoSave(cowId, { litres?, sampleNumber? }, { session, date, discarded?, discardReason?, sessionTime? })`. One `PendingSave` per cow holds the latest values plus `litresDirty`/`sampleDirty`, so typing in both boxes within the debounce sends one create or one patch. The store trims the sample and cuts it to 20 chars too, so the screen shows what the server will keep.
+- **Pre-commit hook rebuilds `client/dist`** and adds it to each commit (project hook, not a slice change).
 - **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
 
 ## Handoff log

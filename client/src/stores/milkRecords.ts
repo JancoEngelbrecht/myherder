@@ -8,6 +8,42 @@ import { cacheServerRows, offlineWindowFrom, isOfflineError } from '../services/
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
+const SAMPLE_MAX = 20
+
+/** What the user typed on one cow's card: either box, or both. */
+export interface SaveFields {
+  litres?: number
+  sampleNumber?: string | null
+}
+
+/** The session the card belongs to, plus withdrawal state for the litres. */
+export interface SaveContext {
+  session: string
+  date: string
+  discarded?: boolean
+  discardReason?: string | null
+  sessionTime?: string | null
+}
+
+/** One cow's debounced save: the latest values and which of them still need sending. */
+interface PendingSave {
+  recordId: string
+  session: string
+  date: string
+  sessionTime: string | null
+  litres: number
+  discarded: boolean
+  discardReason: string | null
+  sampleNumber: string | null
+  litresDirty: boolean
+  sampleDirty: boolean
+}
+
+/** Trimmed, max 20 chars (the server's limit); blank → null. */
+function normaliseSample(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim().slice(0, SAMPLE_MAX)
+  return trimmed || null
+}
 
 export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Map: animal_id → record (for the currently viewed session/date)
@@ -16,8 +52,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   const syncStatus = reactive<Record<string, string>>({})
   // Non-reactive debounce timers: animal_id → timeoutId
   const debounceTimers: Record<string, ReturnType<typeof setTimeout>> = {}
-  // Non-reactive pending write args: animal_id → latest autoSave args (kept in sync with debounceTimers)
-  const pendingData: Record<string, any> = {}
+  // Non-reactive pending writes: animal_id → latest values to save (kept in sync with debounceTimers)
+  const pendingData: Record<string, PendingSave> = {}
   // Record ids the server has (or that are queued for it) — later saves are updates
   const savedIds = new Set<string>()
   // Per-cow promise chain: saves for one cow run strictly in order, so an edit
@@ -130,20 +166,15 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
   // ── Auto-save ────────────────────────────────────────────────────────────────
 
-  function autoSave(
-    cowId: string,
-    litres: number,
-    session: string,
-    date: string,
-    discarded = false,
-    discardReason: string | null = null,
-    sessionTime: string | null = null
-  ) {
+  function autoSave(cowId: string, fields: SaveFields, ctx: SaveContext) {
     if (offlineUnavailable.value) {
       syncStatus[cowId] = 'error'
       return
     }
-    syncStatus[cowId] = 'saving'
+    const discarded = ctx.discarded ?? false
+    const discardReason = ctx.discardReason ?? null
+    const hasLitres = fields.litres !== undefined
+    const hasSample = fields.sampleNumber !== undefined
 
     // Capture the record ID NOW while the context is still correct. By the time
     // the debounce fires the user may have switched date/session, making
@@ -151,38 +182,44 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // here (client-generated, so retries and offline sync converge on it).
     const recordId: string = records[cowId]?.id ?? uuidv4()
 
-    // Optimistically update the local record so the input reflects the user's
+    // Optimistically update the local record so the inputs reflect the user's
     // typing immediately instead of waiting for the debounce + API round-trip.
-    if (records[cowId]) {
-      records[cowId] = {
-        ...records[cowId],
-        litres,
-        milk_discarded: discarded,
-        discard_reason: discardReason,
-      }
-    } else {
-      records[cowId] = {
-        id: recordId,
-        animal_id: cowId,
-        litres,
-        session,
-        recording_date: date,
-        milk_discarded: discarded,
-        discard_reason: discardReason,
-      }
+    const next: Record<string, any> = records[cowId]
+      ? { ...records[cowId] }
+      : { id: recordId, animal_id: cowId, session: ctx.session, recording_date: ctx.date }
+    if (hasLitres) {
+      next.litres = fields.litres
+      next.milk_discarded = discarded
+      next.discard_reason = discardReason
     }
+    if (hasSample) next.sample_number = normaliseSample(fields.sampleNumber)
+    records[cowId] = next
 
+    // A sample number alone can't make a record: it needs litres (saving 0 would add a
+    // fake milking). Keep it on the screen; the litres save takes it along.
+    if (!savedIds.has(recordId) && next.litres == null) {
+      syncStatus[cowId] = 'idle'
+      return
+    }
+    syncStatus[cowId] = 'saving'
+
+    // Fields typed since the last save stay dirty until the debounced write sends them
+    const prev = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
     // Keep pendingData up-to-date with the latest values so flushPending can
     // fire an immediate write if the user navigates away before the debounce fires.
-    pendingData[cowId] = {
-      litres,
-      session,
-      date,
-      discarded,
-      discardReason,
-      sessionTime,
+    const pending: PendingSave = {
       recordId,
+      session: ctx.session,
+      date: ctx.date,
+      sessionTime: ctx.sessionTime ?? null,
+      litres: next.litres,
+      discarded: hasLitres ? discarded : (prev?.discarded ?? discarded),
+      discardReason: hasLitres ? discardReason : (prev?.discardReason ?? discardReason),
+      sampleNumber: next.sample_number ?? null,
+      litresDirty: hasLitres || !!prev?.litresDirty,
+      sampleDirty: hasSample || !!prev?.sampleDirty,
     }
+    pendingData[cowId] = pending
 
     if (debounceTimers[cowId]) {
       clearTimeout(debounceTimers[cowId])
@@ -191,7 +228,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     debounceTimers[cowId] = setTimeout(() => {
       delete debounceTimers[cowId]
       delete pendingData[cowId]
-      _persist(cowId, litres, session, date, discarded, discardReason, sessionTime, recordId)
+      _persist(cowId, pending)
     }, DEBOUNCE_MS)
   }
 
@@ -203,71 +240,48 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     if (entries.length === 0) return
 
     const promises: Promise<void>[] = []
-    for (const [cowId, d] of entries) {
+    for (const [cowId, pending] of entries) {
       if (debounceTimers[cowId]) {
         clearTimeout(debounceTimers[cowId])
         delete debounceTimers[cowId]
       }
       delete pendingData[cowId]
-      promises.push(
-        _persist(
-          cowId,
-          d.litres,
-          d.session,
-          d.date,
-          d.discarded,
-          d.discardReason,
-          d.sessionTime,
-          d.recordId
-        )
-      )
+      promises.push(_persist(cowId, pending))
     }
     await Promise.all(promises)
   }
 
-  function _persist(
-    cowId: string,
-    litres: number,
-    session: string,
-    date: string,
-    discarded: boolean,
-    discardReason: string | null,
-    sessionTime: string | null,
-    recordId: string
-  ): Promise<void> {
-    const run = (persistChains[cowId] || Promise.resolve()).then(() =>
-      _write(cowId, litres, session, date, discarded, discardReason, sessionTime, recordId)
-    )
+  function _persist(cowId: string, pending: PendingSave): Promise<void> {
+    const run = (persistChains[cowId] || Promise.resolve()).then(() => _write(cowId, pending))
     persistChains[cowId] = run.catch(() => {})
     return run
   }
 
-  async function _write(
-    cowId: string,
-    litres: number,
-    session: string,
-    date: string,
-    discarded: boolean,
-    discardReason: string | null,
-    sessionTime: string | null,
-    recordId: string
-  ) {
+  async function _write(cowId: string, p: PendingSave) {
+    const { recordId, session, date } = p
     const isUpdate = savedIds.has(recordId)
-    const payload = {
-      litres: Math.round(Number(litres) * 100) / 100,
-      milk_discarded: discarded,
-      discard_reason: discardReason || null,
+    const litresFields = {
+      litres: Math.round(Number(p.litres) * 100) / 100,
+      milk_discarded: p.discarded,
+      discard_reason: p.discardReason || null,
+    }
+    // An update sends only what changed: a sample-number edit leaves litres alone
+    const payload: Record<string, any> = {
+      ...(p.litresDirty ? litresFields : {}),
+      ...(p.sampleDirty ? { sample_number: p.sampleNumber } : {}),
     }
     const createData = {
       id: recordId,
       animal_id: cowId,
       session,
       recording_date: date,
-      session_time: sessionTime || new Date().toTimeString().slice(0, 5),
+      session_time: p.sessionTime || new Date().toTimeString().slice(0, 5),
       // Withdrawal is judged at capture time, even if this syncs days later
       captured_at: new Date().toISOString(),
-      ...payload,
+      ...litresFields,
+      sample_number: p.sampleNumber,
     }
+    const body = isUpdate ? payload : createData
     // The cached copy may have been pruned (older than the sync window) — fall back
     // to the record this screen loaded from the server, so clash detection keeps its base
     const loaded = records[cowId]?.id === recordId ? { ...records[cowId] } : null
@@ -279,7 +293,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         entityType: 'milkRecords',
         action: isUpdate ? 'update' : 'create',
         id: recordId,
-        data: isUpdate ? payload : createData,
+        data: body,
         // Keep the cached server updated_at — it is the base for clash detection
         baseUpdatedAt: cached?.updated_at ?? null,
         request: async () =>
@@ -288,7 +302,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
             : (await api.post('/milk-records', createData)).data,
       })
       savedIds.add(recordId)
-      const saved = queued ? { ...(cached || createData), ...payload } : result
+      const saved = queued ? { ...(cached || createData), ...body } : result
       await db.milkRecords.put(saved)
       if (isCurrent()) {
         records[cowId] = saved
