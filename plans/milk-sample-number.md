@@ -130,13 +130,13 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Progress log
 
-| Date       | Who   | What                                                                                                                                                                                                                   |
-| ---------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-16 | main  | Plan written from user discussion                                                                                                                                                                                      |
-| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)                                                                                                                                                                       |
-| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW                                                                                                                                                         |
-| 2026-12-16 | build | Browser check at card width; sample numbers stored in capitals (`fix(20F)`)                                                                                                                                            |
-| 2026-12-16 | main  | Merged to `main` (`c333543b`), deployed, migration 045 ran → DONE. Open Q: sample-only edits by any milk recorder moved to 20G Slice 1; sample drafts lost on leaving left as is (revisit if the farm team reports it) |
+| Date       | Who   | What                                                                                                                                                                                                                                                            |
+| ---------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-16 | main  | Plan written from user discussion                                                                                                                                                                                                                               |
+| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)                                                                                                                                                                                                                |
+| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW                                                                                                                                                                                                  |
+| 2026-12-16 | build | Browser check at card width; sample numbers stored in capitals (`fix(20F)`)                                                                                                                                                                                     |
+| 2026-12-16 | main  | Merged to `main` (`c333543b`), deployed, migration 045 ran → DONE. Open Q: sample-only edits by any milk recorder agreed, to be built in its own follow-up session (not in 20G); sample drafts lost on leaving left as is (revisit if the farm team reports it) |
 
 ## Deviations
 
