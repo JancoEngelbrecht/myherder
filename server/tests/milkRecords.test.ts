@@ -505,3 +505,95 @@ describe('milk record sample_number', () => {
     expect(row.sample_number).toBeNull()
   })
 })
+
+// ── DELETE /api/milk-records/:id + sample-only edits (Phase 20G) ────────────
+
+describe('DELETE /api/milk-records/:id — owner or admin', () => {
+  const del = (id, token) =>
+    request(app).delete(`/api/milk-records/${id}`).set('Authorization', token)
+
+  it('lets a worker delete their own record and records a tombstone', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: WORKER_ID, litres: 0 })
+    const res = await del(id, workerTokenWith(['can_record_milk']))
+    expect(res.status).toBe(200)
+    expect(await db('milk_records').where({ id }).first()).toBeUndefined()
+    const tomb = await db('sync_tombstones')
+      .where({ entity_type: 'milkRecords', entity_id: id })
+      .first()
+    expect(tomb).toBeTruthy()
+  })
+
+  it("refuses a worker deleting someone else's record", async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: ADMIN_ID })
+    const res = await del(id, workerTokenWith(['can_record_milk']))
+    expect(res.status).toBe(403)
+    expect(await db('milk_records').where({ id }).first()).toBeTruthy()
+  })
+
+  it('refuses a worker without can_record_milk, even on their own record', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: WORKER_ID })
+    const res = await del(id, workerTokenWith([]))
+    expect(res.status).toBe(403)
+    expect(await db('milk_records').where({ id }).first()).toBeTruthy()
+  })
+
+  it("lets an admin delete anyone's record", async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: WORKER_ID })
+    const res = await del(id, adminToken())
+    expect(res.status).toBe(200)
+    expect(await db('milk_records').where({ id }).first()).toBeUndefined()
+  })
+
+  it('returns 404 for a record that does not exist', async () => {
+    const res = await del(randomUUID(), adminToken())
+    expect(res.status).toBe(404)
+  })
+})
+
+describe("PUT /api/milk-records/:id — someone else's record", () => {
+  const put = (id, body) =>
+    request(app)
+      .put(`/api/milk-records/${id}`)
+      .set('Authorization', workerTokenWith(['can_record_milk']))
+      .send(body)
+
+  it('lets any milk recorder set only the sample number', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: ADMIN_ID, litres: 12 })
+    const res = await put(id, { sample_number: 'x9' })
+    expect(res.status).toBe(200)
+    const row = await db('milk_records').where({ id }).first()
+    expect(row.sample_number).toBe('X9')
+    expect(Number(row.litres)).toBe(12)
+  })
+
+  it('refuses a litres change', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: ADMIN_ID, litres: 12 })
+    const res = await put(id, { litres: 3 })
+    expect(res.status).toBe(403)
+    expect(Number((await db('milk_records').where({ id }).first()).litres)).toBe(12)
+  })
+
+  it('refuses litres sent together with a sample number', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: ADMIN_ID, litres: 12 })
+    const res = await put(id, { litres: 3, sample_number: 'Y1' })
+    expect(res.status).toBe(403)
+    expect((await db('milk_records').where({ id }).first()).sample_number).toBeNull()
+  })
+
+  it('refuses a sample number from a worker without can_record_milk', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { recorded_by: ADMIN_ID })
+    const res = await request(app)
+      .put(`/api/milk-records/${id}`)
+      .set('Authorization', workerTokenWith([]))
+      .send({ sample_number: 'Z1' })
+    expect(res.status).toBe(403)
+  })
+})

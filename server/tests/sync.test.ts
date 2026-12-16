@@ -775,7 +775,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
     await db('milk_records').where('id', recordId).del()
   })
 
-  it('blocks worker B from deleting worker A milk record (deletes are admin-only, same as REST)', async () => {
+  it('blocks worker B from deleting worker A milk record (owner or admin, same as REST)', async () => {
     const recordId = randomUUID()
     const now = new Date().toISOString()
     await db('milk_records').insert({
@@ -807,11 +807,81 @@ describe('POST /api/sync/push — ownership enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(res.body.results[0].status).toBe('error')
-    expect(res.body.results[0].error).toContain('Admin access required')
+    expect(res.body.results[0].error).toContain('Not authorised to delete this record')
+    expect(res.body.results[0].retryable).toBe(false)
 
     // Record still exists
     const record = await db('milk_records').where('id', recordId).first()
     expect(record).toBeTruthy()
+
+    await db('milk_records').where('id', recordId).del()
+  })
+
+  it('allows worker to delete their OWN milk record (tombstone recorded)', async () => {
+    const recordId = randomUUID()
+    const now = new Date().toISOString()
+    await db('milk_records').insert({
+      id: recordId,
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      recording_date: '2026-03-05',
+      session: 'morning',
+      litres: 0,
+      recorded_by: WORKER_ID,
+      created_at: now,
+      updated_at: now,
+    })
+
+    const res = await request(app)
+      .post('/api/sync/push')
+      .set('Authorization', workerToken())
+      .send({
+        deviceId: randomUUID(),
+        changes: [{ entityType: 'milkRecords', action: 'delete', id: recordId }],
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.body.results[0].status).toBe('applied')
+    expect(await db('milk_records').where('id', recordId).first()).toBeUndefined()
+    const tomb = await db('sync_tombstones').where({ entity_id: recordId }).first()
+    expect(tomb).toBeTruthy()
+  })
+
+  it("lets worker B change only the sample number of worker A's milk record", async () => {
+    const recordId = randomUUID()
+    const now = new Date().toISOString()
+    await db('milk_records').insert({
+      id: recordId,
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      recording_date: '2026-03-06',
+      session: 'morning',
+      litres: 6,
+      recorded_by: WORKER_ID,
+      created_at: now,
+      updated_at: now,
+    })
+
+    const res = await request(app)
+      .post('/api/sync/push')
+      .set('Authorization', workerBToken)
+      .send({
+        deviceId: randomUUID(),
+        changes: [
+          {
+            entityType: 'milkRecords',
+            action: 'update',
+            id: recordId,
+            data: { sample_number: 'b-7' },
+          },
+        ],
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.body.results[0].status).toBe('applied')
+    const row = await db('milk_records').where('id', recordId).first()
+    expect(row.sample_number).toBe('B-7')
+    expect(Number(row.litres)).toBe(6)
 
     await db('milk_records').where('id', recordId).del()
   })
