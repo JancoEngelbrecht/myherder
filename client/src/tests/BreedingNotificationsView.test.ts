@@ -4,7 +4,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
 const mockRouter = { push: vi.fn() }
-vi.mock('vue-router', () => ({ useRouter: () => mockRouter }))
+vi.mock('vue-router', () => ({ useRouter: () => mockRouter, useRoute: () => ({ query: {} }) }))
 
 vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -128,7 +128,7 @@ describe('BreedingNotificationsView', () => {
     await flushPromises()
 
     const chips = wrapper.findAll('.chip')
-    expect(chips.length).toBe(10) // 5 category + 5 time filter chips
+    expect(chips.length).toBe(11) // 6 category + 5 time filter chips
 
     // All chip count = needsAttention(1) + heats(1) + calvings(1)
     expect(chips[0].text()).toContain('3')

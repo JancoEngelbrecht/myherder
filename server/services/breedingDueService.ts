@@ -1,0 +1,229 @@
+// @ts-nocheck
+// ── What breeding work is due ────────────────────────────────────
+// One query shared by GET /api/breeding-events/upcoming and the push sender
+// (cron/breedingAlerts), so the list on screen and the phone alert always agree.
+const { addDays } = require('../helpers/farmTime')
+const { ALERT_CLEARED_BY } = require('../helpers/breedingSchemas')
+const { computeLifePhase } = require('../helpers/lifePhase')
+const { parseRow } = require('./writes/breedingEvents')
+
+/** Alert types an admin can switch on, in display order. */
+const ALERT_TYPES = ['heat', 'preg_check', 'dry_off', 'calving', 'overdue', 'heifer_ready']
+
+/** Result key that holds each alert type's items. */
+const RESULT_KEY = {
+  heat: 'heats',
+  preg_check: 'pregChecks',
+  dry_off: 'dryOffs',
+  calving: 'calvings',
+  overdue: 'needsAttention',
+  heifer_ready: 'heifersReady',
+}
+
+/** Days ahead the in-app list looks (overdue: days back). */
+const DEFAULT_DAYS_AHEAD = {
+  heat: 7,
+  preg_check: 7,
+  dry_off: 14,
+  calving: 14,
+  overdue: 30,
+  heifer_ready: 30,
+}
+
+const SERVICE_EVENTS = ['ai_insemination', 'bull_service']
+const AVG_MONTH_DAYS = 30.44
+
+function breedingQuery(db, farmId) {
+  return db('breeding_events as be')
+    .where('be.farm_id', farmId)
+    .join('animals as c', 'be.animal_id', 'c.id')
+    .leftJoin('animals as sire', 'be.sire_id', 'sire.id')
+    .leftJoin('users as u', 'be.recorded_by', 'u.id')
+    .whereNull('c.deleted_at')
+    .select(
+      'be.*',
+      'c.tag_number',
+      'c.name as animal_name',
+      'c.status as animal_status',
+      'sire.tag_number as sire_tag',
+      'sire.name as sire_name',
+      'u.full_name as recorded_by_name'
+    )
+}
+
+// An alert from `be` clears once the animal has a later event (event_date >) of
+// the alert's clearing set: a heat alert after a positive check, a calving alert
+// once the calving is logged, a backfilled old insemination followed by its calving.
+function whereNotReplaced(db, q, alertType) {
+  return q.whereNotExists(function () {
+    this.select(db.raw('1'))
+      .from('breeding_events as later')
+      .whereRaw('later.farm_id = be.farm_id')
+      .whereRaw('later.animal_id = be.animal_id')
+      .whereRaw('later.event_date > be.event_date')
+      .whereIn('later.event_type', ALERT_CLEARED_BY[alertType])
+    // A positive check replaces calving/dry-off alerts only with its own dates
+    if (alertType === 'calving' || alertType === 'dry_off') {
+      this.where((w) =>
+        w
+          .whereNot('later.event_type', 'preg_check_positive')
+          .orWhereNotNull('later.expected_calving')
+      )
+    }
+  })
+}
+
+// Keep only the latest event per cow, soonest date first
+function latestPerCow(rows, dateField) {
+  const map = {}
+  for (const row of rows) {
+    if (!map[row.animal_id] || row[dateField] > map[row.animal_id][dateField]) {
+      map[row.animal_id] = row
+    }
+  }
+  return Object.values(map).sort((a, b) =>
+    String(a[dateField] ?? '').localeCompare(String(b[dateField] ?? ''))
+  )
+}
+
+/**
+ * Females (cattle) at or near breeding age that have never been served. Phase
+ * `cow` (has calved) never qualifies; a first insemination/service ends it.
+ * Needs a date of birth: without one there is no breeding age to reach.
+ */
+async function heifersReadyQuery(db, farmId, today, daysAhead) {
+  const rows = await db('animals as a')
+    .leftJoin('breed_types as bt', 'a.breed_type_id', 'bt.id')
+    .leftJoin('species as sp', 'a.species_id', 'sp.id')
+    .where('a.farm_id', farmId)
+    .whereNull('a.deleted_at')
+    .where('a.sex', 'female')
+    .whereNotNull('a.dob')
+    .whereNotIn('a.status', ['sold', 'dead'])
+    .where((w) => w.whereNull('sp.code').orWhere('sp.code', 'cattle'))
+    .where((w) => w.whereNull('a.life_phase_override').orWhere('a.life_phase_override', 'heifer'))
+    .whereNotExists(function () {
+      this.select(db.raw('1'))
+        .from('breeding_events as svc')
+        .whereRaw('svc.animal_id = a.id')
+        .whereRaw('svc.farm_id = a.farm_id')
+        .whereIn('svc.event_type', SERVICE_EVENTS)
+    })
+    .select(
+      'a.id',
+      'a.tag_number',
+      'a.name',
+      'a.dob',
+      'a.status',
+      'a.life_phase_override',
+      'a.sex',
+      'bt.heifer_min_months',
+      'bt.calf_max_months'
+    )
+
+  const horizon = new Date(`${addDays(today, daysAhead)}T00:00:00Z`).getTime()
+  const items = []
+  for (const row of rows) {
+    const dob = new Date(`${String(row.dob).slice(0, 10)}T00:00:00Z`).getTime()
+    const breedingAge = row.heifer_min_months ?? 15
+    const readyMs = dob + breedingAge * AVG_MONTH_DAYS * 86400 * 1000
+    if (readyMs > horizon) continue
+    // Same phase rule as the animal screens: only calves and heifers qualify
+    const phase = computeLifePhase(row, row)
+    if (phase !== 'calf' && phase !== 'heifer') continue
+    items.push({
+      id: row.id,
+      animal_id: row.id,
+      tag_number: row.tag_number,
+      animal_name: row.name,
+      animal_status: row.status,
+      dob: String(row.dob).slice(0, 10),
+      ready_date: new Date(readyMs).toISOString().slice(0, 10),
+      alert_type: 'heifer_ready',
+    })
+  }
+  return items.sort((a, b) => a.ready_date.localeCompare(b.ready_date))
+}
+
+/**
+ * Everything due for a farm, by alert type.
+ * @param db        knex instance (the server's, or the cron's own)
+ * @param farmId
+ * @param opts.today        farm-local date, YYYY-MM-DD
+ * @param opts.daysAhead    per alert type (see DEFAULT_DAYS_AHEAD); overdue = days back
+ * @param opts.types        only compute these alert types (default all)
+ * @returns { heats, calvings, pregChecks, dryOffs, needsAttention, heifersReady }
+ */
+async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_TYPES }) {
+  const days = { ...DEFAULT_DAYS_AHEAD, ...daysAhead }
+  const want = new Set(types)
+  const yesterday = addDays(today, -1)
+
+  // Upcoming items for one alert type: [today, today + days]
+  const upcomingQuery = (dateCol, alertType, extra) => {
+    const q = breedingQuery(db, farmId)
+      .whereNull('be.dismissed_at')
+      .whereNotNull(`be.${dateCol}`)
+      .where(`be.${dateCol}`, '>=', today)
+      .where(`be.${dateCol}`, '<=', addDays(today, days[alertType]))
+      .orderBy(`be.${dateCol}`, 'asc')
+    whereNotReplaced(db, q, alertType)
+    if (extra) extra(q)
+    return q
+  }
+  // Dry-off only applies to pregnant cows that aren't already dry
+  const dryOffFilter = (q) => q.where('c.status', 'pregnant')
+
+  const overdueQuery = (dateCol, alertType, extra) => {
+    const q = breedingQuery(db, farmId)
+      .whereNull('be.dismissed_at')
+      .whereNotNull(`be.${dateCol}`)
+      .where(`be.${dateCol}`, '>=', addDays(today, -days.overdue))
+      .where(`be.${dateCol}`, '<=', yesterday)
+      .orderBy(`be.${dateCol}`, 'asc')
+    whereNotReplaced(db, q, alertType)
+    if (extra) extra(q)
+    return q
+  }
+
+  const none = Promise.resolve([])
+  const [heats, calvings, pregChecks, dryOffs, ovHeats, ovCalvings, ovPregChecks, ovDryOffs] =
+    await Promise.all([
+      want.has('heat') ? upcomingQuery('expected_next_heat', 'heat') : none,
+      want.has('calving') ? upcomingQuery('expected_calving', 'calving') : none,
+      want.has('preg_check') ? upcomingQuery('expected_preg_check', 'preg_check') : none,
+      want.has('dry_off') ? upcomingQuery('expected_dry_off', 'dry_off', dryOffFilter) : none,
+      want.has('overdue') ? overdueQuery('expected_next_heat', 'heat') : none,
+      want.has('overdue') ? overdueQuery('expected_calving', 'calving') : none,
+      want.has('overdue') ? overdueQuery('expected_preg_check', 'preg_check') : none,
+      want.has('overdue') ? overdueQuery('expected_dry_off', 'dry_off', dryOffFilter) : none,
+    ])
+
+  const toOverdueItems = (rows, alertType, dateField) =>
+    latestPerCow(rows, dateField).map((row) => ({
+      ...parseRow(row),
+      alert_type: alertType,
+      alert_date: row[dateField],
+      is_overdue: true,
+    }))
+
+  const needsAttention = [
+    ...toOverdueItems(ovHeats, 'heat', 'expected_next_heat'),
+    ...toOverdueItems(ovPregChecks, 'preg_check', 'expected_preg_check'),
+    ...toOverdueItems(ovCalvings, 'calving', 'expected_calving'),
+    ...toOverdueItems(ovDryOffs, 'dry_off', 'expected_dry_off'),
+  ].sort((a, b) => String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? '')))
+
+  return {
+    heats: latestPerCow(heats, 'expected_next_heat').map(parseRow),
+    calvings: latestPerCow(calvings, 'expected_calving').map(parseRow),
+    pregChecks: latestPerCow(pregChecks, 'expected_preg_check').map(parseRow),
+    dryOffs: latestPerCow(dryOffs, 'expected_dry_off').map(parseRow),
+    needsAttention,
+    heifersReady: want.has('heifer_ready')
+      ? await heifersReadyQuery(db, farmId, today, days.heifer_ready)
+      : [],
+  }
+}
+
+module.exports = { getDueByType, ALERT_TYPES, RESULT_KEY, DEFAULT_DAYS_AHEAD }

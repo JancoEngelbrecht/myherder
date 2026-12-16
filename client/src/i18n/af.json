@@ -801,6 +801,7 @@
       "calvings": "Binnekort Kalf",
       "pregChecks": "Dragtigheidstoetse",
       "dryOffs": "Droogmaak Nodig",
+      "heifersReady": "Verse Gereed vir Teling",
       "none": "Geen aankomende waarskuwings nie"
     },
     "alert": {
@@ -812,7 +813,9 @@
       "overdueHeat": "Agterstallige Hits",
       "overduePregCheck": "Agterstallige Dragtigheidstoets",
       "overdueCalving": "Agterstallige Kalf",
-      "overdueDryOff": "Agterstallige Droogmaak"
+      "overdueDryOff": "Agterstallige Droogmaak",
+      "heiferReady": "Gereed vir teling",
+      "heiferReadyIn": "Teelouderdom oor {days}d"
     },
     "dates": {
       "nextHeat": "Volgende Hits",
@@ -890,6 +893,7 @@
     "filterCalvings": "Kalwings",
     "filterPregChecks": "Drag. Toetse",
     "filterDryOffs": "Droogmaak",
+    "filterHeifers": "Verse",
     "filterAnytime": "Enige Tyd",
     "filterToday": "Vandag",
     "filterTomorrow": "Môre",

@@ -20,6 +20,7 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../db/indexedDB', () => ({
   default: {
+    breedTypes: { toArray: vi.fn().mockResolvedValue([]) },
     animals: {
       get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
@@ -350,6 +351,49 @@ describe('useBreedingEventsStore', () => {
       const store = useBreedingEventsStore()
       await store.fetchUpcoming()
       expect(store.upcoming.needsAttention.map((r: any) => r.alert_type)).toEqual(['heat'])
+    })
+  })
+
+  describe('offline heifers ready to breed', () => {
+    const dobMonthsAgo = (months: number) =>
+      new Date(Date.now() - months * 30.44 * 86400000).toISOString().slice(0, 10)
+    const heifer = (id: string, dob: string, extra = {}) => ({
+      id,
+      tag_number: id,
+      status: 'active',
+      sex: 'female',
+      dob,
+      ...extra,
+    })
+
+    it('lists an unserved heifer at breeding age, not one served, a cow or a young calf', () => {
+      const animals = [
+        heifer('ready', dobMonthsAgo(16)),
+        heifer('served', dobMonthsAgo(16)),
+        heifer('cow', dobMonthsAgo(40), { life_phase_override: 'cow' }),
+        heifer('calf', dobMonthsAgo(6)),
+        heifer('soon', dobMonthsAgo(14.5)),
+      ]
+      const events = [
+        {
+          id: 's',
+          animal_id: 'served',
+          event_type: 'ai_insemination',
+          event_date: new Date().toISOString(),
+        },
+      ]
+      const ids = deriveUpcoming(events, animals).heifersReady.map((h: any) => h.animal_id)
+      expect(ids.sort()).toEqual(['ready', 'soon'])
+    })
+
+    it("uses the breed's own breeding age", () => {
+      const animals = [heifer('early', dobMonthsAgo(14), { breed_type_id: 'b13' })]
+      const withBreed = deriveUpcoming([], animals, Date.now(), {
+        breedTypes: [{ id: 'b13', heifer_min_months: 13 }],
+      })
+      expect(withBreed.heifersReady).toHaveLength(1)
+      const without = deriveUpcoming([], [heifer('early', dobMonthsAgo(10))])
+      expect(without.heifersReady).toHaveLength(0)
     })
   })
 

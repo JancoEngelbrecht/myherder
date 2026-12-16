@@ -6,6 +6,7 @@ const app = require('../app')
 const db = require('../config/database')
 const { seedUsers, ADMIN_ID, DEFAULT_FARM_ID } = require('./helpers/setup')
 const { adminToken } = require('./helpers/tokens')
+const { farmClock, addDays } = require('../helpers/farmTime')
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -15,8 +16,8 @@ beforeAll(async () => {
 afterAll(() => db.destroy())
 
 const DAY = 86400_000
-/** YYYY-MM-DD n days from today (UTC, like the route) */
-const dateIn = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10)
+/** YYYY-MM-DD n days from today (farm date, like the route) */
+const dateIn = (n: number) => addDays(farmClock().date, n)
 /** Event instant n days from now */
 const at = (n: number) => new Date(Date.now() + n * DAY).toISOString()
 

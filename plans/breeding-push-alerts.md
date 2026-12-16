@@ -1,7 +1,7 @@
 # Phase 20D: Breeding push notifications
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: NOT STARTED — decisions locked 2026-12-14
+> Status: IN PROGRESS — decisions locked 2026-12-14
 > Depends on: [20B Melk](melk-calving-phase.md) (calving rules in `server/services/writes/breedingEvents.ts`, used for mute reset)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first; offline mute/unmute needs delete tombstones
 > Siblings: [20A Quick wins](farmer-quick-wins.md) · [20C Bulk treatment](bulk-treatment.md)
@@ -13,11 +13,11 @@
 
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
-| Status        | NOT STARTED                                                     |
-| Current slice | —                                                               |
+| Status        | IN PROGRESS                                                     |
+| Current slice | Foundation                                                      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
-| Last updated  | —                                                               |
+| Last updated  | 2026-12-16                                                      |
 | Blockers      | — (20B/20C/20E on main; migration 044 free, checked 2026-12-16) |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
@@ -71,7 +71,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 ---
 
-- [ ] **Foundation: Shared "what is due" query**
+- [x] **Foundation: Shared "what is due" query** — `FOUNDATION_HASH`
   - Why it can't be sliced: `/upcoming` and the cron sender must agree on what's due (DRY)
   - Files: `server/services/breedingDueService.ts` (new): `getDueByType(farmId, { today, daysAheadByType })` extracted from `server/routes/breedingEvents.ts` `GET /upcoming` (~lines 57–150) (`dateRangeQuery`, `latestPerCow`, dry-off status filter); `/upcoming` calls it with current constants
   - Also add `heifer_ready` to `getDueByType` and to `/upcoming` as a new `heifersReady` array (additive, so existing keys are unchanged). `BreedingNotificationsView.vue` gets a matching filter chip + section, and `BreedingHubView` counts it in the badge.
@@ -182,7 +182,12 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 > Anything built differently from this plan, and why. An agent must record a deviation here **before** committing it. Unrecorded deviations are treated as bugs in review.
 
-_None yet._
+- **Plan check (2026-12-16, fresh eyes):** the plan matches the code except for the items below; none is design-level.
+- **Cron entry is `server/cron/breedingAlerts.ts`, not `.js`:** production runs compiled code from `dist/` (`tsc` with `include: ./**/*.ts` does not compile a standalone `.js`), and the sender and push helper are TypeScript. Prod command: `NODE_ENV=production node dist/cron/breedingAlerts.js`. `retention.js` stays plain JS.
+- **`getDueByType(db, farmId, { today, daysAhead, types })` takes the knex instance** (the cron has its own, like `retention.js`); same for the push helper and the sender. New `server/helpers/farmTime.ts` holds the farm-local clock (`farmClock`, `addDays`). `/upcoming` now also uses the farm-local date instead of the UTC date (what Delivery rules say for "today"); `breedingUpcoming.test.ts` uses the same date.
+- **Per-type window:** `days_ahead` of `overdue` means days back (default 30, as the in-app list). Defaults (same as the in-app windows): heat 7, preg_check 7, dry_off 14, calving 14, overdue 30, heifer_ready 30.
+- **`heifer_ready` needs a date of birth** (no dob = no breeding age to reach). Candidates are uncalved female cattle in phase calf or heifer, never inseminated/served, whose breeding age falls within the window; the offline mirror is `deriveHeifersReady` inside `deriveUpcoming` (breed types from Dexie). Items carry `ready_date`; the screen's `?type=heifer_ready` filter key is `heifersReady`.
+- **Docker app container** runs the compiled server (`tsc` output) with a Linux `npm ci --omit=dev` image, because the repo's `node_modules` are Windows binaries.
 
 ## Handoff log
 

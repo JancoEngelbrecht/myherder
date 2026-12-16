@@ -801,6 +801,7 @@
       "calvings": "Due to Calve",
       "pregChecks": "Preg Checks Due",
       "dryOffs": "Due for Dry-Off",
+      "heifersReady": "Heifers Ready to Breed",
       "none": "No upcoming alerts"
     },
     "alert": {
@@ -812,7 +813,9 @@
       "overdueHeat": "Overdue Heat",
       "overduePregCheck": "Overdue Preg Check",
       "overdueCalving": "Overdue Calving",
-      "overdueDryOff": "Overdue Dry-Off"
+      "overdueDryOff": "Overdue Dry-Off",
+      "heiferReady": "Ready to breed",
+      "heiferReadyIn": "Breeding age in {days}d"
     },
     "dates": {
       "nextHeat": "Next Heat",
@@ -861,6 +864,7 @@
     "filterCalvings": "Calvings",
     "filterPregChecks": "Preg Checks",
     "filterDryOffs": "Dry-Offs",
+    "filterHeifers": "Heifers",
     "filterAnytime": "Anytime",
     "filterToday": "Today",
     "filterTomorrow": "Tomorrow",

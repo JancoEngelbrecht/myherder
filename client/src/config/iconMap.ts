@@ -62,6 +62,7 @@ import {
   CircleDot,
   // Misc
   Bell,
+  Sprout,
   BookOpen,
   LogOut,
   HelpCircle,
@@ -157,6 +158,7 @@ export const iconMap: Record<string, object> = {
   calving: Baby,
   lambing: Baby,
   leaf: Leaf,
+  sprout: Sprout,
   'dry-off': Leaf,
   'calendar-check': CalendarCheck,
   'preg-check': CalendarCheck,
