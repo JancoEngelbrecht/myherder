@@ -46,12 +46,15 @@
           <span class="settings-name">{{ t('settings.alerts.times') }}</span>
           <span class="settings-desc">{{ t('settings.alerts.timesDesc') }}</span>
           <div v-for="(_, i) in form.send_times" :key="i" class="time-row">
-            <input
+            <select
               v-model="form.send_times[i]"
-              type="time"
               class="form-input time-input"
               :aria-label="t('settings.alerts.times')"
-            />
+            >
+              <option v-for="time in timeOptions(form.send_times[i])" :key="time" :value="time">
+                {{ time }}
+              </option>
+            </select>
             <button
               v-if="form.send_times.length > 1"
               type="button"
@@ -107,6 +110,16 @@ const ALERT_TYPES = ['heat', 'preg_check', 'dry_off', 'calving', 'overdue', 'hei
 const DAYS = [1, 2, 3, 4, 5, 6, 7]
 const MAX_TIMES = 4
 
+// Send times are in 15-minute steps: the cron runs every 15 minutes. A time saved
+// before this rule (any minute) stays selectable so the form can show it.
+const QUARTER_HOURS = Array.from({ length: 96 }, (_, i) => {
+  const h = String(Math.floor(i / 4)).padStart(2, '0')
+  const m = String((i % 4) * 15).padStart(2, '0')
+  return `${h}:${m}`
+})
+const timeOptions = (current: string) =>
+  QUARTER_HOURS.includes(current) ? QUARTER_HOURS : [current, ...QUARTER_HOURS]
+
 interface AlertSettings {
   enabled: boolean
   types: Record<string, { enabled: boolean; days_ahead: number }>
@@ -138,7 +151,7 @@ function toggleDay(day: number) {
 const problem = computed(() => {
   const f = form.value
   if (!f) return ''
-  if (f.send_times.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) {
+  if (f.send_times.some((time) => !/^([01]\d|2[0-3]):(00|15|30|45)$/.test(time))) {
     return t('settings.alerts.errTime')
   }
   if (new Set(f.send_times).size !== f.send_times.length) return t('settings.alerts.errDuplicate')

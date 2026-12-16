@@ -14,6 +14,7 @@ function defaultSettings() {
     ),
     send_times: ['06:00'],
     send_days: [...ALL_DAYS],
+    updated_at: null,
   }
 }
 
@@ -38,6 +39,7 @@ async function getSettings(db, farmId) {
     ),
     send_times: parseJson(row.send_times, defaults.send_times),
     send_days: parseJson(row.send_days, defaults.send_days),
+    updated_at: row.updated_at || null,
   }
 }
 

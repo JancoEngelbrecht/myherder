@@ -31,7 +31,7 @@ const settingsSchema = Joi.object({
     .required()
     .unknown(false),
   send_times: Joi.array()
-    .items(Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/))
+    .items(Joi.string().pattern(/^([01]\d|2[0-3]):(00|15|30|45)$/))
     .min(1)
     .max(4)
     .unique()

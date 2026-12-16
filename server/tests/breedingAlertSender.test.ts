@@ -389,3 +389,86 @@ describe('dry run', () => {
     expect(lines.some((l) => l.includes('heat') && l.includes('A1'))).toBe(true)
   })
 })
+
+describe('robustness', () => {
+  it('one farm failing does not stop the other farms', async () => {
+    const farmB = await seedFarm(db, 'ROBUST')
+    const bAdmin = await seedFarmUser(db, farmB, { username: 'robustadmin' })
+    await db('feature_flags').insert({ farm_id: farmB, key: 'breeding', enabled: true })
+    await subscribe(bAdmin, 'farmbphone', farmB)
+    await dueHeat('A1')
+    await dueHeat('B1', TODAY, farmB)
+    // Farm A's stored rules are corrupt ("null"): reading them throws
+    await db('breeding_alert_settings').insert({
+      farm_id: DEFAULT_FARM_ID,
+      enabled: true,
+      types: 'null',
+      send_times: '["06:00"]',
+      send_days: '[1,2,3,4,5,6,7]',
+      updated_at: '2026-12-01T00:00:00.000Z',
+    })
+    const lines: string[] = []
+    const result = await runBreedingAlerts(db, { now: SIX_AM, log: (m) => lines.push(m) })
+    expect(result.errors).toBe(1)
+    expect(result.sent).toBe(1)
+    expect(sent().map((s) => s.endpoint)).toEqual(['https://push.example.com/farmbphone'])
+    expect(lines.some((l) => l.includes('FAILED'))).toBe(true)
+  })
+
+  it('a push that went out is not counted as failed when recording it fails', async () => {
+    await dueHeat('A1')
+    webpush.sendNotification.mockImplementation(async () => {
+      await db.raw('ALTER TABLE push_deliveries RENAME TO push_deliveries_gone')
+      return { statusCode: 201 }
+    })
+    try {
+      const result = await runBreedingAlerts(db, { now: SIX_AM })
+      expect(result).toMatchObject({ sent: 1, failed: 0, errors: 0 })
+    } finally {
+      await db.raw('ALTER TABLE push_deliveries_gone RENAME TO push_deliveries')
+    }
+  })
+})
+
+describe('send time rules', () => {
+  const setTimes = (times: string[], updatedAt?: string) =>
+    saveSettings(db, DEFAULT_FARM_ID, { ...defaultSettings(), send_times: times }).then(
+      () =>
+        updatedAt &&
+        db('breeding_alert_settings')
+          .where({ farm_id: DEFAULT_FARM_ID })
+          .update({ updated_at: updatedAt })
+    )
+
+  it('a time saved after it had passed today does not fire as a late catch-up', async () => {
+    await dueHeat('A1')
+    // 06:00 SAST send time, saved at 06:20 SAST (04:20Z), run at 06:30 SAST
+    await setTimes(['06:00'], '2026-12-16T04:20:00.000Z')
+    await runBreedingAlerts(db, { now: at('2026-12-16T04:30:00Z') })
+    expect(sent()).toHaveLength(0)
+  })
+
+  it('a time saved before it passed still catches up', async () => {
+    await dueHeat('A1')
+    await setTimes(['06:00'], '2026-12-15T10:00:00.000Z')
+    await runBreedingAlerts(db, { now: at('2026-12-16T04:30:00Z') })
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('a time saved earlier today, before it passed, is sent on time', async () => {
+    await dueHeat('A1')
+    await setTimes(['06:00'], '2026-12-16T03:00:00.000Z') // 05:00 SAST
+    await runBreedingAlerts(db, { now: SIX_AM })
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('a late-evening time is not caught up after midnight; 23:45 on time is sent', async () => {
+    await dueHeat('A1', '2026-12-16')
+    await setTimes(['23:45'], '2026-12-01T00:00:00.000Z')
+    // 00:10 SAST on the 17th: the 23:45 of the 16th is not caught up
+    await runBreedingAlerts(db, { now: at('2026-12-16T22:10:00Z') })
+    expect(sent()).toHaveLength(0)
+    await runBreedingAlerts(db, { now: at('2026-12-16T21:45:00Z') }) // 23:45 SAST on the 16th
+    expect(sent()).toHaveLength(1)
+  })
+})

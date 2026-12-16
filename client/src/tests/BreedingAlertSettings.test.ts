@@ -43,6 +43,14 @@ describe('BreedingAlertSettings', () => {
     expect(wrapper.findAll('.chip')).toHaveLength(7)
   })
 
+  it('offers send times in 15-minute steps only', async () => {
+    const wrapper = await mountLoaded()
+    const options = wrapper.findAll('.time-input option').map((o) => o.text())
+    expect(options).toHaveLength(96)
+    expect(options).toContain('06:15')
+    expect(options).not.toContain('06:10')
+  })
+
   it('saves what the admin changed', async () => {
     const wrapper = await mountLoaded()
     await wrapper.find('#alert-days-heat').setValue(3)

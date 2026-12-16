@@ -31,12 +31,25 @@ const STALE_CLAIM_MS = 10 * 60 * 1000
 
 const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
-/** Send times of today that are live now: at or up to 60 minutes before the clock. */
-function dueSendTimes(settings, clock) {
+/**
+ * Send times of today that are live now: at or up to 60 minutes before the clock.
+ * - Only today's times count. A time late in the evening is NOT caught up after
+ *   midnight: the alert would be for the previous day's list and its push would
+ *   have a full day to live. Times are in 15-minute steps, so a run on time (the
+ *   cron runs every 15 minutes) always catches the last one, 23:45.
+ * - A time the admin saved after it had already passed today does not fire as a
+ *   late catch-up: it starts tomorrow. (Judged by the settings' saved time against
+ *   the run's own clock, so a run is never affected by a save "in its future".)
+ */
+function dueSendTimes(settings, clock, now = new Date()) {
   if (!settings.send_days.includes(clock.weekday)) return []
+  const savedAt = settings.updated_at ? new Date(settings.updated_at) : null
+  const saved = savedAt && savedAt <= now ? farmClock(savedAt) : null
   return settings.send_times.filter((time) => {
     const ago = clock.minutes - minutesOf(time)
-    return ago >= 0 && ago <= CATCH_UP_MINUTES
+    if (ago < 0 || ago > CATCH_UP_MINUTES) return false
+    const savedAfterIt = saved && saved.date === clock.date && saved.minutes > minutesOf(time)
+    return !savedAfterIt
   })
 }
 
@@ -109,13 +122,101 @@ async function claimDelivery(db, { farmId, scopeKey, subscriptionId }, now) {
   }
 }
 
+/** One farm's due alerts: every live send time x alert type x phone. */
+async function sendForFarm(db, farm, { clock, now, dryRun, log, startedAt, summary }) {
+  const settings = await getSettings(db, farm.id)
+  const times = settings.enabled ? dueSendTimes(settings, clock, now) : []
+  if (!times.length) return
+  const types = ALERT_TYPES.filter((type) => settings.types[type].enabled)
+  if (!types.length) return
+  summary.farms++
+
+  const recipients = await recipientsFor(db, farm.id)
+  if (!recipients.length) {
+    log(`[alerts] ${farm.name}: send time live but no phone registered`)
+    return
+  }
+  const due = await getDueByType(db, farm.id, {
+    today: clock.date,
+    daysAhead: Object.fromEntries(types.map((type) => [type, settings.types[type].days_ahead])),
+    types,
+  })
+  const muted = await loadMuted(db, farm.id)
+
+  for (const time of times) {
+    for (const type of types) {
+      const items = itemsForType(due, type, muted)
+      if (!items.length) continue
+      // Sorted so the three tags shown (and the +N) are the same on every phone and run
+      const tags = [...new Set(items.map((item) => item.tag_number))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      )
+      const scopeKey = `${farm.id}:${clock.date}:${time}:${type}`
+      if (dryRun) {
+        summary.planned += recipients.length
+        log(
+          `[alerts] ${farm.name} ${time} ${type}: ${tags.length} animal(s) -> ${recipients.length} phone(s): ${tags.join(', ')}`
+        )
+        continue
+      }
+      for (const { subscription, language } of recipients) {
+        const claim = await claimDelivery(
+          db,
+          { farmId: farm.id, scopeKey, subscriptionId: subscription.id },
+          now
+        )
+        if (!claim) {
+          summary.skipped++
+          continue
+        }
+        const text = alertText(language, type, tags)
+        const payload = {
+          ...text,
+          type,
+          url: `/breed/notifications?type=${type}`,
+          delivery_id: claim.id,
+          farm_id: farm.id,
+        }
+        const result = await sendPush(subscription, payload, {
+          // Counted from the (possibly fake) run time, less what this run has used
+          ttl: clock.secondsToMidnight - Math.floor((Date.now() - startedAt) / 1000),
+          topic: type,
+        })
+        if (result.outcome === 'sent') {
+          summary.sent++
+          // The phone has the push: a bookkeeping failure here must not count it as failed
+          try {
+            await db('push_deliveries')
+              .where({ id: claim.id })
+              .update({ status: 'sent', sent_at: new Date().toISOString() })
+          } catch (err) {
+            log(
+              `[alerts] ${farm.name} ${time} ${type}: sent, but could not record it: ${err.message}`
+            )
+          }
+        } else if (result.outcome === 'gone') {
+          // The phone is gone: its subscription (and delivery rows) go with it
+          await db('push_subscriptions').where({ id: subscription.id }).del()
+          summary.gone++
+        } else {
+          await db('push_deliveries').where({ id: claim.id }).update({ status: 'failed' })
+          log(
+            `[alerts] ${farm.name} ${time} ${type}: send failed (${result.statusCode ?? 'network'}): ${result.error}`
+          )
+          summary.failed++
+        }
+      }
+    }
+  }
+}
+
 /**
  * Send the alerts that are due now.
  * @param db       knex instance
  * @param options  { now?: Date, dryRun?: boolean, log?: (msg) => void }
  */
 async function runBreedingAlerts(db, { now = new Date(), dryRun = false, log = () => {} } = {}) {
-  const summary = { farms: 0, planned: 0, sent: 0, failed: 0, gone: 0, skipped: 0 }
+  const summary = { farms: 0, planned: 0, sent: 0, failed: 0, gone: 0, skipped: 0, errors: 0 }
   if (!isPushConfigured() && !dryRun) {
     log('[alerts] push is not configured (VAPID_* missing): nothing sent')
     return summary
@@ -135,82 +236,12 @@ async function runBreedingAlerts(db, { now = new Date(), dryRun = false, log = (
     .select('f.id', 'f.name')
 
   for (const farm of farms) {
-    const settings = await getSettings(db, farm.id)
-    const times = settings.enabled ? dueSendTimes(settings, clock) : []
-    if (!times.length) continue
-    const types = ALERT_TYPES.filter((type) => settings.types[type].enabled)
-    if (!types.length) continue
-    summary.farms++
-
-    const recipients = await recipientsFor(db, farm.id)
-    if (!recipients.length) {
-      log(`[alerts] ${farm.name}: send time live but no phone registered`)
-      continue
-    }
-    const due = await getDueByType(db, farm.id, {
-      today: clock.date,
-      daysAhead: Object.fromEntries(types.map((type) => [type, settings.types[type].days_ahead])),
-      types,
-    })
-    const muted = await loadMuted(db, farm.id)
-
-    for (const time of times) {
-      for (const type of types) {
-        const items = itemsForType(due, type, muted)
-        if (!items.length) continue
-        // Sorted so the three tags shown (and the +N) are the same on every phone and run
-        const tags = [...new Set(items.map((item) => item.tag_number))].sort((a, b) =>
-          a.localeCompare(b, undefined, { numeric: true })
-        )
-        const scopeKey = `${farm.id}:${clock.date}:${time}:${type}`
-        if (dryRun) {
-          summary.planned += recipients.length
-          log(
-            `[alerts] ${farm.name} ${time} ${type}: ${tags.length} animal(s) -> ${recipients.length} phone(s): ${tags.join(', ')}`
-          )
-          continue
-        }
-        for (const { subscription, language } of recipients) {
-          const claim = await claimDelivery(
-            db,
-            { farmId: farm.id, scopeKey, subscriptionId: subscription.id },
-            now
-          )
-          if (!claim) {
-            summary.skipped++
-            continue
-          }
-          const text = alertText(language, type, tags)
-          const payload = {
-            ...text,
-            type,
-            url: `/breed/notifications?type=${type}`,
-            delivery_id: claim.id,
-            farm_id: farm.id,
-          }
-          const result = await sendPush(subscription, payload, {
-            // Counted from the (possibly fake) run time, less what this run has used
-            ttl: clock.secondsToMidnight - Math.floor((Date.now() - startedAt) / 1000),
-            topic: type,
-          })
-          if (result.outcome === 'sent') {
-            await db('push_deliveries')
-              .where({ id: claim.id })
-              .update({ status: 'sent', sent_at: new Date().toISOString() })
-            summary.sent++
-          } else if (result.outcome === 'gone') {
-            // The phone is gone: its subscription (and delivery rows) go with it
-            await db('push_subscriptions').where({ id: subscription.id }).del()
-            summary.gone++
-          } else {
-            await db('push_deliveries').where({ id: claim.id }).update({ status: 'failed' })
-            log(
-              `[alerts] ${farm.name} ${time} ${type}: send failed (${result.statusCode ?? 'network'}): ${result.error}`
-            )
-            summary.failed++
-          }
-        }
-      }
+    // One farm's problem (bad data, a failing query) must not stop the other farms
+    try {
+      await sendForFarm(db, farm, { clock, now, dryRun, log, startedAt, summary })
+    } catch (err) {
+      summary.errors++
+      log(`[alerts] ${farm.name}: FAILED, other farms continue: ${err.message || err}`)
     }
   }
   log(`[alerts] done: ${JSON.stringify(summary)}`)

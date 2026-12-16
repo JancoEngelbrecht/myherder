@@ -951,7 +951,7 @@
       "daysAhead": "Days ahead",
       "daysBack": "Days back",
       "times": "Send times",
-      "timesDesc": "Between 1 and 4 times a day. Alerts go out at these times (South African time) when something is due.",
+      "timesDesc": "Between 1 and 4 times a day. Alerts go out at these times (South African time) when something is due, and can arrive up to 15 minutes later. Times are in 15-minute steps. A time you add after it has passed starts tomorrow.",
       "addTime": "Add a time",
       "removeTime": "Remove",
       "days": "Send on these days",
@@ -964,7 +964,7 @@
       "day7": "Sun",
       "saved": "Breeding alert settings saved.",
       "loadFailed": "The alert settings could not be loaded. Connect to the internet and try again.",
-      "errTime": "Enter every send time as hours and minutes.",
+      "errTime": "Pick every send time in 15-minute steps (for example 06:15).",
       "errDuplicate": "Each send time can only be used once.",
       "errDays": "Pick at least one day.",
       "errAhead": "Days must be a whole number from 0 to 30."

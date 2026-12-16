@@ -14,6 +14,7 @@ require('dotenv').config()
 const knexLib = require('knex')
 const knexConfig = require('../../knexfile')
 const { runBreedingAlerts } = require('../services/breedingAlertSender')
+const { isPushConfigured } = require('../helpers/pushNotification')
 
 function fakeNow(argv) {
   const arg = argv.find((a) => a.startsWith('--now='))
@@ -28,13 +29,18 @@ function fakeNow(argv) {
 }
 
 async function main() {
+  const dryRun = process.argv.includes('--dry-run')
+  // Missing keys is a set-up error: fail loudly so the cron mail / log shows it
+  if (!dryRun && !isPushConfigured()) {
+    throw new Error('VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT must be set')
+  }
   const env = process.env.NODE_ENV || 'development'
   const db = knexLib(knexConfig[env])
   console.log(`[alerts] env=${env} client=${knexConfig[env].client} at ${new Date().toISOString()}`)
   try {
     await runBreedingAlerts(db, {
       now: fakeNow(process.argv) || new Date(),
-      dryRun: process.argv.includes('--dry-run'),
+      dryRun,
       log: (msg) => console.log(msg),
     })
   } finally {

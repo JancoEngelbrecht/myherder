@@ -77,6 +77,7 @@ describe('PUT /api/breeding-alerts/settings', () => {
 
   it.each([
     ['an invalid time', { send_times: ['25:00'] }],
+    ['a time not in 15-minute steps', { send_times: ['06:10'] }],
     ['no send times', { send_times: [] }],
     ['five send times', { send_times: ['01:00', '02:00', '03:00', '04:00', '05:00'] }],
     ['a duplicate time', { send_times: ['06:00', '06:00'] }],

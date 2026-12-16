@@ -951,7 +951,7 @@
       "daysAhead": "Dae vooruit",
       "daysBack": "Dae terug",
       "times": "Stuurtye",
-      "timesDesc": "Tussen 1 en 4 keer per dag. Waarskuwings gaan op hierdie tye uit (Suid-Afrikaanse tyd) as iets verskuldig is.",
+      "timesDesc": "Tussen 1 en 4 keer per dag. Waarskuwings gaan op hierdie tye uit (Suid-Afrikaanse tyd) as iets verskuldig is, en kan tot 15 minute later aankom. Tye is in stappe van 15 minute. 'n Tyd wat jy byvoeg nadat dit verby is, begin more.",
       "addTime": "Voeg 'n tyd by",
       "removeTime": "Verwyder",
       "days": "Stuur op hierdie dae",
@@ -964,7 +964,7 @@
       "day7": "So",
       "saved": "Teelwaarskuwing-instellings gestoor.",
       "loadFailed": "Die waarskuwing-instellings kon nie gelaai word nie. Koppel aan die internet en probeer weer.",
-      "errTime": "Vul elke stuurtyd in as ure en minute.",
+      "errTime": "Kies elke stuurtyd in stappe van 15 minute (byvoorbeeld 06:15).",
       "errDuplicate": "Elke stuurtyd kan net een keer gebruik word.",
       "errDays": "Kies ten minste een dag.",
       "errAhead": "Dae moet 'n heelgetal van 0 tot 30 wees."
