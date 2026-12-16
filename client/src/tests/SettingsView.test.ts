@@ -66,6 +66,7 @@ const stubs = {
   SyncIndicator: true,
   SyncPanel: true,
   AppHeader: true,
+  BreedingAlertSettings: true, // own tests: BreedingAlertSettings.test.ts
 }
 
 function mountComponent() {

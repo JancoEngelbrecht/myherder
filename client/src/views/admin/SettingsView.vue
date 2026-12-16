@@ -175,6 +175,8 @@
         </div>
       </section>
 
+      <BreedingAlertSettings v-if="flags.breeding" />
+
       <section class="section">
         <h2 class="section-label">{{ t('settings.dataSection') }}</h2>
         <div class="settings-list">
@@ -218,6 +220,7 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
+import BreedingAlertSettings from '../../components/organisms/BreedingAlertSettings.vue'
 import { initialSync, lastSyncTime as syncLastTime } from '../../services/syncManager'
 import { useFeatureFlagsStore } from '../../stores/featureFlags'
 import { useToast } from '../../composables/useToast'

@@ -14,7 +14,7 @@
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                     |
-| Current slice | Slice 1 done; Slice 2 next                                      |
+| Current slice | Slice 2 done; Slice 3 next                                      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
 | Last updated  | 2026-12-16                                                      |
@@ -77,7 +77,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - Also add `heifer_ready` to `getDueByType` and to `/upcoming` as a new `heifersReady` array (additive, so existing keys are unchanged). `BreedingNotificationsView.vue` gets a matching filter chip + section, and `BreedingHubView` counts it in the badge.
   - Verify: `/upcoming` existing tests unchanged and green; new tests: a heifer at breeding age with no service → listed; after an insemination → gone; a cow (has calved) → never listed; a breed with breeding age 13 is respected
 
-- [x] **Slice 1: Device opt-in end-to-end (subscribe + test push)** — `S1_HASH`
+- [x] **Slice 1: Device opt-in end-to-end (subscribe + test push)** — `62578bb3`
   - Files:
     - `package.json`: `web-push` (same version as mycultivar)
     - `server/config/env.ts`: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; `.env.example`
@@ -96,7 +96,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
     - tests: subscribe idempotent, unsubscribe, tenant isolation, worker without `can_log_breeding` → 403; send options carry `TTL` ≤ seconds to farm midnight + `urgency: 'high'`; `/shown` sets `shown_at` only for the caller's own delivery; SW `push` handler (vitest, mocked `self.registration`) always shows a notification, even for a malformed payload
   - Verify: unit tests green. (Real-phone check deferred: user chose Docker-only testing on 2026-12-16; Slice 5 covers delivery end to end.)
 
-- [ ] **Slice 2: Admin breeding alert settings**
+- [x] **Slice 2: Admin breeding alert settings** — `S2_HASH`
   - Files:
     - `server/routes/breedingAlerts.ts` (new, mounted under tenantScope like the others): `GET /api/breeding-alerts/settings` (`can_log_breeding`), `PUT` (admin; Joi: days_ahead 0–30, times `HH:MM`, 1–4 times, days 1–7); defaults returned when no row exists
     - `admin/SettingsView.vue`: "Breeding alerts" section with master toggle, per-type toggle + days-ahead input, send times (add/remove), day chips
@@ -190,6 +190,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **Slice 1:** the card is its own molecule `components/molecules/PushAlertsCard.vue` (ProfileView stays small); `App.vue` calls `refreshPushSubscription()` after login (re-send on app open); `server/helpers/pushText.ts` holds the server-side alert wording (en/af). `pushNotification.ts` only sends and reports `sent | failed | gone`: deleting dead subscriptions is done by the callers, which own the DB handle. `GET /push/status` returns `{ configured, devices }`; `/push/vapid-key` and `/push/test` answer 503 when the VAPID env vars are missing. `farms.test.ts` also covers the hard delete of the new tables.
 - **Shared phones:** `POST /push/subscribe` removes other users' rows for the same endpoint (a phone belongs to whoever enabled alerts on it last), and the app re-sends the subscription on open only for the user who tapped Enable (kept in `localStorage.myherder_push_user`), so one worker's login never takes over another's phone.
 - **Service worker:** a restarted worker no longer knows which farm database is open, so the shown-receipt and `pushsubscriptionchange` look for a stored login via `indexedDB.databases()` (payload `farm_id` first). Tapping an alert focuses and navigates an open window instead of opening a second one.
+- **Slice 2:** the settings panel is its own organism `components/organisms/BreedingAlertSettings.vue` (own save button), shown in `admin/SettingsView.vue` when the breeding flag is on; the rules live in `server/services/breedingAlertSettings.ts` (defaults + read/write, shared with the sender). Defaults for a farm with no row: master on, all six types on with the windows above, one send time `06:00`, every day (days are 1 = Mon … 7 = Sun, farm time).
 - **Docker app container** runs the compiled server (`tsc` output) with a Linux `npm ci --omit=dev` image, because the repo's `node_modules` are Windows binaries.
 
 ## Handoff log
