@@ -1,7 +1,7 @@
 # Phase 20F: Milk sample number (monster nommer)
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN PROGRESS — planned 2026-12-16 (discussion with the user, decisions below)
+> Status: IN REVIEW — planned 2026-12-16 (discussion with the user, decisions below)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md) · [20E Breeding backfill](breeding-backfill-fixes.md)
 > Independent of 20D/20E (no shared files). Migration **045** (043 = 20C, 044 reserved for 20D).
@@ -10,14 +10,14 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value       |
-| ------------- | ----------- |
-| Status        | IN PROGRESS |
-| Current slice | 5           |
-| Branch        | `phase-20f` |
-| Last commit   | `b245647d`  |
-| Last updated  | 2026-12-16  |
-| Blockers      | —           |
+| Field         | Value        |
+| ------------- | ------------ |
+| Status        | IN REVIEW    |
+| Current slice | — (all done) |
+| Branch        | `phase-20f`  |
+| Last commit   | `91483be9`   |
+| Last updated  | 2026-12-16   |
+| Blockers      | —            |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
 
@@ -104,7 +104,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
   - Verify: `cd client && npx vitest run src/tests/MilkEntryCard.test.* src/tests/MilkRecordingView.test.*`
   - Commit: `feat(20F-S4): sample number on the milk entry card, duplicate warning`
 
-- [ ] **Slice 5: Milk Samples lab report** (D5, D9)
+- [x] **Slice 5: Milk Samples lab report** (D5, D9) — `91483be9`
   - `reports/production.ts`: new `milkSamplesColumns` (Date, Session, Tag #, Litres, Sample No.) + `getMilkSamplesData(from, to, farmId)`: `milk_records` join animals (`whereNull('c.deleted_at')`), farm, `recording_date` between `from` and `to`, `whereNotNull('mr.sample_number')`; order by date, session via `CASE` (morning 1, afternoon 2, evening 3), then sample number by `LENGTH(sample_number)` and value, so "9" comes before "10" (plain text order would put "10" first; same in SQLite and MySQL). Rows use `formatDate()`, litres `toFixed(2)`. Summary row: `date: 'TOTAL'`, litres total, `sample_number: '<n> samples'`. Route `GET /milk-samples` → `generateReport({ title: 'Milk Samples', sheetName: 'Milk Samples', slug: 'milk-samples', … })`. Copy the discarded-milk route in the same file; no change to `shared.ts` / `reportService.ts`.
   - `ReportsView.vue`: add `{ key: 'milkSamples', icon: '🧪', slug: 'milk-samples' }` after `milkProduction`.
   - i18n `reports.types.milkSamples`: en name "Milk Samples", desc "Sample numbers per milking, to send to the lab"; af name "Melkmonsters", desc "Monsternommers per melking, om na die lab te stuur".
@@ -114,8 +114,8 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Release checklist
 
-- [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (migration + the report's `CASE` sort on MariaDB)
-- [ ] CLAUDE.md: `milk_records.sample_number` in the milk-records API notes (POST/PUT accept it, `search` matches it); new `GET /api/reports/milk-samples` in the reports list (Date, Session, Tag #, Litres, Sample No.; only records with a sample number)
+- [x] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (migration + the report's `CASE` sort on MariaDB)
+- [x] CLAUDE.md: `milk_records.sample_number` in the milk-records API notes (POST/PUT accept it, `search` matches it); new `GET /api/reports/milk-samples` in the reports list (Date, Session, Tag #, Litres, Sample No.; only records with a sample number)
 - [ ] Rebuild `client/dist`, push, deploy (migration 045 runs on deploy)
 - [ ] Tell the farm team: the sample box is on every cow card; type litres too or it won't save
 
@@ -130,10 +130,11 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Progress log
 
-| Date       | Who  | What                                             |
-| ---------- | ---- | ------------------------------------------------ |
-| 2026-12-16 | main | Plan written from user discussion                |
-| 2026-12-16 | main | Report changed to a separate lab report (D5, D9) |
+| Date       | Who   | What                                                           |
+| ---------- | ----- | -------------------------------------------------------------- |
+| 2026-12-16 | main  | Plan written from user discussion                              |
+| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)               |
+| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW |
 
 ## Deviations
 
@@ -154,4 +155,15 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 
 ## Handoff log
 
-_(none yet)_
+### 2026-12-16 — build session → IN REVIEW
+
+- **Branch** `phase-20f` (from `main` @ `a9e031f0`), not pushed. Commits: S1 `6f37a46c`, S2 `4d4527d3`, S3 `d4fe9cda`, S4 `b245647d`, S5 `91483be9`, plus a docs commit (CLAUDE.md + this file).
+- **Checks, all green:** `npm test` 1042/1042, client `test:run` 1148/1148, `npm run lint`, client typecheck, `npm run test:mysql` 41/41 files on MariaDB 11.4 (TZ=UTC).
+- **Dev DB** has migration 045 (and 043 from 20C, which hadn't run on dev yet).
+- **Next:** `/code-review` in a separate session. Worth a close look:
+  - the store's `PendingSave` merge (dirty flags, a draft without litres)
+  - `saveContext(cowId)` carrying withdrawal state into sample saves
+  - the report's `LENGTH()` sort on MariaDB
+- **Not done (release checklist):** rebuild/push/deploy, telling the farm team. The pre-commit hook already rebuilt `client/dist` in each commit.
+- **Not checked:** the 360px card layout in a real browser (no browser tools used). Unit tests cover behaviour only.
+- **Untouched:** other sessions' uncommitted files (`.husky/pre-push`, `PLAN.md`, `plans/breeding-push-alerts.md`, `plans/melk-calving-phase.md`). The PLAN.md status board still says 20F NOT STARTED; the orchestrator updates it.

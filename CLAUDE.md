@@ -107,12 +107,12 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - Soft delete: `DELETE /api/animals/:id` sets `deleted_at` and renames `tag_number` to `<tag>__del_<ms>_<rand4>` (admin only) — frees the tag slot for immediate re-use; `POST /api/animals/batch-delete` does the same rename per animal inside a single transaction
 - **Animal IDs are UUIDs** — never use `Number(route.params.id)`
 - `GET /api/medications` — active only; `?all=1` for all (admin)
-- `GET /api/milk-records` — **dual mode**: without `page`/`limit` returns plain array (legacy recording page); with `page`/`limit` returns `{ data: [...], total: N }` (history view). Optional filters: `date`, `from`/`to` (date range), `session`, `animal_id`, `recorded_by`, `search` (LIKE on tag_number/animal_name/recorded_by_name), `discarded` (boolean). Sort: `sort=recording_date|litres|tag_number`, `order=asc|desc` (default: recording_date desc). Joined fields: `tag_number`, `animal_name`, `recorded_by_name`
+- `GET /api/milk-records` — **dual mode**: without `page`/`limit` returns plain array (legacy recording page); with `page`/`limit` returns `{ data: [...], total: N }` (history view). Optional filters: `date`, `from`/`to` (date range), `session`, `animal_id`, `recorded_by`, `search` (LIKE on tag_number/animal_name/recorded_by_name/sample_number), `discarded` (boolean). Sort: `sort=recording_date|litres|tag_number`, `order=asc|desc` (default: recording_date desc). Joined fields: `tag_number`, `animal_name`, `recorded_by_name`
 - `GET /api/milk-records/recorders` — distinct users who recorded milk on the farm; returns `[{ id, full_name }]`
 - `GET /api/milk-records/summary?date=YYYY-MM-DD` — session totals for a date
 - `GET /api/milk-records/:id` — single record with joins
-- `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate)
-- `PUT /api/milk-records/:id` — update litres/discard; owner or admin only
+- `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate). Optional `sample_number` (lab bottle no., free text max 20, trimmed, blank → NULL; migration 045); never unique-checked: the recording screen warns when two cows in one session share one, and a sample number is only saved with litres
+- `PUT /api/milk-records/:id` — update litres/discard/`sample_number` (patch: only the fields sent); owner or admin only
 - `DELETE /api/milk-records/:id` — admin only
 - `GET /api/treatments?animal_id=X` — with medication/user names joined; `GET /api/treatments/withdrawal` — latest per cow on withdrawal; POST auto-calculates `withdrawal_end_milk`/`withdrawal_end_meat`
 - `POST /api/treatments/batch` — "treat a group" (`can_log_treatments`); body `{ batch_id, treatments: [{ id?, animal_id }] (1..500), treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. One treatment per animal in one transaction (all-or-nothing), each with its own withdrawal dates; `total_cost` split in cents, remainder on the first animal; same `batch_id` again returns the existing batch (200, else 201); 404 if an animal or medication is missing/other farm. Returns `{ batch_id, count, treatments[] }`. `DELETE /api/treatments/batch/:batchId` — admin only; deletes the whole batch + a sync tombstone per treatment, one audit entry. `GET /api/treatments/:id` adds `batch_size` when `batch_id` is set. Treatment rows carry nullable `batch_id` (migration 043); queued offline creates send it per row through the normal create path
@@ -145,6 +145,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
   - `GET /api/reports/discarded-milk` — all discarded milk records with reasons
   - `GET /api/reports/medication-usage` — grouped by medication: usage count, total cost, % of treatments
   - `GET /api/reports/milk-production` — per-cow production summary with session averages
+  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count
   - `GET /api/reports/breeding` — all breeding events with type breakdown
   - `GET /api/reports/herd-health` — health issues with severity, resolution time, linked treatment count
 - `GET /api/audit-log` — admin only; paginated `{ data: [...], total }`. Filters: `entity_type`, `entity_id`, `user_id`, `action`, `from`, `to`
