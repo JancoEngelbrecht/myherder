@@ -166,6 +166,8 @@ const statusLabel = computed(() => {
       return t('milkRecording.saving')
     case 'saved':
       return t('milkRecording.saved')
+    case 'removed':
+      return t('milkRecording.recordRemoved')
     case 'error':
       return t('milkRecording.syncError')
     default:
@@ -175,14 +177,19 @@ const statusLabel = computed(() => {
 
 const statusClass = computed(() => ({
   'status-saving': props.syncStatus === 'saving',
-  'status-saved': props.syncStatus === 'saved',
+  'status-saved': props.syncStatus === 'saved' || props.syncStatus === 'removed',
   'status-error': props.syncStatus === 'error',
 }))
 
 function handleInput(event) {
   const val = event.target.value
-  // Treat empty field as 0 — worker cleared the input intentionally
-  const num = val === '' ? 0 : parseFloat(val)
+  // An empty box means no milking (the record is removed); a typed 0 is a real 0 L.
+  // A half-typed number ('-', 'e') also reads as '' but is not empty: ignore it.
+  if (val === '') {
+    if (!event.target.validity?.badInput) emit('update', null)
+    return
+  }
+  const num = parseFloat(val)
   if (!isNaN(num) && num >= 0) {
     emit('update', num)
   }

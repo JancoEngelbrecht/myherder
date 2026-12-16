@@ -731,6 +731,7 @@
     "search": "Soek koei…",
     "saving": "Stoor…",
     "saved": "✓ Gestoor",
+    "recordRemoved": "✓ Verwyder",
     "syncError": "⚠ Fout",
     "withdrawalBanner": "⚠ MELK WEGGEGOOI — Onttrekking tot {date}",
     "summary": "{recorded} van {total} opgeteken • {litres} L • {discarded} weggegooi",

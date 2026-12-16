@@ -731,6 +731,7 @@
     "search": "Search cow…",
     "saving": "Saving…",
     "saved": "✓ Saved",
+    "recordRemoved": "✓ Removed",
     "syncError": "⚠ Error",
     "withdrawalBanner": "⚠ MILK DISCARDED — Withdrawal until {date}",
     "summary": "{recorded} of {total} recorded • {litres} L • {discarded} discarded",

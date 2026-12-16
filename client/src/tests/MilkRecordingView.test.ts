@@ -9,7 +9,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
 vi.mock('../services/syncManager', () => {
@@ -491,6 +491,39 @@ describe('MilkRecordingView', () => {
         .map((c) => [c.props('cow').id, c.props('duplicateSample')])
     )
     expect(flags).toEqual({ c1: true, c2: true, c3: false })
+  })
+
+  it('a cleared litres box removes the record instead of saving 0 L (Phase 20G)', async () => {
+    const cow = {
+      id: 'c1',
+      tag_number: '001',
+      sex: 'female',
+      status: 'active',
+      life_phase_override: 'cow',
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/animals') return Promise.resolve({ data: [cow] })
+      if (url === '/milk-records')
+        return Promise.resolve({ data: [{ id: 'r1', animal_id: 'c1', litres: 9 }] })
+      if (url.includes('feature-flags')) return Promise.resolve({ data: { milkRecording: true } })
+      return Promise.resolve({ data: [] })
+    })
+    api.delete.mockResolvedValue({ data: {} })
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const { useMilkRecordsStore } = await import('../stores/milkRecords')
+    const store = useMilkRecordsStore()
+    const removeSpy = vi.spyOn(store, 'removeRecord')
+    const saveSpy = vi.spyOn(store, 'autoSave')
+    expect(vm.summary.recorded).toBe(1)
+
+    wrapper.findComponent(stubs.MilkEntryCard).vm.$emit('update', null)
+    await flushPromises()
+
+    expect(removeSpy).toHaveBeenCalledWith('c1')
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(vm.summary.recorded).toBe(0)
   })
 
   it('a sample number without litres does not count as recorded', async () => {
