@@ -70,7 +70,13 @@ function registerWithServer(subscription: PushSubscription) {
  * breeding alerts (no permission, no farm, breeding switched off) - release it so
  * the previous user's alerts stop. No permission prompt is ever shown here.
  */
-export async function followLoggedInUser(userId: string, mayGetAlerts: boolean): Promise<void> {
+export async function followLoggedInUser(
+  userId: string,
+  mayGetAlerts: boolean,
+  // The session this call started for, and a way to ask who is logged in now
+  session?: { key: string; current: () => string | null }
+): Promise<void> {
+  const token = localStorage.getItem('auth_token')
   if (getPushSupport() !== 'ok' || Notification.permission !== 'granted') return
   const subscription = await currentSubscription()
   if (!subscription) return
@@ -82,6 +88,13 @@ export async function followLoggedInUser(userId: string, mayGetAlerts: boolean):
     const status = (err as { response?: { status?: number } }).response?.status
     if (status === 409 || status === 403) return releasePhone()
     throw err
+  }
+  // Logged out or switched while the request was in flight: do not record this user
+  if (session && session.current() !== session.key) {
+    // Logged out: nobody is left to hold the phone, release it with the login it used.
+    // Switched to someone else: their own follow decides (their call re-registers it).
+    if (session.current() === null) await releasePhone(token)
+    return
   }
   localStorage.setItem(OWNER_KEY, userId)
   await rememberOwner(userId).catch(() => {})

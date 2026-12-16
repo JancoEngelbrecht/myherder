@@ -207,6 +207,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - `/upcoming` reads the farm's saved `days_ahead` per type (as the sender does), so the in-app list and phone alerts agree online. The offline mirror (`deriveUpcoming`) still uses the default windows (the saved ones are not cached on the phone); the two differ only for a farm that changed a window, and only while offline.
   - Offline mirror: `deriveUpcoming`/`deriveHeifersReady` use the farm date (`client/src/utils/farmTime.ts`, parity-tested against `server/helpers/farmTime.ts`) instead of the UTC date, and `deriveHeifersReady` applies the same life-phase check (`computeLifePhase`) as the server.
   - Round-2 review: `breeding_alert_settings.send_times_changed_at` (in migration 044; set only when `send_times`/`send_days` really change, kept on other saves) replaces `updated_at` in the "starts tomorrow" rule, so saving only a window never suppresses today's retry. Coarse on purpose: when times change, every time that had already passed today is not caught up, not just the new one. The cron exits non-zero when any farm failed (`failOnErrors`). Subscribe's update path also refreshes `farm_id` (super-admin entering farm X then Y on one phone). `sendPush` never calls an endpoint that fails the allow-list and reports it as `gone` so the caller deletes the row. The offline `deriveUpcoming` still uses the default `days_ahead` windows (known limit, see above).
+  - Round-2 client nits: `releasePhone` (logout) skips when offline or without a login, has one overall 3 s cap (finding the subscription and the request together) and sends with `fetch`, not the api client, so a 401 cannot run the api client's redirect and database close mid-logout. `followLoggedInUser` takes the session it started for: if the user logged out while the subscribe was in flight it records nobody and releases with the login it used; if another user took over it records nothing (that user's own follow decides). `usePushNavigation` drops a tap that arrives on the login screen or before the session is restored (a tap that opens a closed app goes through the normal login redirect).
 
 ## Handoff log
 
@@ -244,3 +245,10 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Tests: BE 53 suites / 1178 pass; FE 95 files / 1236 pass; lint, knip (nothing from these files) and both typechecks clean; `test:mysql` 48/48; `test:push-e2e` 46/46 twice, nothing left behind.
 - Next: production install as in the previous entry; add `PUSH_ENDPOINT_HOSTS_EXTRA` to nothing in production (test only).
 - Notes / open questions: the offline `deriveUpcoming` still uses default windows (saved ones are not cached).
+
+### 2026-12-16 — round-2 review nits — DONE (IN REVIEW)
+
+- Done: `send_times_changed_at` rule, cron exit code on farm errors, safer logout release, follow race, subscribe `farm_id` refresh, `sendPush` allow-list guard, dropped taps before login. Offline `deriveUpcoming` default windows stays a documented known limit.
+- Commit(s): see git log (`fix(20D): only real send-time changes...`, `fix(20D): logout release...`).
+- Tests: see the final report in the coordinator's message.
+- Next: production install as in the earlier entries.

@@ -110,7 +110,13 @@ watch(
   (key) => {
     if (!key || !authStore.user?.id) return
     const mayGetAlerts = !!authStore.user.farm_id && authStore.hasPermission('can_log_breeding')
-    followLoggedInUser(String(authStore.user.id), mayGetAlerts).catch(() => {})
+    followLoggedInUser(String(authStore.user.id), mayGetAlerts, {
+      key,
+      current: () =>
+        authStore.isAuthenticated && authStore.user?.id
+          ? `${authStore.user.id}:${authStore.user.farm_id ?? ''}`
+          : null,
+    }).catch(() => {})
   },
   { immediate: true }
 )

@@ -6,6 +6,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useToast } from './useToast'
+import { useAuthStore } from '../stores/auth'
 
 const TOAST_MS = 15_000
 
@@ -18,9 +19,14 @@ export function usePushNavigation() {
   const router = useRouter()
   const { t } = useI18n()
   const toast = useToast()
+  const authStore = useAuthStore()
 
   function onMessage(event: MessageEvent) {
     if (event.data?.type !== 'NAVIGATE' || !isAppPath(event.data.url)) return
+    // Not logged in (login screen) or not restored yet: the target is dropped on
+    // purpose. A tap that opens a closed app goes through the login redirect instead,
+    // and a logged-out phone has had its alerts released.
+    if (!authStore.isAuthenticated || !authStore.hydrated) return
     const url: string = event.data.url
     if (router.currentRoute.value.meta.form) {
       toast.show(t('profile.push.alertWaiting'), 'success', TOAST_MS, {

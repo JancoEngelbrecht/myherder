@@ -153,6 +153,16 @@ describe('usePushNotifications', () => {
 })
 
 describe('followLoggedInUser (the phone follows whoever is logged in)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+  const released = () =>
+    fetchMock.mock.calls.filter(([url]: [string]) => url === '/api/push/release')
+  beforeEach(() => {
+    fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 })
+    vi.stubGlobal('fetch', fetchMock)
+    localStorage.setItem('auth_token', 'jwt-1')
+    ;(db as any).syncMeta.put.mockClear()
+  })
+
   it('registers the existing subscription for the new user, without any prompt', async () => {
     setBrowser({ permission: 'granted' })
     pushManager.getSubscription.mockResolvedValue(subscription)
@@ -169,9 +179,8 @@ describe('followLoggedInUser (the phone follows whoever is logged in)', () => {
     pushManager.getSubscription.mockResolvedValue(subscription)
     localStorage.setItem('myherder_push_user', 'user-1')
     await followLoggedInUser('user-2', false)
-    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', {
-      endpoint: 'https://push.example/abc',
-    })
+    expect(released()).toHaveLength(1)
+    expect(JSON.parse(released()[0][1].body)).toEqual({ endpoint: 'https://push.example/abc' })
     expect(mockedApi.post).not.toHaveBeenCalledWith('/push/subscribe', expect.anything())
     expect(localStorage.getItem('myherder_push_user')).toBeNull()
   })
@@ -185,7 +194,7 @@ describe('followLoggedInUser (the phone follows whoever is logged in)', () => {
         : Promise.resolve({ data: {} })
     )
     await followLoggedInUser('user-2', true)
-    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', expect.any(Object))
+    expect(released()).toHaveLength(1)
   })
 
   it('does nothing when the permission is not granted or there is no subscription', async () => {
@@ -197,25 +206,85 @@ describe('followLoggedInUser (the phone follows whoever is logged in)', () => {
     expect(mockedApi.post).not.toHaveBeenCalled()
   })
 
+  it('logged out while the subscribe was in flight: releases with the login it used, records nobody', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
+    let current: string | null = 'user-2:farm-1'
+    mockedApi.post.mockImplementation(async () => {
+      current = null // logout happens meanwhile
+      localStorage.removeItem('auth_token')
+      return { data: {} }
+    })
+    await followLoggedInUser('user-2', true, { key: 'user-2:farm-1', current: () => current })
+    expect(localStorage.getItem('myherder_push_user')).toBeNull()
+    expect((db as any).syncMeta.put).not.toHaveBeenCalled()
+    expect(released()).toHaveLength(1)
+    expect(released()[0][1].headers.Authorization).toBe('Bearer jwt-1')
+  })
+
+  it('switched to another user while in flight: records nothing for the old one', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
+    await followLoggedInUser('user-2', true, {
+      key: 'user-2:farm-1',
+      current: () => 'user-3:farm-2',
+    })
+    expect(localStorage.getItem('myherder_push_user')).toBeNull()
+    expect(released()).toHaveLength(0)
+  })
+
   it('logout releases the phone and forgets the owner (best effort)', async () => {
     setBrowser({ permission: 'granted' })
     pushManager.getSubscription.mockResolvedValue(subscription)
     localStorage.setItem('myherder_push_user', 'user-1')
     await releasePhone()
-    expect(mockedApi.post).toHaveBeenCalledWith('/push/release', {
-      endpoint: 'https://push.example/abc',
-    })
+    expect(released()).toHaveLength(1)
+    expect(released()[0][1].headers.Authorization).toBe('Bearer jwt-1')
     expect(localStorage.getItem('myherder_push_user')).toBeNull()
     // the browser subscription stays for the next login
     expect(subscription.unsubscribe).not.toHaveBeenCalled()
+    // it goes through fetch, not the api client, so a 401 cannot trigger its redirect
+    expect(mockedApi.post).not.toHaveBeenCalled()
   })
 
-  it('logout offline is silent and still forgets the owner', async () => {
+  it('logout offline, or without a login, sends nothing and still forgets the owner', async () => {
     setBrowser({ permission: 'granted' })
     pushManager.getSubscription.mockResolvedValue(subscription)
-    mockedApi.post.mockRejectedValue(new Error('offline'))
     localStorage.setItem('myherder_push_user', 'user-1')
-    await expect(releasePhone()).resolves.toBeUndefined()
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    await releasePhone()
+    expect(fetchMock).not.toHaveBeenCalled()
     expect(localStorage.getItem('myherder_push_user')).toBeNull()
+
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+    localStorage.removeItem('auth_token')
+    await releasePhone()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('a hanging request or service worker cannot hold logout longer than the 3 s cap', async () => {
+    vi.useFakeTimers()
+    try {
+      setBrowser({ permission: 'granted' })
+      pushManager.getSubscription.mockResolvedValue(subscription)
+      fetchMock.mockImplementation(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            init.signal.addEventListener('abort', () => reject(new Error('aborted')))
+          )
+      )
+      const done = releasePhone()
+      await vi.advanceTimersByTimeAsync(3100)
+      await expect(done).resolves.toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a failing release (offline, 401) is silent', async () => {
+    setBrowser({ permission: 'granted' })
+    pushManager.getSubscription.mockResolvedValue(subscription)
+    fetchMock.mockRejectedValue(new Error('offline'))
+    await expect(releasePhone()).resolves.toBeUndefined()
   })
 })

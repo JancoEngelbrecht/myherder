@@ -7,6 +7,8 @@ const route = { meta: {} as Record<string, unknown> }
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push, currentRoute: { value: route } }),
 }))
+const auth = { isAuthenticated: true, hydrated: true }
+vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
 const show = vi.fn()
 vi.mock('../composables/useToast', () => ({ useToast: () => ({ show }) }))
@@ -18,6 +20,8 @@ let handler: (e: any) => void
 beforeEach(() => {
   vi.clearAllMocks()
   route.meta = {}
+  auth.isAuthenticated = true
+  auth.hydrated = true
   vi.stubGlobal('navigator', {
     serviceWorker: {
       addEventListener: (_: string, fn: (e: any) => void) => (handler = fn),
@@ -58,5 +62,15 @@ describe('usePushNavigation', () => {
     expect(push).not.toHaveBeenCalled()
     expect(isAppPath('/breed')).toBe(true)
     expect(isAppPath('//x')).toBe(false)
+  })
+
+  it('drops a tap that arrives on the login screen or before the session is restored', () => {
+    auth.hydrated = false
+    handler({ data: { type: 'NAVIGATE', url: '/breed/notifications' } })
+    auth.hydrated = true
+    auth.isAuthenticated = false
+    handler({ data: { type: 'NAVIGATE', url: '/breed/notifications' } })
+    expect(push).not.toHaveBeenCalled()
+    expect(show).not.toHaveBeenCalled()
   })
 })
