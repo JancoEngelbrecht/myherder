@@ -141,4 +141,40 @@ describe('MilkEntryCard', () => {
     expect(mountCard({ readonly: true }).find('input').attributes('disabled')).toBeDefined()
     expect(mountCard().find('input').attributes('disabled')).toBeUndefined()
   })
+
+  // ─── Sample number (Phase 20F) ────────────────────────────────────────────
+
+  it('emits update-sample with the typed sample number', async () => {
+    const wrapper = mountCard({ record: savedRecord })
+    await wrapper.find('.sample-input').setValue('A-0042')
+    expect(wrapper.emitted('update-sample')[0]).toEqual(['A-0042'])
+    expect(wrapper.emitted('update')).toBeFalsy()
+  })
+
+  it('keeps the litres box as the first input', () => {
+    expect(mountCard().find('input').classes()).toContain('litres-input')
+  })
+
+  it('fills the sample box from the record', () => {
+    const wrapper = mountCard({ record: { ...savedRecord, sample_number: 'B12' } })
+    expect((wrapper.find('.sample-input').element as HTMLInputElement).value).toBe('B12')
+  })
+
+  it('disables the sample input when readonly', () => {
+    expect(mountCard({ readonly: true }).find('.sample-input').attributes('disabled')).toBeDefined()
+    expect(mountCard().find('.sample-input').attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows the duplicate warning when duplicateSample is set', () => {
+    const record = { ...savedRecord, sample_number: 'B12' }
+    expect(mountCard({ record, duplicateSample: true }).find('.sample-warning').exists()).toBe(true)
+    expect(mountCard({ record }).find('.sample-warning').exists()).toBe(false)
+  })
+
+  it('hints to enter litres when a sample number has no litres yet', () => {
+    const draft = { id: 'rec-2', animal_id: 'cow-1', sample_number: 'B12' }
+    expect(mountCard({ record: draft }).text()).toContain('milkRecording.sampleNeedsLitres')
+    const saved = { ...savedRecord, sample_number: 'B12' }
+    expect(mountCard({ record: saved }).text()).not.toContain('milkRecording.sampleNeedsLitres')
+  })
 })

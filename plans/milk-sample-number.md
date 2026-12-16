@@ -13,9 +13,9 @@
 | Field         | Value       |
 | ------------- | ----------- |
 | Status        | IN PROGRESS |
-| Current slice | 3           |
+| Current slice | 5           |
 | Branch        | `phase-20f` |
-| Last commit   | `4d4527d3`  |
+| Last commit   | `d4fe9cda`  |
 | Last updated  | 2026-12-16  |
 | Blockers      | —           |
 
@@ -87,7 +87,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
   - Verify: `npm test -- --testPathPatterns=milkRecords` + `cd client && npx vitest run src/tests/MilkRecordCard.test.*`
   - Commit: `feat(20F-S2): milk history shows and searches sample numbers`
 
-- [ ] **Slice 3: Store saves the sample number** (D6)
+- [x] **Slice 3: Store saves the sample number** (D6) — `d4fe9cda`
   - `stores/milkRecords.ts`: change `autoSave` to `autoSave(cowId, { litres?, sampleNumber? }, ctx)` where `ctx = { session, date, discarded, discardReason, sessionTime }` (the positional list doesn't scale). Thread it through `pendingData`, `_persist`, `_write`: create body adds `sample_number`; an update sends only the changed field(s) as the patch.
   - New record + sample only (no litres yet): keep `records[cowId].sample_number` locally, set status `'idle'`/no write; the next litres save includes it. Existing record + sample change → update patch `{ sample_number }`.
   - `flushPending` keeps working with the new shape (navigating away mid-debounce still saves both).
@@ -148,6 +148,7 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 - **Slice 2 i18n:** `milkHistory.sampleNumber` is added in Slice 2 (the history card needs it), not Slice 4. `milkHistory.searchPlaceholder` now mentions sample no. so farmers know search finds it.
 - **Slice 3 shape:** `autoSave(cowId, { litres?, sampleNumber? }, { session, date, discarded?, discardReason?, sessionTime? })`. One `PendingSave` per cow holds the latest values plus `litresDirty`/`sampleDirty`, so typing in both boxes within the debounce sends one create or one patch. The store trims the sample and cuts it to 20 chars too, so the screen shows what the server will keep.
 - **Pre-commit hook rebuilds `client/dist`** and adds it to each commit (project hook, not a slice change).
+- **Slice 4:** the view's `saveContext(cowId)` now carries the cow's withdrawal state (`discarded`/`discardReason`) for sample saves as well as litres saves. A create can come from a sample edit after a failed litres save, and must not go out as not-discarded. The sample row sits under the tag/litres row (full width, wraps on 360px), and the duplicate warning colours the box orange.
 - **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
 
 ## Handoff log

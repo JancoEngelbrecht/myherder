@@ -36,6 +36,34 @@
         <span class="sync-badge" :class="statusClass">{{ statusLabel }}</span>
       </div>
     </div>
+
+    <!-- Lab sample number (optional; saved together with the litres) -->
+    <div class="sample-row">
+      <label :for="sampleInputId" class="sample-label">{{ t('milkRecording.sampleNumber') }}</label>
+      <input
+        :id="sampleInputId"
+        ref="sampleRef"
+        type="text"
+        class="form-input sample-input"
+        :class="{ 'input-duplicate': duplicateSample }"
+        maxlength="20"
+        inputmode="text"
+        autocapitalize="characters"
+        autocomplete="off"
+        spellcheck="false"
+        :disabled="readonly"
+        @input="handleSampleInput"
+        @focus="sampleFocused = true"
+        @blur="onSampleBlur"
+      />
+      <span v-if="duplicateSample" class="sample-note sample-warning">
+        <AppIcon name="alert-triangle" :size="14" />
+        {{ t('milkRecording.sampleDuplicate') }}
+      </span>
+      <span v-else-if="needsLitres" class="sample-note">{{
+        t('milkRecording.sampleNeedsLitres')
+      }}</span>
+    </div>
   </div>
 </template>
 
@@ -55,12 +83,38 @@ const props = defineProps({
   withdrawalUntil: { type: String, default: null },
   // Shown but not editable (e.g. an old session offline)
   readonly: { type: Boolean, default: false },
+  // Another cow in this session has the same sample number
+  duplicateSample: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['update'])
+const emit = defineEmits(['update', 'update-sample'])
 
 const inputRef = ref(null)
 const focused = ref(false)
+const sampleRef = ref<HTMLInputElement | null>(null)
+const sampleFocused = ref(false)
+const sampleInputId = computed(() => `sample-${props.cow.id}`)
+
+// A sample number without litres is not saved yet (no record exists without litres)
+const needsLitres = computed(() => !!props.record?.sample_number && props.record?.litres == null)
+
+// Same rule as the litres box: never overwrite what the user is typing
+watch(
+  () => props.record?.sample_number,
+  (val) => {
+    if (sampleFocused.value || !sampleRef.value) return
+    sampleRef.value.value = val ?? ''
+  }
+)
+
+function onSampleBlur() {
+  sampleFocused.value = false
+  if (sampleRef.value) sampleRef.value.value = props.record?.sample_number ?? ''
+}
+
+function handleSampleInput(event) {
+  emit('update-sample', event.target.value)
+}
 
 // Sync the DOM input value from the record prop, but ONLY when the user
 // is not actively editing. This prevents Vue's DOM patching from resetting
@@ -90,7 +144,10 @@ function onBlur() {
 // Populate initial value when the component mounts with an existing record
 onMounted(() => {
   if (inputRef.value && props.record) {
-    inputRef.value.value = props.record.litres
+    inputRef.value.value = props.record.litres ?? ''
+  }
+  if (sampleRef.value && props.record?.sample_number) {
+    sampleRef.value.value = props.record.sample_number
   }
 })
 
@@ -275,6 +332,47 @@ function handleInput(event) {
 
 .status-error {
   color: var(--danger);
+  font-weight: 600;
+}
+
+.sample-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+  padding: 0 1rem 0.75rem;
+}
+
+.sample-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sample-input {
+  width: 8.5rem;
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  text-transform: uppercase;
+}
+
+.input-duplicate {
+  border-color: var(--warning);
+}
+
+.sample-note {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sample-warning {
+  color: var(--warning);
   font-weight: 600;
 }
 </style>

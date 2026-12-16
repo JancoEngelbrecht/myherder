@@ -737,7 +737,10 @@
     "noActiveCows": "No active cows to record",
     "sessionTime": "Recording time",
     "viewHistory": "View records",
-    "withdrawalDiscard": "Medication withdrawal until {date}"
+    "withdrawalDiscard": "Medication withdrawal until {date}",
+    "sampleNumber": "Sample no.",
+    "sampleDuplicate": "Same sample no. as another cow",
+    "sampleNeedsLitres": "Enter litres to save"
   },
   "milkHistory": {
     "title": "Milk Records",

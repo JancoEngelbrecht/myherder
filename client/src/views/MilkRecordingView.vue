@@ -73,7 +73,9 @@
         :on-withdrawal="isOnWithdrawal(cow.id)"
         :withdrawal-until="withdrawalEndDate(cow.id)"
         :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
+        :duplicate-sample="duplicateSamples.has(sampleKey(milkStore.getRecord(cow.id)))"
         @update="(litres) => handleUpdate(cow.id, litres)"
+        @update-sample="(sample) => handleSampleUpdate(cow.id, sample)"
       />
     </div>
 
@@ -207,28 +209,49 @@ const summary = computed(() => {
   return { recorded, litres: Math.round(litres * 100) / 100, discarded }
 })
 
+// ── Sample numbers ────────────────────────────────────────────────────────────
+
+/** Comparison key: trimmed, case-insensitive; '' when the cow has no sample number. */
+function sampleKey(record: any): string {
+  return (record?.sample_number ?? '').trim().toUpperCase()
+}
+
+/** Sample numbers used by two or more cows in this session (warn, never block). */
+const duplicateSamples = computed(() => {
+  const seen = new Set<string>()
+  const dupes = new Set<string>()
+  for (const record of Object.values(milkStore.records)) {
+    const key = sampleKey(record)
+    if (!key) continue
+    if (seen.has(key)) dupes.add(key)
+    else seen.add(key)
+  }
+  return dupes
+})
+
 // ── Actions ───────────────────────────────────────────────────────────────────
 
 function handleUpdate(cowId, litres) {
-  const onWithdrawal = isOnWithdrawal(cowId)
-  const endDate = withdrawalEndDate(cowId)
-  const discardReason =
-    onWithdrawal && endDate
-      ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
-      : null
-
-  milkStore.autoSave(
-    cowId,
-    { litres },
-    { ...saveContext(), discarded: onWithdrawal, discardReason }
-  )
+  milkStore.autoSave(cowId, { litres }, saveContext(cowId))
 }
 
-function saveContext() {
+function handleSampleUpdate(cowId, sampleNumber: string) {
+  milkStore.autoSave(cowId, { sampleNumber }, saveContext(cowId))
+}
+
+/** The session being recorded + this cow's withdrawal state (her milk is discarded). */
+function saveContext(cowId) {
+  const onWithdrawal = isOnWithdrawal(cowId)
+  const endDate = withdrawalEndDate(cowId)
   return {
     session: selectedSession.value,
     date: selectedDate.value,
     sessionTime: selectedTime.value,
+    discarded: onWithdrawal,
+    discardReason:
+      onWithdrawal && endDate
+        ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
+        : null,
   }
 }
 

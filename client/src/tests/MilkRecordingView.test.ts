@@ -74,7 +74,7 @@ const stubs = {
   SearchInput: { template: '<input class="search-input" />' },
   MilkEntryCard: {
     template: '<div class="milk-entry-card" />',
-    props: ['cow', 'record', 'syncStatus', 'onWithdrawal', 'withdrawalUntil'],
+    props: ['cow', 'record', 'syncStatus', 'onWithdrawal', 'withdrawalUntil', 'duplicateSample'],
   },
 }
 
@@ -460,5 +460,61 @@ describe('MilkRecordingView', () => {
     expect(vm.dateFieldEmpty).toBe(true)
     await dateInput.setValue(original)
     expect(vm.dateFieldEmpty).toBe(false)
+  })
+
+  it('warns on both cows that share a sample number (case/space-insensitive), not on a unique one', async () => {
+    const cows = ['c1', 'c2', 'c3'].map((id, i) => ({
+      id,
+      tag_number: `00${i + 1}`,
+      sex: 'female',
+      status: 'active',
+      life_phase_override: 'cow',
+    }))
+    const records = [
+      { id: 'r1', animal_id: 'c1', litres: 10, sample_number: 'a1 ' },
+      { id: 'r2', animal_id: 'c2', litres: 11, sample_number: ' A1' },
+      { id: 'r3', animal_id: 'c3', litres: 12, sample_number: 'A2' },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/animals') return Promise.resolve({ data: cows })
+      if (url === '/milk-records') return Promise.resolve({ data: records })
+      if (url.includes('feature-flags')) return Promise.resolve({ data: { milkRecording: true } })
+      return Promise.resolve({ data: [] })
+    })
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    const flags = Object.fromEntries(
+      wrapper
+        .findAllComponents(stubs.MilkEntryCard)
+        .map((c) => [c.props('cow').id, c.props('duplicateSample')])
+    )
+    expect(flags).toEqual({ c1: true, c2: true, c3: false })
+  })
+
+  it('a sample number without litres does not count as recorded', async () => {
+    const cow = {
+      id: 'c1',
+      tag_number: '001',
+      sex: 'female',
+      status: 'active',
+      life_phase_override: 'cow',
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/animals') return Promise.resolve({ data: [cow] })
+      if (url.includes('feature-flags')) return Promise.resolve({ data: { milkRecording: true } })
+      return Promise.resolve({ data: [] })
+    })
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const { useMilkRecordsStore } = await import('../stores/milkRecords')
+    const store = useMilkRecordsStore()
+
+    store.records['c1'] = { id: 'd1', animal_id: 'c1', sample_number: 'Z9' }
+    expect(vm.summary.recorded).toBe(0)
+    store.records['c1'] = { id: 'd1', animal_id: 'c1', sample_number: 'Z9', litres: 7 }
+    expect(vm.summary.recorded).toBe(1)
   })
 })

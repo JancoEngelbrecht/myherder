@@ -737,7 +737,10 @@
     "noActiveCows": "Geen aktiewe koeie om op te teken",
     "sessionTime": "Melktyd",
     "viewHistory": "Sien rekords",
-    "withdrawalDiscard": "Medikasie-onttrekking tot {date}"
+    "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
+    "sampleNumber": "Monsternr.",
+    "sampleDuplicate": "Selfde monsternr. as 'n ander koei",
+    "sampleNeedsLitres": "Vul liters in om te stoor"
   },
   "milkHistory": {
     "title": "Melk Rekords",
