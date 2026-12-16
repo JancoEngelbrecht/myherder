@@ -58,6 +58,19 @@
             </span>
           </RouterLink>
 
+          <RouterLink v-if="flags.breeding" to="/admin/breeding-alerts" class="settings-item">
+            <span class="settings-icon">
+              <AppIcon name="bell" :size="20" :stroke-width="1.5" />
+            </span>
+            <div class="settings-info">
+              <span class="settings-name">{{ t('settings.alerts.title') }}</span>
+              <span class="settings-desc">{{ t('settings.breedingAlertsDesc') }}</span>
+            </div>
+            <span class="settings-arrow">
+              <AppIcon name="chevron-right" :size="16" :stroke-width="2" />
+            </span>
+          </RouterLink>
+
           <RouterLink to="/admin/herd" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="layers" :size="20" :stroke-width="1.5" />
@@ -175,8 +188,6 @@
         </div>
       </section>
 
-      <BreedingAlertSettings v-if="flags.breeding" />
-
       <section class="section">
         <h2 class="section-label">{{ t('settings.dataSection') }}</h2>
         <div class="settings-list">
@@ -220,7 +231,6 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
-import BreedingAlertSettings from '../../components/organisms/BreedingAlertSettings.vue'
 import { initialSync, lastSyncTime as syncLastTime } from '../../services/syncManager'
 import { useFeatureFlagsStore } from '../../stores/featureFlags'
 import { useToast } from '../../composables/useToast'

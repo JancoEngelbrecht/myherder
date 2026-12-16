@@ -482,7 +482,7 @@ async function scenario() {
     const af = forPhone(got, 'af')[0]
     check(
       'Afrikaans phone got Afrikaans',
-      af && af.payload && af.payload.title === '2 bronstighede verskuldig',
+      af && af.payload && af.payload.title === '2 op hitte',
       af && af.payload && af.payload.title
     )
 

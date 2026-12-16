@@ -316,6 +316,12 @@ const routes: RouteRecordRaw[] = [
     meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
   },
   {
+    path: '/admin/breeding-alerts',
+    name: 'breeding-alerts',
+    component: () => import('../views/admin/BreedingAlertsSettingsView.vue'),
+    meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
+  },
+  {
     path: '/admin/herd',
     name: 'herd-management',
     component: () => import('../views/admin/HerdManagement.vue'),

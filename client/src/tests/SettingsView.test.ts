@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SettingsView from '../views/admin/SettingsView.vue'
+import { useFeatureFlagsStore } from '../stores/featureFlags'
 
 const mockRouter = { push: vi.fn(), back: vi.fn() }
 vi.mock('vue-router', () => ({
@@ -66,7 +67,6 @@ const stubs = {
   SyncIndicator: true,
   SyncPanel: true,
   AppHeader: true,
-  BreedingAlertSettings: true, // own tests: BreedingAlertSettings.test.ts
 }
 
 function mountComponent() {
@@ -120,6 +120,24 @@ describe('SettingsView', () => {
     expect(html).toContain('/admin/users')
     expect(html).toContain('/admin/audit-log')
     expect(html).toContain('/admin/reports')
+  })
+
+  it('links to the breeding alerts screen when breeding is on', async () => {
+    const wrapper = mountComponent()
+    await flushPromises()
+
+    const row = wrapper.find('[to="/admin/breeding-alerts"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('settings.alerts.title')
+    expect(row.text()).toContain('settings.breedingAlertsDesc')
+  })
+
+  it('hides the breeding alerts row when breeding is off', async () => {
+    useFeatureFlagsStore().flags.breeding = false
+    const wrapper = mountComponent()
+    await flushPromises()
+
+    expect(wrapper.find('[to="/admin/breeding-alerts"]').exists()).toBe(false)
   })
 
   it('shows language selector with correct options', async () => {

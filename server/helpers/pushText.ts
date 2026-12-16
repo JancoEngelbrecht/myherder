@@ -23,12 +23,12 @@ const ALERT_TITLES = {
     heifer_ready: ['{n} heifer ready to breed', '{n} heifers ready to breed'],
   },
   af: {
-    heat: ['{n} bronstigheid verskuldig', '{n} bronstighede verskuldig'],
-    preg_check: ['{n} dragtigheidstoets verskuldig', '{n} dragtigheidstoetse verskuldig'],
-    dry_off: ['{n} droogmaak verskuldig', '{n} droogmaaks verskuldig'],
-    calving: ['{n} kalwing verskuldig', '{n} kalwings verskuldig'],
-    overdue: ['{n} agterstallige teelitem', '{n} agterstallige teelitems'],
-    heifer_ready: ['{n} verse gereed vir teling', '{n} verse gereed vir teling'],
+    heat: ['{n} op hitte', '{n} op hitte'],
+    preg_check: ['{n} moet dragtig getoets word', '{n} moet dragtig getoets word'],
+    dry_off: ['{n} moet drooggemaak word', '{n} moet drooggemaak word'],
+    calving: ['{n} gaan kalf', '{n} gaan kalf'],
+    overdue: ['{n} teeltaak te laat', '{n} teeltake te laat'],
+    heifer_ready: ['{n} vers reg om te dek', '{n} verse reg om te dek'],
   },
 }
 

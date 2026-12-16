@@ -1,6 +1,5 @@
 <template>
   <section class="alert-settings">
-    <h2 class="section-label">{{ t('settings.alerts.title') }}</h2>
     <p class="section-desc">{{ t('settings.alerts.desc') }}</p>
 
     <p v-if="loadFailed" class="alert-error">{{ t('settings.alerts.loadFailed') }}</p>
@@ -21,6 +20,7 @@
         <div v-for="type in ALERT_TYPES" :key="type" class="settings-item type-row">
           <div class="settings-info">
             <span class="settings-name">{{ t(`settings.alerts.types.${type}`) }}</span>
+            <span class="settings-desc type-desc">{{ t(`settings.alerts.typeDesc.${type}`) }}</span>
             <label class="settings-desc days-label" :for="`alert-days-${type}`">
               {{
                 type === 'overdue' ? t('settings.alerts.daysBack') : t('settings.alerts.daysAhead')
@@ -179,11 +179,6 @@ async function save() {
 <style scoped>
 .alert-settings {
   margin-bottom: 24px;
-}
-
-.section-label {
-  margin-bottom: 12px;
-  display: block;
 }
 
 .section-desc {

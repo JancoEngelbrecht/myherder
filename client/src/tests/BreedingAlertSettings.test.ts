@@ -43,6 +43,14 @@ describe('BreedingAlertSettings', () => {
     expect(wrapper.findAll('.chip')).toHaveLength(7)
   })
 
+  it('explains each alert type in one line', async () => {
+    const wrapper = await mountLoaded()
+    const descs = wrapper.findAll('.type-desc').map((d) => d.text())
+    expect(descs).toHaveLength(6)
+    expect(descs).toContain('settings.alerts.typeDesc.heat')
+    expect(descs).toContain('settings.alerts.typeDesc.heifer_ready')
+  })
+
   it('offers send times in 15-minute steps only', async () => {
     const wrapper = await mountLoaded()
     const options = wrapper.findAll('.time-input option').map((o) => o.text())

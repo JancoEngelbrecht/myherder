@@ -245,7 +245,7 @@ describe('content', () => {
     await db('users').where({ id: ADMIN_ID }).update({ language: 'af' })
     await dueHeat('T1')
     await runBreedingAlerts(db, { now: SIX_AM })
-    expect(sent()[0].payload.title).toBe('1 bronstigheid verskuldig')
+    expect(sent()[0].payload.title).toBe('1 op hitte')
   })
 
   it('sends only the types that have something due', async () => {
