@@ -145,7 +145,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `npm test -- --testPathPatterns="breeding|clientParity"`, store test, `npm run test:mysql` (raw subquery)
   - Commit: `fix(20E-S7): breeding alerts clear when a later event replaces them`
 
-- [ ] **Slice 8: Repro screen dates** (problem 8)
+- [x] **Slice 8: Repro screen dates** (problem 8) — `dfd9fa3`
   - `AnimalReproView.vue`, `BreedingEventCard.vue`: drop the local `formatDate`, import `formatDate` from `utils/format.ts`; lifetime first/last calving go through it too
   - `LogBreedingView.vue` previews (auto dates, expected calving, dry-off): `formatDate()`
   - Key dates card: show only if at least one expected date is set
@@ -157,7 +157,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 ## Release checklist
 
 - [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (Slice 7 raw SQL)
-- [ ] CLAUDE.md: breeding notes — "status follows the newest event; sold/dead untouched", "alerts clear when a later event replaces them", "breeding `event_date` is sent as UTC ISO"
+- [x] CLAUDE.md: breeding notes — "status follows the newest event; sold/dead untouched", "alerts clear when a later event replaces them", "breeding `event_date` is sent as UTC ISO"
 - [ ] Rebuild `client/dist`, push, deploy
 - [ ] **After deploy:** Slice 2 dry run on production → user approves → `--apply`; user decides on the 1005-type list. Dry run again after a week
 - [ ] Tell the farm team: the date field starts at "now", change it for past events
