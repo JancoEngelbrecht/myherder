@@ -391,3 +391,90 @@ describe('the phone follows whoever is logged in', () => {
     }
   })
 })
+
+describe('subscription follows the user current farm', () => {
+  it('re-subscribing the same phone after entering another farm updates farm_id', async () => {
+    const farmX = await seedFarm(db, 'ENTERX', 'Enter X')
+    const farmY = await seedFarm(db, 'ENTERY', 'Enter Y')
+    for (const f of [farmX, farmY]) {
+      await db('feature_flags').insert({ farm_id: f, key: 'breeding', enabled: true })
+    }
+    // A super-admin enters farm X, then farm Y: same user id, same phone
+    const superId = await seedFarmUser(db, farmX, { username: 'super_enter', password: 'x' })
+    await subscribe(tokenForFarm(farmX, superId), ENDPOINT_A)
+    await subscribe(tokenForFarm(farmY, superId), ENDPOINT_A)
+    const rows = await db('push_subscriptions')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].farm_id).toBe(farmY)
+  })
+})
+
+describe('sendPush defence in depth', () => {
+  const { sendPush } = require('../helpers/pushNotification')
+
+  it('never calls an endpoint that is not a known push service', async () => {
+    const result = await sendPush(
+      { endpoint: 'https://169.254.169.254/x', p256dh: 'p', auth: 'a' },
+      { title: 't' },
+      { ttl: 60 }
+    )
+    expect(result.outcome).toBe('gone') // the caller deletes the row
+    expect(webpush.sendNotification).not.toHaveBeenCalled()
+  })
+
+  it('sends to an allowed one, and to PUSH_ENDPOINT_HOSTS_EXTRA hosts', async () => {
+    await sendPush({ endpoint: ENDPOINT_A, p256dh: 'p', auth: 'a' }, { title: 't' }, { ttl: 60 })
+    process.env.PUSH_ENDPOINT_HOSTS_EXTRA = 'fakepush'
+    try {
+      await sendPush(
+        { endpoint: 'https://fakepush:8443/push/1', p256dh: 'p', auth: 'a' },
+        {},
+        { ttl: 60 }
+      )
+    } finally {
+      delete process.env.PUSH_ENDPOINT_HOSTS_EXTRA
+    }
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(2)
+  })
+
+  it('the cron sender deletes a stored subscription with a bad endpoint', async () => {
+    const { runBreedingAlerts } = require('../services/breedingAlertSender')
+    const animal = randomUUID()
+    await db('animals').insert({
+      id: animal,
+      farm_id: DEFAULT_FARM_ID,
+      tag_number: 'BADEP',
+      sex: 'female',
+      status: 'active',
+    })
+    const stamp = new Date().toISOString()
+    await db('breeding_events').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animal,
+      event_type: 'ai_insemination',
+      event_date: '2026-11-25T08:00:00.000Z',
+      expected_next_heat: '2026-12-16',
+      created_at: stamp,
+      updated_at: stamp,
+    })
+    await db('push_subscriptions').insert({
+      id: randomUUID(),
+      user_id: ADMIN_ID,
+      farm_id: DEFAULT_FARM_ID,
+      endpoint: 'https://internal.example/x',
+      endpoint_hash: 'bad'.padEnd(64, '0'),
+      p256dh: 'p',
+      auth: 'a',
+      created_at: stamp,
+    })
+    try {
+      await runBreedingAlerts(db, { now: new Date('2026-12-16T04:00:00Z') })
+      expect(webpush.sendNotification).not.toHaveBeenCalled()
+      expect(await db('push_subscriptions')).toHaveLength(0)
+    } finally {
+      await db('breeding_events').where({ animal_id: animal }).del()
+      await db('animals').where({ id: animal }).del()
+    }
+  })
+})

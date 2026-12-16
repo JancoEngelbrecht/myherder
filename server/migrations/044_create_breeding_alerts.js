@@ -32,6 +32,9 @@ exports.up = async function (knex) {
       table.text('types').notNullable()
       table.text('send_times').notNullable()
       table.text('send_days').notNullable()
+      // Set only when the send times or days really change (a time added after it passed
+      // today starts tomorrow); other edits leave it alone
+      table.string('send_times_changed_at', 30).nullable()
       table.string('updated_at', 30).notNullable()
     })
   }

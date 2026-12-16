@@ -39,7 +39,7 @@ async function subscribe(userId: string, label: string, farmId = DEFAULT_FARM_ID
     id,
     user_id: userId,
     farm_id: farmId,
-    endpoint: `https://push.example.com/${label}`,
+    endpoint: `https://fcm.googleapis.com/fcm/send/${label}`,
     endpoint_hash: label.padEnd(64, '0'),
     p256dh: 'p',
     auth: 'a',
@@ -173,7 +173,7 @@ describe('delivery', () => {
       sent()
         .map((s) => s.endpoint)
         .sort()
-    ).toEqual(['https://push.example.com/adminphone', 'https://push.example.com/adminphone2'])
+    ).toEqual(['https://fcm.googleapis.com/fcm/send/adminphone', 'https://fcm.googleapis.com/fcm/send/adminphone2'])
   })
 
   it('a failed send is retried by the next run, then not sent again', async () => {
@@ -361,7 +361,7 @@ describe('who gets it', () => {
     await subscribe(userB, 'farmbphone', farmB)
     await dueHeat('A1') // farm A only
     await runBreedingAlerts(db, { now: SIX_AM })
-    expect(sent().map((s) => s.endpoint)).toEqual(['https://push.example.com/adminphone'])
+    expect(sent().map((s) => s.endpoint)).toEqual(['https://fcm.googleapis.com/fcm/send/adminphone'])
 
     webpush.sendNotification.mockClear()
     await db('push_deliveries').del()
@@ -406,12 +406,13 @@ describe('robustness', () => {
       send_times: '["06:00"]',
       send_days: '[1,2,3,4,5,6,7]',
       updated_at: '2026-12-01T00:00:00.000Z',
+      send_times_changed_at: '2026-12-01T00:00:00.000Z',
     })
     const lines: string[] = []
     const result = await runBreedingAlerts(db, { now: SIX_AM, log: (m) => lines.push(m) })
     expect(result.errors).toBe(1)
     expect(result.sent).toBe(1)
-    expect(sent().map((s) => s.endpoint)).toEqual(['https://push.example.com/farmbphone'])
+    expect(sent().map((s) => s.endpoint)).toEqual(['https://fcm.googleapis.com/fcm/send/farmbphone'])
     expect(lines.some((l) => l.includes('FAILED'))).toBe(true)
   })
 
@@ -437,7 +438,7 @@ describe('send time rules', () => {
         updatedAt &&
         db('breeding_alert_settings')
           .where({ farm_id: DEFAULT_FARM_ID })
-          .update({ updated_at: updatedAt })
+          .update({ send_times_changed_at: updatedAt })
     )
 
   it('a time saved after it had passed today does not fire as a late catch-up', async () => {
@@ -470,5 +471,38 @@ describe('send time rules', () => {
     expect(sent()).toHaveLength(0)
     await runBreedingAlerts(db, { now: at('2026-12-16T21:45:00Z') }) // 23:45 SAST on the 16th
     expect(sent()).toHaveLength(1)
+  })
+
+  it("saving other settings (not times or days) does not suppress today's retry", async () => {
+    await dueHeat('A1')
+    await setTimes(['06:00'], '2026-12-01T00:00:00.000Z')
+    webpush.sendNotification.mockRejectedValueOnce(
+      Object.assign(new Error('down'), { statusCode: 503 })
+    )
+    await runBreedingAlerts(db, { now: SIX_AM }) // 06:00 fails
+    // 06:20 SAST: the admin changes only a window
+    const settings = defaultSettings()
+    settings.send_times = ['06:00']
+    settings.types.heat.days_ahead = 5
+    await saveSettings(db, DEFAULT_FARM_ID, settings)
+    const row = await db('breeding_alert_settings').where({ farm_id: DEFAULT_FARM_ID }).first()
+    expect(row.send_times_changed_at).toBe('2026-12-01T00:00:00.000Z')
+    await runBreedingAlerts(db, { now: at('2026-12-16T04:30:00Z') }) // 06:30 retries
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('changing the send times records when', async () => {
+    await saveSettings(db, DEFAULT_FARM_ID, { ...defaultSettings(), send_times: ['06:00'] })
+    const first = await db('breeding_alert_settings').first()
+    await db('breeding_alert_settings').update({
+      send_times_changed_at: '2026-01-01T00:00:00.000Z',
+    })
+    await saveSettings(db, DEFAULT_FARM_ID, {
+      ...defaultSettings(),
+      send_times: ['06:00', '12:00'],
+    })
+    const second = await db('breeding_alert_settings').first()
+    expect(first.send_times_changed_at).toBeTruthy()
+    expect(second.send_times_changed_at).not.toBe('2026-01-01T00:00:00.000Z')
   })
 })

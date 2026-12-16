@@ -22,4 +22,20 @@ describe('breeding alerts cron script', () => {
     expect(res.status).toBe(1)
     expect(res.stderr).toContain('VAPID_PUBLIC_KEY')
   })
+
+  it('failOnErrors sets a non-zero exit code only when a farm failed', () => {
+    const { failOnErrors } = require('../cron/breedingAlerts')
+    const before = process.exitCode
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      process.exitCode = undefined
+      failOnErrors({ errors: 0 })
+      expect(process.exitCode).toBeUndefined()
+      failOnErrors({ errors: 2 })
+      expect(process.exitCode).toBe(1)
+    } finally {
+      process.exitCode = before
+      errorSpy.mockRestore()
+    }
+  })
 })

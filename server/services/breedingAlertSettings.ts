@@ -14,7 +14,7 @@ function defaultSettings() {
     ),
     send_times: ['06:00'],
     send_days: [...ALL_DAYS],
-    updated_at: null,
+    send_times_changed_at: null,
   }
 }
 
@@ -39,18 +39,26 @@ async function getSettings(db, farmId) {
     ),
     send_times: parseJson(row.send_times, defaults.send_times),
     send_days: parseJson(row.send_days, defaults.send_days),
-    updated_at: row.updated_at || null,
+    send_times_changed_at: row.send_times_changed_at || null,
   }
 }
 
 async function saveSettings(db, farmId, settings) {
+  const existing = await db('breeding_alert_settings').where({ farm_id: farmId }).first()
+  const now = new Date().toISOString()
+  const same = (stored, next) => JSON.stringify(parseJson(stored, null)) === JSON.stringify(next)
+  const timesChanged =
+    !existing ||
+    !same(existing.send_times, settings.send_times) ||
+    !same(existing.send_days, settings.send_days)
   const row = {
     farm_id: farmId,
     enabled: settings.enabled,
     types: JSON.stringify(settings.types),
     send_times: JSON.stringify(settings.send_times),
     send_days: JSON.stringify(settings.send_days),
-    updated_at: new Date().toISOString(),
+    updated_at: now,
+    send_times_changed_at: timesChanged ? now : (existing.send_times_changed_at ?? null),
   }
   await db('breeding_alert_settings').insert(row).onConflict('farm_id').merge()
 }

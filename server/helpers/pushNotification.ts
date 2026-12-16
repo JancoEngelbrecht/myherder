@@ -4,6 +4,7 @@
 // and a three-way outcome the sender can act on. Ported from mycultivar, which
 // sends with web-push's default four-week TTL: far too long for "today" alerts.
 const webpush = require('web-push')
+const { isAllowedPushEndpoint } = require('./pushEndpoints')
 const { vapidPublicKey, vapidPrivateKey, vapidSubject } = require('../config/env')
 
 const REQUEST_TIMEOUT_MS = 15000
@@ -38,6 +39,9 @@ async function sendPush(
   payload: object,
   { ttl, topic }: SendOptions
 ): Promise<PushOutcome> {
+  // Defence in depth: a stored endpoint that is not a known push service is never
+  // called (the subscribe route checks too); the caller deletes it like a dead phone
+  if (!isAllowedPushEndpoint(subscription.endpoint)) return { outcome: 'gone', statusCode: 0 }
   try {
     await webpush.sendNotification(
       {

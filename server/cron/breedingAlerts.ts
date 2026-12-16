@@ -28,6 +28,14 @@ function fakeNow(argv) {
   return when
 }
 
+/** A farm that failed (already logged) makes the run exit non-zero for cron mail. */
+function failOnErrors(summary) {
+  if (summary.errors > 0) {
+    console.error(`[alerts] ${summary.errors} farm(s) failed, see above`)
+    process.exitCode = 1
+  }
+}
+
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
   // Missing keys is a set-up error: fail loudly so the cron mail / log shows it
@@ -38,17 +46,22 @@ async function main() {
   const db = knexLib(knexConfig[env])
   console.log(`[alerts] env=${env} client=${knexConfig[env].client} at ${new Date().toISOString()}`)
   try {
-    await runBreedingAlerts(db, {
+    const summary = await runBreedingAlerts(db, {
       now: fakeNow(process.argv) || new Date(),
       dryRun,
       log: (msg) => console.log(msg),
     })
+    failOnErrors(summary)
   } finally {
     await db.destroy()
   }
 }
 
-main().catch((err) => {
-  console.error('[alerts] FAILED:', err.message || err)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[alerts] FAILED:', err.message || err)
+    process.exitCode = 1
+  })
+}
+
+module.exports = { failOnErrors }

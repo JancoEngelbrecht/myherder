@@ -132,9 +132,12 @@ router.post('/subscribe', async (req, res, next) => {
         .where({ user_id: req.user.id, endpoint_hash: hash })
         .first()
       if (existing) {
-        await trx('push_subscriptions')
-          .where({ id: existing.id })
-          .update({ p256dh: value.keys.p256dh, auth: value.keys.auth, last_seen_at: now })
+        await trx('push_subscriptions').where({ id: existing.id }).update({
+          farm_id: req.farmId,
+          p256dh: value.keys.p256dh,
+          auth: value.keys.auth,
+          last_seen_at: now,
+        })
         return 200
       }
       // Over the cap: the oldest phones make room (a user's old, forgotten devices)

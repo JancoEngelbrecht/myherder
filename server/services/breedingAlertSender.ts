@@ -37,13 +37,15 @@ const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3,
  *   midnight: the alert would be for the previous day's list and its push would
  *   have a full day to live. Times are in 15-minute steps, so a run on time (the
  *   cron runs every 15 minutes) always catches the last one, 23:45.
- * - A time the admin saved after it had already passed today does not fire as a
- *   late catch-up: it starts tomorrow. (Judged by the settings' saved time against
- *   the run's own clock, so a run is never affected by a save "in its future".)
+ * - When the admin changes the send times or days after a time had already passed
+ *   today, that time does not fire as a late catch-up: it starts tomorrow. Only a
+ *   real change of times/days counts (send_times_changed_at); saving other settings
+ *   never suppresses today's retry. Judged against the run's own clock, so a run is
+ *   never affected by a change "in its future".
  */
 function dueSendTimes(settings, clock, now = new Date()) {
   if (!settings.send_days.includes(clock.weekday)) return []
-  const savedAt = settings.updated_at ? new Date(settings.updated_at) : null
+  const savedAt = settings.send_times_changed_at ? new Date(settings.send_times_changed_at) : null
   const saved = savedAt && savedAt <= now ? farmClock(savedAt) : null
   return settings.send_times.filter((time) => {
     const ago = clock.minutes - minutesOf(time)
