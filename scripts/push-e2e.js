@@ -102,6 +102,8 @@ function request(url, { method = 'GET', body, headers = {} } = {}) {
       }
     )
     req.on('error', reject)
+    // Docker Desktop's port forwarding can accept a connection and never answer
+    req.setTimeout(10000, () => req.destroy(new Error('request timed out')))
     if (body) req.write(JSON.stringify(body))
     req.end()
   })
@@ -115,6 +117,7 @@ async function appRequest(port, pathname, { method = 'GET', body, token } = {}) 
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10000),
   })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
@@ -360,7 +363,12 @@ async function scenario() {
     const appPort = hostPort('app', 3000)
     await waitFor(
       'app',
-      async () => (await fetch(`http://127.0.0.1:${appPort}/api/sync/health`)).ok
+      async () =>
+        (
+          await fetch(`http://127.0.0.1:${appPort}/api/sync/health`, {
+            signal: AbortSignal.timeout(5000),
+          })
+        ).ok
     )
 
     // 1. On time: nothing a minute early, then exactly one push per phone at 06:00
