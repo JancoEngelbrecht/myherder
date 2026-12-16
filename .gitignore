@@ -58,3 +58,6 @@ test-results/
 .agents/
 .codex/
 AGENTS.md
+
+# Phase 20D push end-to-end test build context
+docker/push-e2e/build/
