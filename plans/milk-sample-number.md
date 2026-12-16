@@ -1,7 +1,7 @@
 # Phase 20F: Milk sample number (monster nommer)
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN REVIEW — planned 2026-12-16 (discussion with the user, decisions below)
+> Status: DONE (deployed 2026-12-16) — planned 2026-12-16 (discussion with the user, decisions below)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
 > Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md) · [20E Breeding backfill](breeding-backfill-fixes.md)
 > Independent of 20D/20E (no shared files). Migration **045** (043 = 20C, 044 reserved for 20D).
@@ -12,7 +12,7 @@
 
 | Field         | Value        |
 | ------------- | ------------ |
-| Status        | IN REVIEW    |
+| Status        | DONE         |
 | Current slice | — (all done) |
 | Branch        | `phase-20f`  |
 | Last commit   | `91483be9`   |
@@ -116,7 +116,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 - [x] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (migration + the report's `CASE` sort on MariaDB)
 - [x] CLAUDE.md: `milk_records.sample_number` in the milk-records API notes (POST/PUT accept it, `search` matches it); new `GET /api/reports/milk-samples` in the reports list (Date, Session, Tag #, Litres, Sample No.; only records with a sample number)
-- [ ] Rebuild `client/dist`, push, deploy (migration 045 runs on deploy)
+- [x] Rebuild `client/dist`, push, deploy (migration 045 runs on deploy) — merged `c333543b`, deployed 2026-12-16, migration 045 ran (batch 11)
 - [ ] Tell the farm team: the sample box is on every cow card; type litres too or it won't save
 
 ## Out of scope
@@ -130,12 +130,13 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Progress log
 
-| Date       | Who   | What                                                                        |
-| ---------- | ----- | --------------------------------------------------------------------------- |
-| 2026-12-16 | main  | Plan written from user discussion                                           |
-| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)                            |
-| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW              |
-| 2026-12-16 | build | Browser check at card width; sample numbers stored in capitals (`fix(20F)`) |
+| Date       | Who   | What                                                                                                                                                                                                                   |
+| ---------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-16 | main  | Plan written from user discussion                                                                                                                                                                                      |
+| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)                                                                                                                                                                       |
+| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW                                                                                                                                                         |
+| 2026-12-16 | build | Browser check at card width; sample numbers stored in capitals (`fix(20F)`)                                                                                                                                            |
+| 2026-12-16 | main  | Merged to `main` (`c333543b`), deployed, migration 045 ran → DONE. Open Q: sample-only edits by any milk recorder moved to 20G Slice 1; sample drafts lost on leaving left as is (revisit if the farm team reports it) |
 
 ## Deviations
 
