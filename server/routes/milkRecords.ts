@@ -71,6 +71,7 @@ function applyFilters(query, params) {
       this.where('c.tag_number', 'like', s)
         .orWhere('c.name', 'like', s)
         .orWhere('u.full_name', 'like', s)
+        .orWhere('mr.sample_number', 'like', s)
     })
   }
   if (discarded != null) query.where('mr.milk_discarded', discarded ? 1 : 0)

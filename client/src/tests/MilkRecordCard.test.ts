@@ -74,6 +74,17 @@ describe('MilkRecordCard', () => {
     expect(wrapper.text()).toContain('Medication withdrawal until 2026-03-01')
   })
 
+  it('shows the sample number when set', () => {
+    const wrapper = createWrapper(makeRecord({ sample_number: 'A-0042' }))
+    expect(wrapper.find('.sample-line').exists()).toBe(true)
+    expect(wrapper.find('.sample-line').text()).toContain('A-0042')
+  })
+
+  it('hides the sample line when there is no sample number', () => {
+    const wrapper = createWrapper(makeRecord({ sample_number: null }))
+    expect(wrapper.find('.sample-line').exists()).toBe(false)
+  })
+
   it('handles missing optional fields gracefully', () => {
     const wrapper = createWrapper(
       makeRecord({

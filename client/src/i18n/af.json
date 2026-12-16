@@ -737,7 +737,10 @@
     "noActiveCows": "Geen aktiewe koeie om op te teken",
     "sessionTime": "Melktyd",
     "viewHistory": "Sien rekords",
-    "withdrawalDiscard": "Medikasie-onttrekking tot {date}"
+    "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
+    "sampleNumber": "Monsternr.",
+    "sampleDuplicate": "Selfde monsternr. as 'n ander koei",
+    "sampleNeedsLitres": "Vul liters in om te stoor"
   },
   "milkHistory": {
     "title": "Melk Rekords",
@@ -750,7 +753,8 @@
     "morning": "Oggend",
     "afternoon": "Middag",
     "evening": "Aand",
-    "searchPlaceholder": "Soek koei of opnemer...",
+    "searchPlaceholder": "Soek koei, opnemer of monsternr...",
+    "sampleNumber": "Monsternr.",
     "dateFrom": "Vanaf",
     "dateTo": "Tot",
     "advancedFilters": "Gevorderde Filters",
@@ -1127,6 +1131,10 @@
       "milkProduction": {
         "name": "Melkproduksie",
         "desc": "Per-koei produksie-opsomming met daaglikse en sessie-gemiddeldes"
+      },
+      "milkSamples": {
+        "name": "Melkmonsters",
+        "desc": "Monsternommers per melking, om na die lab te stuur"
       },
       "breeding": {
         "name": "Teling & Voortplanting",

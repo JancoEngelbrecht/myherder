@@ -45,6 +45,9 @@ export const createSchema = Joi.object({
   milk_discarded: Joi.boolean().truthy(1).falsy(0).default(false),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
+  // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
+  // shows and the lab sheet prints); '' and blanks are stored as NULL
+  sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
   // When the phone captured the value (not stored). Offline records sync later,
   // and withdrawal must be judged at capture time, not at sync time.
   captured_at: Joi.string().isoDate().allow(null),
@@ -55,6 +58,9 @@ export const updateSchema = Joi.object({
   milk_discarded: Joi.boolean().truthy(1).falsy(0),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
+  // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
+  // shows and the lab sheet prints); '' and blanks are stored as NULL
+  sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
 })
 
 const toIso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
@@ -142,6 +148,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     milk_discarded: value.milk_discarded,
     discard_reason: value.discard_reason || null,
     notes: value.notes || null,
+    sample_number: value.sample_number || null,
     created_at: now,
     updated_at: now,
   }
@@ -163,6 +170,7 @@ export async function update(
 
   const value = validate(updateSchema, patch, { partial: true })
   if (value.litres !== undefined) value.litres = roundLitres(value.litres)
+  if (value.sample_number !== undefined) value.sample_number = value.sample_number || null
   // Discard flag cannot be removed while the animal is still on withdrawal
   // Judged at the time the record was first saved, like the original value
   if (value.milk_discarded === false) {

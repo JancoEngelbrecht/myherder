@@ -73,7 +73,9 @@
         :on-withdrawal="isOnWithdrawal(cow.id)"
         :withdrawal-until="withdrawalEndDate(cow.id)"
         :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
+        :duplicate-sample="duplicateSamples.has(sampleKey(milkStore.getRecord(cow.id)))"
         @update="(litres) => handleUpdate(cow.id, litres)"
+        @update-sample="(sample) => handleSampleUpdate(cow.id, sample)"
       />
     </div>
 
@@ -197,7 +199,8 @@ const summary = computed(() => {
     discarded = 0
   for (const c of qualifyingCows.value) {
     const r = milkStore.getRecord(c.id)
-    if (r) {
+    // A sample number typed without litres is not saved yet: not a recorded milking
+    if (r && r.litres != null) {
       recorded++
       litres += Number(r.litres) || 0
       if (r.milk_discarded) discarded++
@@ -206,25 +209,51 @@ const summary = computed(() => {
   return { recorded, litres: Math.round(litres * 100) / 100, discarded }
 })
 
+// ── Sample numbers ────────────────────────────────────────────────────────────
+
+/** Comparison key: trimmed, case-insensitive; '' when the cow has no sample number. */
+function sampleKey(record: any): string {
+  return (record?.sample_number ?? '').trim().toUpperCase()
+}
+
+/** Sample numbers used by two or more listed cows in this session (warn, never block).
+ * Only cows on this screen count: a match with a cow no longer in milk can't be found. */
+const duplicateSamples = computed(() => {
+  const seen = new Set<string>()
+  const dupes = new Set<string>()
+  for (const cow of qualifyingCows.value) {
+    const key = sampleKey(milkStore.getRecord(cow.id))
+    if (!key) continue
+    if (seen.has(key)) dupes.add(key)
+    else seen.add(key)
+  }
+  return dupes
+})
+
 // ── Actions ───────────────────────────────────────────────────────────────────
 
 function handleUpdate(cowId, litres) {
+  milkStore.autoSave(cowId, { litres }, saveContext(cowId))
+}
+
+function handleSampleUpdate(cowId, sampleNumber: string) {
+  milkStore.autoSave(cowId, { sampleNumber }, saveContext(cowId))
+}
+
+/** The session being recorded + this cow's withdrawal state (her milk is discarded). */
+function saveContext(cowId) {
   const onWithdrawal = isOnWithdrawal(cowId)
   const endDate = withdrawalEndDate(cowId)
-  const discardReason =
-    onWithdrawal && endDate
-      ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
-      : null
-
-  milkStore.autoSave(
-    cowId,
-    litres,
-    selectedSession.value,
-    selectedDate.value,
-    onWithdrawal,
-    discardReason,
-    selectedTime.value
-  )
+  return {
+    session: selectedSession.value,
+    date: selectedDate.value,
+    sessionTime: selectedTime.value,
+    discarded: onWithdrawal,
+    discardReason:
+      onWithdrawal && endDate
+        ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
+        : null,
+  }
 }
 
 // The date box is empty or half typed: entries would land on the previous date

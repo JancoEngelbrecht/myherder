@@ -737,7 +737,10 @@
     "noActiveCows": "No active cows to record",
     "sessionTime": "Recording time",
     "viewHistory": "View records",
-    "withdrawalDiscard": "Medication withdrawal until {date}"
+    "withdrawalDiscard": "Medication withdrawal until {date}",
+    "sampleNumber": "Sample no.",
+    "sampleDuplicate": "Same sample no. as another cow",
+    "sampleNeedsLitres": "Enter litres to save"
   },
   "milkHistory": {
     "title": "Milk Records",
@@ -750,7 +753,8 @@
     "morning": "Morning",
     "afternoon": "Afternoon",
     "evening": "Evening",
-    "searchPlaceholder": "Search cow or recorder...",
+    "searchPlaceholder": "Search cow, recorder or sample no...",
+    "sampleNumber": "Sample no.",
     "dateFrom": "From",
     "dateTo": "To",
     "advancedFilters": "Advanced Filters",
@@ -1127,6 +1131,10 @@
       "milkProduction": {
         "name": "Milk Production",
         "desc": "Per-cow production summary with daily and session averages"
+      },
+      "milkSamples": {
+        "name": "Milk Samples",
+        "desc": "Sample numbers per milking, to send to the lab"
       },
       "breeding": {
         "name": "Breeding & Reproduction",

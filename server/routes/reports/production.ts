@@ -183,4 +183,73 @@ router.get('/milk-production', (req, res, next) => {
   })
 })
 
+// ── 7. Milk Samples (lab sheet) ─────────────────────────────
+// Sent to the lab, so it stays minimal: only milkings with a sample number.
+
+const milkSamplesColumns = [
+  { header: 'Date', key: 'date', width: 1.2 },
+  { header: 'Session', key: 'session', width: 1 },
+  { header: 'Tag #', key: 'tag_number', width: 1 },
+  { header: 'Litres', key: 'litres', width: 0.8 },
+  { header: 'Sample No.', key: 'sample_number', width: 1.2 },
+]
+
+/** SQL function for a string's length in characters (SQLite's LENGTH already counts characters). */
+function charLength(): string {
+  const client = String(db.client.config.client)
+  return client.includes('mysql') ? 'CHAR_LENGTH' : 'LENGTH'
+}
+
+async function getMilkSamplesData(from, to, farmId) {
+  const records = await db('milk_records as mr')
+    .join('animals as c', 'mr.animal_id', 'c.id')
+    .where('mr.farm_id', farmId)
+    .whereNull('c.deleted_at')
+    .whereNotNull('mr.sample_number')
+    .where('mr.recording_date', '>=', from)
+    .where('mr.recording_date', '<=', to)
+    .select('mr.recording_date', 'mr.session', 'mr.litres', 'mr.sample_number', 'c.tag_number')
+    // The order the lab's bottles are likely in: date, milking, then sample number
+    // by length first so "9" comes before "10". Characters, not bytes: MySQL's LENGTH
+    // counts bytes, so a non-ASCII sample would sort differently than on SQLite
+    .orderBy('mr.recording_date', 'asc')
+    .orderByRaw(
+      "CASE mr.session WHEN 'morning' THEN 1 WHEN 'afternoon' THEN 2 WHEN 'evening' THEN 3 ELSE 4 END"
+    )
+    .orderByRaw(`${charLength()}(mr.sample_number)`)
+    .orderBy('mr.sample_number', 'asc')
+
+  let totalLitres = 0
+  const rows = records.map((r) => {
+    const litres = Number(r.litres) || 0
+    totalLitres += litres
+    return {
+      date: formatDate(r.recording_date),
+      session: r.session,
+      tag_number: r.tag_number,
+      litres: litres.toFixed(2),
+      sample_number: r.sample_number,
+    }
+  })
+
+  return {
+    rows,
+    summaryRow: {
+      date: 'TOTAL',
+      litres: totalLitres.toFixed(2),
+      sample_number: `${records.length} samples`,
+    },
+  }
+}
+
+router.get('/milk-samples', (req, res, next) => {
+  generateReport(req, res, next, {
+    title: 'Milk Samples',
+    sheetName: 'Milk Samples',
+    slug: 'milk-samples',
+    columns: milkSamplesColumns,
+    getData: getMilkSamplesData,
+  })
+})
+
 module.exports = router

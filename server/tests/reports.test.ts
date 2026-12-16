@@ -1,4 +1,5 @@
 const request = require('supertest')
+const ExcelJS = require('exceljs')
 const { randomUUID } = require('crypto')
 const app = require('../app')
 const db = require('../config/database')
@@ -351,6 +352,129 @@ describe('GET /api/reports/milk-production', () => {
       .get('/api/reports/milk-production?from=2025-04-01&to=2025-04-30&format=xlsx')
       .set('Authorization', adminToken())
     expect(res.status).toBe(200)
+  })
+})
+
+// ── Milk Samples (lab sheet) ────────────────────────────────
+
+describe('GET /api/reports/milk-samples', () => {
+  const RANGE = 'from=2025-06-01&to=2025-06-30'
+
+  function binaryParser(res, cb) {
+    const chunks = []
+    res.on('data', (c) => chunks.push(c))
+    res.on('end', () => cb(null, Buffer.concat(chunks)))
+  }
+
+  /** Data rows (and the summary row) under the header row, as arrays of cell text. */
+  async function xlsxRows(query) {
+    const res = await request(app)
+      .get(`/api/reports/milk-samples?${query}&format=xlsx`)
+      .set('Authorization', adminToken())
+      .buffer(true)
+      .parse(binaryParser)
+    expect(res.status).toBe(200)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(res.body)
+    const ws = wb.worksheets[0]
+    const rows = []
+    let afterHeader = false
+    ws.eachRow((row) => {
+      const cells = row.values.slice(1).map((v) => (v == null ? '' : String(v)))
+      if (afterHeader) rows.push(cells)
+      if (cells[0] === 'Date' && cells[4] === 'Sample No.') afterHeader = true
+    })
+    return rows
+  }
+
+  beforeAll(async () => {
+    const a = await seedAnimal({ tag_number: 'MS-A' })
+    const b = await seedAnimal({ tag_number: 'MS-B' })
+    const gone = await seedAnimal({ tag_number: 'MS-GONE', deleted_at: new Date().toISOString() })
+    // Inserted out of order on purpose: the report sorts date, session, sample no.
+    await seedMilkRecord(a, {
+      recording_date: '2025-06-11',
+      session: 'morning',
+      litres: 8,
+      sample_number: '3',
+    })
+    await seedMilkRecord(b, {
+      recording_date: '2025-06-10',
+      session: 'evening',
+      litres: 6,
+      sample_number: '1',
+    })
+    await seedMilkRecord(a, {
+      recording_date: '2025-06-10',
+      session: 'morning',
+      litres: 12,
+      sample_number: '10',
+    })
+    await seedMilkRecord(b, {
+      recording_date: '2025-06-10',
+      session: 'morning',
+      litres: 11,
+      sample_number: '9',
+    })
+    await seedMilkRecord(a, {
+      recording_date: '2025-06-10',
+      session: 'afternoon',
+      litres: 7,
+      sample_number: '2',
+    })
+    // No sample number → left out
+    await seedMilkRecord(b, { recording_date: '2025-06-11', session: 'morning', litres: 13 })
+    // Deleted animal → left out
+    await seedMilkRecord(gone, {
+      recording_date: '2025-06-10',
+      session: 'morning',
+      litres: 9,
+      sample_number: '99',
+    })
+  })
+
+  it('lists only milkings with a sample number, sorted date → session → sample no.', async () => {
+    const rows = await xlsxRows(RANGE)
+    const data = rows.slice(0, -1)
+    expect(data.map((r) => [r[1], r[2], r[4]])).toEqual([
+      ['morning', 'MS-B', '9'],
+      ['morning', 'MS-A', '10'],
+      ['afternoon', 'MS-A', '2'],
+      ['evening', 'MS-B', '1'],
+      ['morning', 'MS-A', '3'],
+    ])
+    expect(data[0][3]).toBe('11.00')
+    expect(rows.flat()).not.toContain('MS-GONE')
+  })
+
+  it('ends with a summary row: sample count and total litres', async () => {
+    const rows = await xlsxRows(RANGE)
+    const summary = rows[rows.length - 1]
+    expect(summary[0]).toBe('TOTAL')
+    expect(summary[3]).toBe('44.00')
+    expect(summary[4]).toBe('5 samples')
+  })
+
+  it('no sample numbers in the range → just the 0 samples summary', async () => {
+    const rows = await xlsxRows('from=2020-01-01&to=2020-01-31')
+    expect(rows).toHaveLength(1)
+    expect(rows[0][4]).toBe('0 samples')
+  })
+
+  it('returns a PDF named milk-samples', async () => {
+    const res = await request(app)
+      .get(`/api/reports/milk-samples?${RANGE}`)
+      .set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    expect(res.headers['content-type']).toMatch(/application\/pdf/)
+    expect(res.headers['content-disposition']).toMatch(/attachment.*milk-samples.*\.pdf/)
+  })
+
+  it('returns 403 for a worker (admin only)', async () => {
+    const res = await request(app)
+      .get(`/api/reports/milk-samples?${RANGE}`)
+      .set('Authorization', workerToken())
+    expect(res.status).toBe(403)
   })
 })
 
