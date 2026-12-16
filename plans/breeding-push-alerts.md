@@ -235,3 +235,11 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Tests: BE 52 suites / 1136 pass, FE 94 files / 1224 pass; lint, both typechecks clean; `test:mysql` 47/47 files on MariaDB 11.4 (after the tag-order fix); `test:push-e2e` 42/42, run three times, no containers or volumes left; `dist/cron/breedingAlerts.js` is emitted by `build:server`.
 - Next (production, not done here): set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; run migration 044; rebuild client/dist; `pkill lsnode`; add the cPanel cron `*/15 * * * *` for `dist/cron/breedingAlerts.js` (see the header of `server/cron/breedingAlerts.ts`); write the Help topic (not written); test on a real phone.
 - Notes / open questions: shared phones (logging out does not unsubscribe; a phone belongs to whoever enabled alerts on it last); a back-dated calving also clears mutes; Dexie v15 forces one full pull per phone.
+
+### 2026-12-16 — review fixes + shared-phone decision — DONE (IN REVIEW)
+
+- Done: all review items (per-farm error isolation, endpoint allow-list + 10-phone cap + test-push rate limit, no `win.navigate`, 15-minute send times + no late catch-up for a time saved after it passed, `/upcoming` saved windows, farm-date offline mirror, cron exit code, owner-only `pushsubscriptionchange`) and the user's "phone follows the logged-in user" decision. See Deviations.
+- Commit(s): eac7b2b8, the allow-list commit, 51271d2c, the upcoming/farm-date commit, cfd44655, plus this entry.
+- Tests: BE 53 suites / 1178 pass; FE 95 files / 1236 pass; lint, knip (nothing from these files) and both typechecks clean; `test:mysql` 48/48; `test:push-e2e` 46/46 twice, nothing left behind.
+- Next: production install as in the previous entry; add `PUSH_ENDPOINT_HOSTS_EXTRA` to nothing in production (test only).
+- Notes / open questions: the offline `deriveUpcoming` still uses default windows (saved ones are not cached).
