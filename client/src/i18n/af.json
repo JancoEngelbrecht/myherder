@@ -1132,6 +1132,10 @@
         "name": "Melkproduksie",
         "desc": "Per-koei produksie-opsomming met daaglikse en sessie-gemiddeldes"
       },
+      "milkSamples": {
+        "name": "Melkmonsters",
+        "desc": "Monsternommers per melking, om na die lab te stuur"
+      },
       "breeding": {
         "name": "Teling & Voortplanting",
         "desc": "Alle telingsgebeurtenisse insluitend inseminasies, dragtigheidstoetse en kalwings"

@@ -79,6 +79,7 @@ const reportTypes = [
   { key: 'discardedMilk', icon: '🥛', slug: 'discarded-milk' },
   { key: 'medicationUsage', icon: '💊', slug: 'medication-usage' },
   { key: 'milkProduction', icon: '📊', slug: 'milk-production' },
+  { key: 'milkSamples', icon: '🧪', slug: 'milk-samples' },
   { key: 'breeding', icon: '🐄', slug: 'breeding' },
   { key: 'herdHealth', icon: '🩺', slug: 'herd-health' },
 ]

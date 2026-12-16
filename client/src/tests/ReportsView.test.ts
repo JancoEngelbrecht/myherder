@@ -72,10 +72,15 @@ describe('ReportsView', () => {
     vi.clearAllMocks()
   })
 
-  it('renders all 6 report type cards', () => {
+  it('renders all 7 report type cards', () => {
     const wrapper = mountComponent()
     const cards = wrapper.findAll('.report-card')
-    expect(cards).toHaveLength(6)
+    expect(cards).toHaveLength(7)
+  })
+
+  it('shows the Milk Samples lab report card', () => {
+    const wrapper = mountComponent()
+    expect(wrapper.text()).toContain('reports.types.milkSamples.name')
   })
 
   it('selects report type on click', async () => {

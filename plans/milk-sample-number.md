@@ -15,7 +15,7 @@
 | Status        | IN PROGRESS |
 | Current slice | 5           |
 | Branch        | `phase-20f` |
-| Last commit   | `d4fe9cda`  |
+| Last commit   | `b245647d`  |
 | Last updated  | 2026-12-16  |
 | Blockers      | —           |
 
@@ -96,7 +96,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
   - Verify: `cd client && npx vitest run src/tests/milkRecords.store.test.*`
   - Commit: `feat(20F-S3): milk store saves sample numbers, waits for litres`
 
-- [ ] **Slice 4: Entry card field + duplicate warning** (D2, D4, D6)
+- [x] **Slice 4: Entry card field + duplicate warning** (D2, D4, D6) — `b245647d`
   - `MilkEntryCard.vue`: second input "Sample no." beside/under litres (keep the card compact on a 360px phone; litres stays the first, autofocused field). `maxlength="20"`, `inputmode="text"`, `autocapitalize="characters"`. Same "don't overwrite while focused" sync from the prop as litres. Emits `update-sample` (string). Props: `duplicateSample: boolean` → warning text under the field; hint "Enter litres to save" when there's a sample but no record yet. Disabled when `readonly`.
   - `MilkRecordingView.vue`: `duplicateSamples` computed: count the session's records' trimmed upper-cased `sample_number`s, a set of the ones seen twice or more; pass `:duplicate-sample` per cow. Wire `@update-sample` → `milkStore.autoSave(cowId, { sampleNumber }, ctx)`.
   - i18n (`en` / `af`): `milkRecording.sampleNumber` "Sample no." / "Monsternr.", `milkRecording.sampleDuplicate` "Same sample no. as another cow" / "Selfde monsternr. as 'n ander koei", `milkRecording.sampleNeedsLitres` "Enter litres to save" / "Vul liters in om te stoor", `milkHistory.sampleNumber`.
@@ -149,6 +149,7 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 - **Slice 3 shape:** `autoSave(cowId, { litres?, sampleNumber? }, { session, date, discarded?, discardReason?, sessionTime? })`. One `PendingSave` per cow holds the latest values plus `litresDirty`/`sampleDirty`, so typing in both boxes within the debounce sends one create or one patch. The store trims the sample and cuts it to 20 chars too, so the screen shows what the server will keep.
 - **Pre-commit hook rebuilds `client/dist`** and adds it to each commit (project hook, not a slice change).
 - **Slice 4:** the view's `saveContext(cowId)` now carries the cow's withdrawal state (`discarded`/`discardReason`) for sample saves as well as litres saves. A create can come from a sample edit after a failed litres save, and must not go out as not-discarded. The sample row sits under the tag/litres row (full width, wraps on 360px), and the duplicate warning colours the box orange.
+- **Slice 5:** the report tests read the xlsx back with ExcelJS to check rows, sort and summary (the existing report tests only check headers). The dev check used a copy of `dev.sqlite3` in the scratchpad, so the real dev DB is unchanged. The report's dates come out as `YYYY-MM-DD`, like every other report (shared server `formatDate`).
 - **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
 
 ## Handoff log

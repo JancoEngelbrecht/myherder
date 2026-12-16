@@ -1132,6 +1132,10 @@
         "name": "Milk Production",
         "desc": "Per-cow production summary with daily and session averages"
       },
+      "milkSamples": {
+        "name": "Milk Samples",
+        "desc": "Sample numbers per milking, to send to the lab"
+      },
       "breeding": {
         "name": "Breeding & Reproduction",
         "desc": "All breeding events including inseminations, preg checks and calvings"
