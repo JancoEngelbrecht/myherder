@@ -173,7 +173,10 @@ describe('delivery', () => {
       sent()
         .map((s) => s.endpoint)
         .sort()
-    ).toEqual(['https://fcm.googleapis.com/fcm/send/adminphone', 'https://fcm.googleapis.com/fcm/send/adminphone2'])
+    ).toEqual([
+      'https://fcm.googleapis.com/fcm/send/adminphone',
+      'https://fcm.googleapis.com/fcm/send/adminphone2',
+    ])
   })
 
   it('a failed send is retried by the next run, then not sent again', async () => {
@@ -361,7 +364,9 @@ describe('who gets it', () => {
     await subscribe(userB, 'farmbphone', farmB)
     await dueHeat('A1') // farm A only
     await runBreedingAlerts(db, { now: SIX_AM })
-    expect(sent().map((s) => s.endpoint)).toEqual(['https://fcm.googleapis.com/fcm/send/adminphone'])
+    expect(sent().map((s) => s.endpoint)).toEqual([
+      'https://fcm.googleapis.com/fcm/send/adminphone',
+    ])
 
     webpush.sendNotification.mockClear()
     await db('push_deliveries').del()
@@ -412,7 +417,9 @@ describe('robustness', () => {
     const result = await runBreedingAlerts(db, { now: SIX_AM, log: (m) => lines.push(m) })
     expect(result.errors).toBe(1)
     expect(result.sent).toBe(1)
-    expect(sent().map((s) => s.endpoint)).toEqual(['https://fcm.googleapis.com/fcm/send/farmbphone'])
+    expect(sent().map((s) => s.endpoint)).toEqual([
+      'https://fcm.googleapis.com/fcm/send/farmbphone',
+    ])
     expect(lines.some((l) => l.includes('FAILED'))).toBe(true)
   })
 
