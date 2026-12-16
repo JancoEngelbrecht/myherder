@@ -33,7 +33,14 @@ const composeEnv = {
 }
 
 function run(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', env: composeEnv, ...opts })
+  // timeout: a hung docker command fails the test loudly instead of hanging it
+  const res = spawnSync(cmd, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: composeEnv,
+    timeout: 300000,
+    ...opts,
+  })
   if (res.error) throw res.error
   return res
 }
