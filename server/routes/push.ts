@@ -4,6 +4,7 @@
 // (cron/breedingAlerts.ts) sends to the stored subscriptions. Every route needs
 // can_log_breeding: only those users get breeding alerts.
 const express = require('express')
+const rateLimit = require('express-rate-limit')
 const Joi = require('joi')
 const { createHash, randomUUID } = require('crypto')
 const db = require('../config/database')
@@ -15,6 +16,7 @@ const { joiMsg, validateBody } = require('../helpers/constants')
 const { isPushConfigured, sendPush } = require('../helpers/pushNotification')
 const { pushLanguage, TEST_PUSH } = require('../helpers/pushText')
 const { farmClock } = require('../helpers/farmTime')
+const { isAllowedPushEndpoint } = require('../helpers/pushEndpoints')
 
 const router = express.Router()
 router.use(authenticate)
@@ -22,11 +24,29 @@ router.use(tenantScope)
 router.use(authorize('can_log_breeding'))
 
 const TEST_PUSH_TTL_SECONDS = 300
+/** A user has a handful of phones; more than this is abuse or a bug. */
+const MAX_SUBSCRIPTIONS_PER_USER = 10
+
+// Each test push is a request to the push service per phone: 5 per 10 minutes per user
+const testPushLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 5,
+  keyGenerator: (req) => `push-test:${req.user.id}`,
+  message: { error: 'Too many test alerts, please try again in a few minutes' },
+})
 
 // ── Validation ───────────────────────────────────────────────────
 
 const subscribeSchema = Joi.object({
-  endpoint: Joi.string().uri({ scheme: 'https' }).max(2048).required(),
+  // Only real push services: the server calls this URL later (SSRF guard)
+  endpoint: Joi.string()
+    .uri({ scheme: 'https' })
+    .max(2048)
+    .custom((value, helpers) =>
+      isAllowedPushEndpoint(value) ? value : helpers.error('any.invalid')
+    )
+    .messages({ 'any.invalid': 'endpoint is not a known push service' })
+    .required(),
   keys: Joi.object({
     p256dh: Joi.string().max(255).required(),
     auth: Joi.string().max(255).required(),
@@ -91,6 +111,23 @@ router.post('/subscribe', async (req, res, next) => {
           .update({ p256dh: value.keys.p256dh, auth: value.keys.auth, last_seen_at: now })
         return 200
       }
+      // Over the cap: the oldest phones make room (a user's old, forgotten devices)
+      const mine = await trx('push_subscriptions')
+        .where({ user_id: req.user.id })
+        .orderBy('created_at', 'asc')
+        .select('id')
+      const surplus = mine.length - (MAX_SUBSCRIPTIONS_PER_USER - 1)
+      if (surplus > 0) {
+        console.warn(
+          `[push] user ${req.user.id} is over ${MAX_SUBSCRIPTIONS_PER_USER} phones: removing the ${surplus} oldest`
+        )
+        await trx('push_subscriptions')
+          .whereIn(
+            'id',
+            mine.slice(0, surplus).map((r) => r.id)
+          )
+          .del()
+      }
       await trx('push_subscriptions').insert({
         id: randomUUID(),
         user_id: req.user.id,
@@ -129,7 +166,7 @@ router.post('/unsubscribe', async (req, res, next) => {
 })
 
 // POST /api/push/test — one test push to the caller's phones
-router.post('/test', async (req, res, next) => {
+router.post('/test', testPushLimiter, async (req, res, next) => {
   try {
     if (!requireConfigured(res)) return
     const [user, subscriptions] = await Promise.all([

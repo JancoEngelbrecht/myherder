@@ -535,6 +535,27 @@ async function scenario() {
     })
     const token = login.json && login.json.token
     check('worker can log in to the live server', !!token, JSON.stringify(login))
+    const subscribeBody = (endpoint) => ({
+      method: 'POST',
+      token,
+      body: { endpoint, keys: { p256dh: 'p', auth: 'a' } },
+    })
+    const okSub = await appRequest(
+      appPort,
+      '/api/push/subscribe',
+      subscribeBody(`${PUSH_HOST}/push/${uuid()}`)
+    )
+    check(
+      'subscribe accepts the allowed extra host (fake push service)',
+      okSub.status === 201,
+      okSub.status
+    )
+    const badSub = await appRequest(
+      appPort,
+      '/api/push/subscribe',
+      subscribeBody('https://169.254.169.254/latest/meta-data')
+    )
+    check('subscribe rejects an internal address', badSub.status === 400, badSub.status)
     const deliveryId = en.delivery_id
     const shown = await appRequest(appPort, '/api/push/shown', {
       method: 'POST',

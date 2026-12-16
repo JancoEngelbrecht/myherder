@@ -22,8 +22,8 @@ const {
 const { adminToken, workerToken, workerTokenWith } = require('./helpers/tokens')
 const { farmClock } = require('../helpers/farmTime')
 
-const ENDPOINT_A = 'https://push.example.com/send/phone-a'
-const ENDPOINT_B = 'https://push.example.com/send/phone-b'
+const ENDPOINT_A = 'https://fcm.googleapis.com/fcm/send/phone-a'
+const ENDPOINT_B = 'https://updates.push.services.mozilla.com/wpush/v2/phone-b'
 const keys = { p256dh: 'p256dh-key', auth: 'auth-key' }
 
 beforeAll(async () => {
@@ -199,5 +199,69 @@ describe('POST /api/push/shown', () => {
       .send({ delivery_id: id })
     expect(otherFarm.status).toBe(404)
     expect((await db('push_deliveries').where({ id }).first()).shown_at).toBeNull()
+  })
+})
+
+describe('endpoint allow-list and limits', () => {
+  it.each([
+    'https://fcm.googleapis.com/fcm/send/abc',
+    'https://updates.push.services.mozilla.com/wpush/v2/abc',
+    'https://wns2-par02p.notify.windows.com/w/?token=abc',
+    'https://web.push.apple.com/abc',
+    'https://api.push.apple.com/3/device/abc',
+  ])('accepts %s', async (endpoint) => {
+    expect((await subscribe(adminToken(), endpoint)).status).toBe(201)
+  })
+
+  it.each([
+    'https://169.254.169.254/latest/meta-data',
+    'https://localhost/x',
+    'https://10.0.0.5/x',
+    'https://evil.example.com/fcm.googleapis.com',
+    'https://fcm.googleapis.com.evil.example.com/x',
+    'https://evilpush.apple.com.example.org/x',
+    'https://user:pass@fcm.googleapis.com/x',
+    'https://fcm.googleapis.com:8443/x',
+    'http://fcm.googleapis.com/x',
+  ])('rejects %s', async (endpoint) => {
+    const res = await subscribe(adminToken(), endpoint)
+    expect(res.status).toBe(400)
+    expect(await db('push_subscriptions')).toHaveLength(0)
+  })
+
+  it('PUSH_ENDPOINT_HOSTS_EXTRA allows an extra host, and only that host', async () => {
+    process.env.PUSH_ENDPOINT_HOSTS_EXTRA = 'fakepush'
+    try {
+      expect((await subscribe(adminToken(), 'https://fakepush:8443/push/1')).status).toBe(201)
+      expect((await subscribe(adminToken(), 'https://other:8443/push/1')).status).toBe(400)
+    } finally {
+      delete process.env.PUSH_ENDPOINT_HOSTS_EXTRA
+    }
+  })
+
+  it('keeps at most 10 phones per user: the oldest are removed', async () => {
+    for (let i = 0; i < 12; i++) {
+      await subscribe(adminToken(), `https://fcm.googleapis.com/fcm/send/phone-${i}`)
+      await db('push_subscriptions')
+        .where({ endpoint: `https://fcm.googleapis.com/fcm/send/phone-${i}` })
+        .update({ created_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString() })
+    }
+    const left = (await db('push_subscriptions').where({ user_id: ADMIN_ID })).map(
+      (r) => r.endpoint
+    )
+    expect(left).toHaveLength(10)
+    expect(left).not.toContain('https://fcm.googleapis.com/fcm/send/phone-0')
+    expect(left).toContain('https://fcm.googleapis.com/fcm/send/phone-11')
+  })
+
+  it('rate-limits test pushes to 5 per 10 minutes per user', async () => {
+    await subscribe(workerToken())
+    const statuses = []
+    for (let i = 0; i < 6; i++) {
+      statuses.push(
+        (await request(app).post('/api/push/test').set('Authorization', workerToken())).status
+      )
+    }
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429])
   })
 })

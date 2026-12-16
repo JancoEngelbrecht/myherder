@@ -40,6 +40,8 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
       VAPID_SUBJECT: mailto:e2e@example.com
       ALLOW_FAKE_NOW: '1'
+      # test-only: the fake push service host passes the endpoint allow-list
+      PUSH_ENDPOINT_HOSTS_EXTRA: fakepush
       # fakepush uses a self-signed certificate
       NODE_TLS_REJECT_UNAUTHORIZED: '0'
     ports:
