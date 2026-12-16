@@ -10,14 +10,14 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value                                                        |
-| ------------- | ------------------------------------------------------------ |
-| Status        | IN REVIEW                                                    |
-| Current slice | — (all slices, release checks and 2 review rounds done)      |
-| Branch        | `phase-20e` (not pushed)                                     |
-| Last commit   | review round 2 fixes                                         |
-| Last updated  | 2026-12-16                                                   |
-| Blockers      | D2 gap (hand-set status) needs a user decision; rebuild dist |
+| Field         | Value                                                   |
+| ------------- | ------------------------------------------------------- |
+| Status        | IN REVIEW                                               |
+| Current slice | — (all slices, release checks and 2 review rounds done) |
+| Branch        | `phase-20e` (not pushed)                                |
+| Last commit   | review round 2 fixes                                    |
+| Last updated  | 2026-12-16                                              |
+| Blockers      | D2 gap (hand-set status) needs a user decision          |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
 
@@ -212,8 +212,8 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - _#9 rows queued by an old app version_ keep a timezone-less `event_date` in Dexie, read as local time on the phone but stored 2h later on the server: a "later than" check between events under 2h apart can differ until the next pull (and the fix script) corrects it.
 - **Changes from another session on this branch (not 20E, kept):**
   - `AnimalReproView.vue` `onMounted` loads the herd when the animal isn't in the store (the Animals list leaves one page there). It was in the working tree from the session "Phone and PC value mismatch" and went in with `246ace9`; kept at that session's request.
-  - Commits `2adafcb` "fix(breeding): hub counts the whole herd; ready-to-breed leaves out calves" and `087c374` (adds `animalsStore.fullHerd`; `fetchAll` ignores a stale response) were committed on `phase-20e` by that same session. Not reviewed as part of 20E. The orchestrator decides whether it ships with 20E or is cherry-picked separately.
-  - The pre-commit hook builds `client/dist` from the working tree, so dist commits on this branch can hold the other session's work, or its commit can hold mine. **Rebuild `client/dist` from a clean tree before pushing.**
+  - Commits `2adafcb` "fix(breeding): hub counts the whole herd; ready-to-breed leaves out calves", `087c374` (adds `animalsStore.fullHerd`; `fetchAll` ignores a stale response) and `43754f5` ("teelgereed uses the Animals list's ready-to-breed rule") were committed on `phase-20e` by that same session. Not reviewed as part of 20E. The orchestrator decides whether it ships with 20E or is cherry-picked separately.
+  - The pre-commit hook builds `client/dist` from the working tree, so dist commits on this branch can hold the other session's work, or its commit can hold mine. Checked 2026-12-16 at `43754f5`: a rebuild from a clean `client/` tree matches the committed dist byte for byte. Rebuild again if anything lands after that.
 - **S8:** the gestation card's start date is the conception date (expected calving − gestation), the same base as its day count and %, instead of the latest event's date. Lifetime calvings are sorted by instant.
 
 ## Handoff log
@@ -221,8 +221,9 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 ### 2026-12-16 — Slices 1–8 + release checks + review rounds 1–2 — DONE (IN REVIEW)
 
 - Done: prerequisite check (BE 961 / FE 1090 green on `main` `317239a`); plan check (Deviations); Slices 1–8; CLAUDE.md breeding notes; Opus auditor rounds 1 and 2, fixes in Deviations (round 2 fixes were small, so no round 3).
-- Commits: `d05acee` S1, `a8d7237` S2, `66be608` S3, `8e0de79` S4, `90ccdac` S5, `8c34ce2` S6, `351ba56` S7, `dfd9fa3` S8, `e8efe13` docs, `246ace9` review round 1, then the review round 2 commit. (`2adafcb` and `087c374` are another session's, see Deviations.) Not pushed.
+- Commits: `d05acee` S1, `a8d7237` S2, `66be608` S3, `8e0de79` S4, `90ccdac` S5, `8c34ce2` S6, `351ba56` S7, `dfd9fa3` S8, `e8efe13` docs, `246ace9` review round 1, then the review round 2 commit. (`2adafcb`, `087c374` and `43754f5` are another session's, see Deviations.) Not pushed.
 - Tests: see the session summary for final counts; MariaDB 11.4 (TZ=UTC) full suite after S4, after S7 and after the round 2 fixes; date-sensitive suites also under `TZ=Africa/Johannesburg` (and client under `TZ=UTC`).
 - Production (read-only, 2026-12-16, script piped to `node -`, nothing written): MySQL `time_zone` SYSTEM = UTC, node UTC. Since the wipe: ANGORA 2 inseminations + 2 calvings. All 4 would shift: 1324 insemination 11:35Z → 09:35Z, 1326 insemination 11:46Z → 09:46Z, 1326 calving 13:47Z → 09:47Z (−4h, one untouched edit), 1005 calving 16:50Z → 14:50Z. No UTC date changes, no expected-date changes. Sold/dead list: 1005 (dead at 14:42Z, active after the calving logged 14:51Z). Stale alerts in the window: none. Animals whose status differs from their newest status event: none. Positive checks without expected calving: none.
+- Local end-to-end check (2026-12-16): dev server with TZ=UTC on a copy of the dev DB, driven over HTTP: 20/20 checks (UTC dates without drift, old-format accepted + marked, newest-event status, dead stays dead, preg check prefill/edit, alert clearing, sync push create/update/delete past-dated + pull tombstone); fix script dry run found exactly the one old-format row, refused `--apply` without the digest, applied with it, re-run found nothing. Copy deleted.
 - Next: user decides D2 (hand-set status, see Deviations "Review round 1, not changed"); orchestrator `/code-review`; rebuild `client/dist` from a clean tree; push, deploy; then the Slice 2 dry run → approval → `--apply --expect`.
 - Notes: status-board change for PLAN.md (orchestrator): 20E → IN REVIEW, branch `phase-20e`. 20D must keep the Slice 7 clearing rule, including "a positive check clears calving/dry-off only with its own `expected_calving`", and `PREGNANCY_END_EVENTS`.
