@@ -11,16 +11,18 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value                                                                              |
-| ------------- | ---------------------------------------------------------------------------------- |
-| Status        | NOT STARTED                                                                        |
-| Current slice | —                                                                                  |
-| Branch        | `phase-20d`                                                                        |
-| Last commit   | —                                                                                  |
-| Last updated  | —                                                                                  |
-| Blockers      | Phase 19.5 unified write path (done on `feat/unified-write-path`) — merge it first |
+| Field         | Value                                                           |
+| ------------- | --------------------------------------------------------------- |
+| Status        | NOT STARTED                                                     |
+| Current slice | —                                                               |
+| Branch        | `phase-20d`                                                     |
+| Last commit   | —                                                               |
+| Last updated  | —                                                               |
+| Blockers      | — (20B/20C/20E on main; migration 044 free, checked 2026-12-16) |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
+
+**Owns** (stage only these): `package.json`/`package-lock.json` (`web-push` only), `server/config/env.ts`, `.env.example`, `server/migrations/044_create_breeding_alerts.js`, `server/services/breedingDueService.ts`, `server/services/breedingAlertSender.ts`, `server/services/writes/breedingAlertMutes.ts`, `server/services/writes/index.ts` (one registry line), `server/services/writes/breedingEvents.ts` (mute reset only), `server/helpers/pushNotification.ts`, `server/routes/{push,breedingAlerts,breedingEvents}.ts`, `server/routes/farms.ts` (hard-delete list), `server/cron/{breedingAlerts,retention}.js`, `server/tests/architecture.test.ts` (`DOMAIN_TABLES` line), `client/public/sw-custom.js`, `client/src/composables/usePushNotifications.ts`, `client/src/stores/breedingAlerts.ts`, `client/src/services/offlineCrud.ts` (entity union only), `client/src/db/indexedDB.ts`, `components/molecules/AlertMuteToggles.vue`, `ProfileView.vue`, `admin/SettingsView.vue`, `AnimalReproView.vue`, `BreedingNotificationsView.vue`, `BreedingHubView.vue`, `client/src/i18n/{en,af}.json`, related tests, `docker/push-e2e/**`, `scripts/push-e2e.js` + its `package.json` script line, this plan file.
 
 **Rules**
 
@@ -36,6 +38,13 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - the `tag` replaces an older push of the same type
 - **Per-cow per-type mute** (any `can_log_breeding` user). It stops phone alerts only; the in-app list shows 🔕. **It resets when a new cycle starts:** `calving`, `lambing`, `preg_check_negative`, `abortion`.
 - **`heifer_ready`** (new type): a female cattle animal in phase `heifer`, not sold/dead, with **no** `ai_insemination`/`bull_service` event yet, whose age reaches the breed's **breeding age** (`breed_types.heifer_min_months`, relabelled in 20B; default 15) within `days_ahead`. She drops off automatically once her first insemination/service is logged.
+- **Delivery (added 2026-12-16, user: "it must actually come through, at the time that was set"):**
+  - Every push has a **TTL that ends at the farm's midnight** (an alert for today never shows tomorrow) and **`Urgency: high`** (Android Doze delivers it straight away).
+  - A missed or late cron run still sends: a send time is due while it is **≤ 60 min in the past** and not yet delivered (catch-up window), not only in the last 15 min.
+  - "Sent" is recorded **per phone** after the push service accepts it. A failed send (5xx, network) is retried on the next run inside the catch-up window; 404/410 removes the subscription.
+  - "Today" for what's due is the **farm-local date** (Africa/Johannesburg), never the server's UTC date.
+  - The phone reports back when it shows an alert (`shown_at`), so admins can see which phones really got it.
+  - Phones that can't get web push are told so on the enable card instead of failing silently: no `PushManager` (e.g. Huawei without Google services), iPhone not opened from the Home Screen or below iOS 16.4, permission blocked.
 - **Sender** = cPanel cron every 15 min (`*/15`), **not** in-process node-cron (LiteSpeed `lsnode` idles; see cpanel-deployment memory)
 
 ### Scope
@@ -64,7 +73,7 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 - [ ] **Foundation: Shared "what is due" query**
   - Why it can't be sliced: `/upcoming` and the cron sender must agree on what's due (DRY)
-  - Files: `server/services/breedingDueService.ts` (new): `getDueByType(farmId, { today, daysAheadByType })` extracted from `breedingEvents.ts:88-180` (`dateRangeQuery`, `latestPerCow`, dry-off status filter); `/upcoming` calls it with current constants
+  - Files: `server/services/breedingDueService.ts` (new): `getDueByType(farmId, { today, daysAheadByType })` extracted from `server/routes/breedingEvents.ts` `GET /upcoming` (~lines 57–150) (`dateRangeQuery`, `latestPerCow`, dry-off status filter); `/upcoming` calls it with current constants
   - Also add `heifer_ready` to `getDueByType` and to `/upcoming` as a new `heifersReady` array (additive, so existing keys are unchanged). `BreedingNotificationsView.vue` gets a matching filter chip + section, and `BreedingHubView` counts it in the badge.
   - Verify: `/upcoming` existing tests unchanged and green; new tests: a heifer at breeding age with no service → listed; after an insemination → gone; a cow (has calved) → never listed; a breed with breeding age 13 is respected
 
@@ -76,19 +85,20 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
       - `push_subscriptions`: id, user_id, farm_id, endpoint TEXT, `endpoint_hash` CHAR(64) (sha256; MySQL can't UNIQUE a TEXT), p256dh, auth, created_at; UNIQUE (user_id, endpoint_hash)
       - `breeding_alert_settings`: farm_id PK, enabled, `types` JSON, `send_times` JSON, `send_days` JSON, updated_at
       - `breeding_alert_mutes`: id, farm_id, animal_id, event_type, muted_by, created_at; UNIQUE (animal_id, event_type)
-      - `push_notifications_sent`: id, farm_id, `scope_key` UNIQUE, sent_at
-    - `server/helpers/pushNotification.ts`: port (VAPID init, `sendPushToUser`, 410/404 cleanup)
-    - `server/routes/push.ts`: `GET /vapid-key`, `POST /subscribe`, `POST /unsubscribe`, `GET /status`, `POST /test` (one test push to the caller), under tenantScope
-    - `client/public/sw-custom.js`: `push` + `notificationclick` handlers
-    - `client/src/composables/usePushNotifications.ts`: port, trimmed (no per-type toggles)
+      - `push_deliveries` (delivery fix): id, farm_id, `scope_key`, subscription_id, status (`sent`/`failed`), attempts, sent_at, shown_at NULL; UNIQUE (scope_key, subscription_id). Replaces the earlier per-type `push_notifications_sent` table: "sent" is now tracked per phone.
+      - `push_subscriptions` also gets `last_seen_at` (updated on every app open)
+    - `server/helpers/pushNotification.ts`: port (VAPID init, `sendPushToUser`, 410/404 cleanup) **plus** send options `{ TTL, urgency: 'high', topic: <type> }` (mycultivar sends none, so web-push's default TTL of 4 weeks applies). `TTL` = seconds until the farm's next midnight. Returns the status per subscription (sent / failed / gone).
+    - `server/routes/push.ts`: `GET /vapid-key`, `POST /subscribe`, `POST /unsubscribe`, `GET /status`, `POST /test` (one test push to the caller), `POST /shown` (`{ delivery_id }` → sets `shown_at`; no permission beyond auth, own deliveries only), under tenantScope
+    - `client/public/sw-custom.js`: **add** `push`, `notificationclick` and `pushsubscriptionchange` listeners only. `push` **always** calls `showNotification` (iOS/Chrome revoke a subscription that receives silent pushes), with `tag` = type and `renotify: true`, then best-effort `fetch('/api/push/shown')` with the payload's `delivery_id` (failure ignored). `pushsubscriptionchange` re-subscribes and posts the new subscription. The file already has `message`, `install`, `activate` and `sync` listeners from the PWA update work (prompt-based updates). Do not port mycultivar's `activate`/`clients.claim` or add `skipWaiting`.
+    - `client/src/composables/usePushNotifications.ts`: port, trimmed (no per-type toggles). On app open, if permission is granted, re-send the current subscription (`/subscribe` is idempotent; refreshes `last_seen_at`, heals a changed endpoint). `support()` returns one of `ok | no-push-api | ios-needs-home-screen | blocked`.
     - `ProfileView.vue`: "Breeding alerts on this device" card (enable, status, test button, iOS "Add to Home Screen first" hint, blocked-permission hint)
     - `server/routes/farms.ts` hard-delete: include new tables
-    - tests: subscribe idempotent, unsubscribe, tenant isolation, worker without `can_log_breeding` → 403
-  - Verify: Android Chrome → enable → "Send test" → notification arrives → tap opens app
+    - tests: subscribe idempotent, unsubscribe, tenant isolation, worker without `can_log_breeding` → 403; send options carry `TTL` ≤ seconds to farm midnight + `urgency: 'high'`; `/shown` sets `shown_at` only for the caller's own delivery; SW `push` handler (vitest, mocked `self.registration`) always shows a notification, even for a malformed payload
+  - Verify: unit tests green. (Real-phone check deferred: user chose Docker-only testing on 2026-12-16; Slice 5 covers delivery end to end.)
 
 - [ ] **Slice 2: Admin breeding alert settings**
   - Files:
-    - `server/routes/breedingAlerts.ts`: `GET /api/breeding-alerts/settings` (`can_log_breeding`), `PUT` (admin; Joi: days_ahead 0–30, times `HH:MM`, 1–4 times, days 1–7); defaults returned when no row exists
+    - `server/routes/breedingAlerts.ts` (new, mounted under tenantScope like the others): `GET /api/breeding-alerts/settings` (`can_log_breeding`), `PUT` (admin; Joi: days_ahead 0–30, times `HH:MM`, 1–4 times, days 1–7); defaults returned when no row exists
     - `admin/SettingsView.vue`: "Breeding alerts" section with master toggle, per-type toggle + days-ahead input, send times (add/remove), day chips
     - i18n (en + af)
   - Verify: PUT persists; invalid time → 400; worker PUT → 403; a new farm gets defaults
@@ -97,14 +107,15 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - Files:
     - `server/cron/breedingAlerts.js`: entry like `retention.js` (own knex instance, `NODE_ENV=production`, `--dry-run`)
     - `server/services/breedingAlertSender.ts`. For each active farm with enabled settings + breeding flag:
-      1. farm-local time
-      2. a send time falls within `(now-15m, now]` and today is a send day
+      1. farm-local time and **farm-local date** (`Africa/Johannesburg`; `getDueByType` gets this date as `today`)
+      2. a send time falls within `(now-60m, now]` (catch-up window, see Delivery rules) and today is a send day
       3. per enabled type → `getDueByType`, minus muted (animal, type), minus deleted animals
-      4. claim `scope_key = farmId:date:HH:MM:type` in `push_notifications_sent` (insert first; a unique violation means skip)
-      5. build payload in each user's `language` (small en/af server string map)
-      6. send to recipient subscriptions
-    - `server/cron/retention.js`: trim `push_notifications_sent` > 30 days
-    - tests with fixed clock: window hit/miss, dedup on overlapping runs, muted excluded, empty type sends nothing, ≤3 tags + "+N", Afrikaans payload, flag off → nothing
+      4. `scope_key = farmId:date:HH:MM:type`; per recipient subscription, skip if `push_deliveries` already has it with status `sent`; otherwise insert/claim the row (unique violation from an overlapping run = skip), send, then set `sent` or `failed` (+`attempts`). `failed` rows are retried by later runs inside the window.
+      5. build payload in each user's `language` (small en/af server string map); payload carries `delivery_id`, `type`, `url`
+      6. send to recipient subscriptions with the Delivery send options
+    - `server/cron/retention.js`: trim `push_deliveries` > 30 days
+    - `server/cron/breedingAlerts.js` accepts `--now=<ISO>` **only** when `ALLOW_FAKE_NOW=1` is set (Docker test clock; production ignores it)
+    - tests with fixed clock: window hit/miss, dedup on overlapping runs, muted excluded, empty type sends nothing, ≤3 tags + "+N", Afrikaans payload, flag off → nothing; late run at 06:40 still sends the 06:00 alert, a run at 07:01 doesn't; a failed send is retried once and then marked sent; due list at 00:30 SAST (22:30 UTC the day before) uses the SAST date
   - Verify: `--dry-run` on dev prints planned pushes per farm/type
 
 - [ ] **Slice 4: Per-cow mute (online + offline) + cycle reset + 🔕 in list**
@@ -114,16 +125,38 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
       - `GET /api/breeding-alerts/mutes?animal_id=`
       - `POST /mutes` `{ id, animal_id, event_type }` (idempotent upsert)
       - `DELETE /mutes/:id` (`can_log_breeding`)
-    - `server/services/writes/breedingAlertMutes.ts` (new write service, same shape as the others: `entityType`, `table`, `readPermission: 'can_log_breeding'`, `create`/`update`/`remove`) registered in `server/services/writes/index.ts` `SYNC_ENTITIES` — that alone wires REST, `/sync/push` and `/sync/pull`. Hard deletes (unmute + cycle reset) call `recordTombstone()`.
+    - `server/services/writes/breedingAlertMutes.ts` (new write service, same shape as the others: `entityType`, `table`, `readPermission: 'can_log_breeding'`, `create`/`update`/`remove`) registered in `server/services/writes/index.ts` `SYNC_ENTITIES`, which alone wires REST, `/sync/push` and `/sync/pull`. Hard deletes (unmute + cycle reset) call `recordTombstone()` from `writes/tombstones.ts`. Add `breeding_alert_mutes` to `DOMAIN_TABLES` in `server/tests/architecture.test.ts`. The route handlers call the service via `withWrite`.
     - migration 044: `breeding_alert_mutes` also gets `updated_at` (needed for incremental pull / LWW)
     - `client/src/db/indexedDB.ts`: `breedingAlertMutes: 'id, animal_id, event_type, updated_at'` (new schema version)
-    - `client/src/stores/breedingAlerts.ts` (new, pattern: `stores/breedTypes.js`): `mute()` / `unmute()` write Dexie first, then API, then fall back to `enqueue('breedingAlertMutes', …)` when offline
+    - `client/src/stores/breedingAlerts.ts` (new, pattern: `stores/breedTypes.ts`): `mute()` / `unmute()` via `offlineCrud` (add `'breedingAlertMutes'` to its `entityType` union) or `writeThrough`. **Never call `enqueue` directly.** Unmute is a real delete (no `deleteDeactivates`).
     - `server/services/writes/breedingEvents.ts` (`applyStatusTransition`, extended in 20B): on cycle-reset events (`calving`, `lambing`, `preg_check_negative`, `abortion`), delete that animal's mutes, using the same tombstone path. The client store mirrors this locally when it logs those events offline, so the 🔕 disappears immediately.
     - `getDueByType` / `/upcoming` response: `muted: boolean` per item; offline, the client computes the same from Dexie
     - `components/molecules/AlertMuteToggles.vue` (new) on `AnimalReproView.vue`: one toggle per type
     - `BreedingNotificationsView.vue`: 🔕 badge on muted rows; preselect filter from `?type=`
     - tests: mute → excluded from sender, still in `/upcoming` with `muted:true`; calving (online + sync) clears mutes **and** an incremental pull returns their tombstones; a heat mute doesn't affect the calving alert; offline mute → queued → synced → sender respects it; two devices muting the same cow+type → one row
   - Verify: phone in airplane mode → mute heat for cow 123 → 🔕 shows → reconnect → next send has no 123 under heats; log her calving on another phone → mute gone on both after sync
+
+- [ ] **Slice 5: Docker end-to-end delivery test** (user, 2026-12-16: "test with docker")
+  - Why: unit tests prove what gets sent; this proves a real push leaves the real server, through real web-push encryption, at the right farm time, on the production engine (MariaDB, server on UTC).
+  - Files:
+    - `docker/push-e2e/docker-compose.yml`:
+      - `db`: `mariadb:11.4`, same `--sql-mode` as `scripts/test-mysql.js`
+      - `app`: `node:24`, repo mounted read-only, `TZ=UTC`, `NODE_ENV=production`, `ALLOW_FAKE_NOW=1`, test VAPID keys; runs migrations then the server
+      - `fakepush`: tiny Node server standing in for Google/Apple/Mozilla push. `POST /push/:id` records headers (`TTL`, `Urgency`, `Topic`, `Authorization` VAPID JWT) and the body, decrypts it with that subscription's private keys (`http_ece`, already a web-push dependency), and can be told to answer 201/500/410 per id. `GET /received` lists what arrived.
+    - `scripts/push-e2e.js`: drives the stack over HTTP. It creates two farms, users (en + af, with and without `can_log_breeding`), animals with heats/calvings due, and subscriptions whose endpoints point at `fakepush` (keys made with node `crypto` ECDH). It runs `node server/cron/breedingAlerts.js --now=…` inside `app` at chosen moments, then checks `fakepush`.
+    - `package.json`: `"test:push-e2e"` (compose up, run, compose down -v; exit code = result)
+  - Cases (each a fresh scenario):
+    1. On time: send time 06:00 SAST. Run at 05:59 → nothing; at 06:00 → one push per due type per phone; again at 06:15 → nothing new.
+    2. Missed run: first run at 06:40 → the 06:00 alert goes; a 07:05 first run → it doesn't (window passed).
+    3. Push service down: `fakepush` answers 500 → status `failed`; next run → sent once (no double).
+    4. Dead phone: 410 → subscription deleted; the other phones of that user still get it.
+    5. Headers: `Urgency: high`; `TTL` ≤ seconds to SAST midnight (06:00 run → ≤ 64 800); VAPID JWT `aud` = fakepush origin.
+    6. Content: decrypted payload title/body in the user's language (en + af), ≤3 tags + "+N more", `url` = `/breed/notifications?type=<type>`, `delivery_id` present.
+    7. Midnight: a calving due "today" checked at 00:30 SAST (22:30 UTC the day before) is treated as today.
+    8. Who gets it: farm B's alerts never reach farm A phones; a user without `can_log_breeding` gets nothing; breeding flag off or master switch off → nothing; muted cow missing from the tag list (after Slice 4).
+    9. Shown receipt: posting `/api/push/shown` with a received `delivery_id` sets `shown_at`; another user's id → 404.
+  - Verify: `npm run test:push-e2e` green twice in a row (deterministic); containers removed afterwards.
+  - Out of scope (deferred by the user 2026-12-16): real phones via a public HTTPS tunnel.
 
 ---
 
@@ -137,9 +170,10 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 ### Risks & Open Questions
 
-- **iOS:** push needs iOS 16.4+ **and** the app added to the Home Screen
+- **iOS:** push needs iOS 16.4+ **and** the app added to the Home Screen (the enable card says so)
+- **Phones without Google services (Huawei) and aggressive battery savers (Tecno, Itel, Xiaomi):** the first can't get web push at all, the second may delay it. The enable card explains; the in-app list stays the full record. Docker can't test this: real phones only.
 - **cPanel cron `*/15`:** standard on cPanel; confirm on install. If it's limited to hourly, send times round to the hour.
-- **Offline mute conflicts:** deterministic ids + LWW on `updated_at`; mute-vs-unmute on two offline phones resolves to the latest change
+- **Offline mute conflicts:** deterministic ids make two offline mutes of the same cow+type converge on one row (creates are idempotent by id). Mute-vs-unmute across two offline phones follows the 19.5 sync rules: a create re-sent after a delete gets `code: DELETED` and lands in the phone's conflict list (SyncPanel). Accept that, and add a test that documents it.
 - **`web-push`** is a new production dependency, but it's the same version already running in mycultivar
 
 ---
@@ -165,4 +199,8 @@ _None yet._
 > - Notes / open questions: …
 > ```
 
-_No sessions yet._
+### 2026-12-16 — plan update (no code) — DONE
+
+- Done: added the Delivery rules (TTL to farm midnight, urgency high, 60-min catch-up, per-phone delivery + retry, farm-local date, shown receipts, support check), folded them into Slices 1 and 3, and added Slice 5 (Docker end-to-end delivery test). Real-phone testing deferred by the user.
+- Found while checking: mycultivar's `sendPush` passes no TTL/urgency (web-push default TTL = 4 weeks); 20B/20C/20E are on main, so the old blocker is gone; migration 044 is free.
+- Next: fresh-eyes plan check against the code, then build Foundation → Slice 5 on `phase-20d`.

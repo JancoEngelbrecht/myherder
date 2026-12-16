@@ -1,7 +1,7 @@
 # Phase 20G: Delete milk records + no more 0 L records
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN REVIEW — planned 2026-12-16 (user request, decisions below)
+> Status: DONE (deployed 2026-12-16) — planned 2026-12-16 (user request, decisions below)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
 > **Build after 20F is merged** (same files: milk store, MilkEntryCard, MilkRecordCard, MilkHistoryView). No migration.
 
@@ -11,10 +11,10 @@
 
 | Field         | Value                                            |
 | ------------- | ------------------------------------------------ |
-| Status        | IN REVIEW                                        |
-| Current slice | — (all slices done; `/code-review` next)         |
+| Status        | DONE (deployed 2026-12-16)                       |
+| Current slice | —                                                |
 | Branch        | `phase-20g`                                      |
-| Last commit   | `bb2fa849` (S4)                                  |
+| Last commit   | `c0a31296` (merged + deployed)                   |
 | Last updated  | 2026-12-16                                       |
 | Blockers      | — (20F merged + deployed 2026-12-16, `c333543b`) |
 
@@ -128,9 +128,10 @@ Agreed with the user (2026-12-16):
 - [x] Full `npm test` (1055), `cd client && npm run test:run` (1173), `npm run lint`, `npm --prefix client run typecheck` green (after S1–S5)
 - [x] `npm run test:mysql` — 41/41 files on MariaDB 11.4 (TZ=UTC), after S1–S5
 - [x] CLAUDE.md: `DELETE /api/milk-records/:id` = owner or admin (per Q1); an empty litres box removes the record; `PUT` with only `sample_number` = anyone with `can_record_milk`
-- [ ] Rebuild `client/dist`, push, deploy
-- [ ] Tell the farm team: an empty report now says "No records in this period."
-- [ ] Tell the farm team: clear the box to remove a wrong entry; the bin on Milk Records deletes old ones. Then delete the 0.0 L record of cow 1119 (15/12, Aand) from the app.
+- [x] Rebuild `client/dist`, push, deploy — `c0a31296`, deploy run green, live bundle checked
+- [ ] (user) Tell the farm team: an empty report now says "No records in this period."
+- [ ] (user) Tell the farm team: clear the box to remove a wrong entry; the bin on Milk Records deletes old ones.
+- [x] 0.0 L record of cow 1119 (ANGORA, 15/12 Aand 16:45, by Kirslee Job) deleted on prod through `writes/milkRecords.remove` as admin Janco: tombstone + audit written. It was the only 0 L record on prod.
 
 ## Out of scope
 
