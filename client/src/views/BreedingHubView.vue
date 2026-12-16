@@ -80,13 +80,17 @@ import { useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
-import { useAnimalsStore } from '../stores/animals'
+import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useBreedTypesStore } from '../stores/breedTypes'
+import { useSpeciesStore } from '../stores/species'
 import { resolveError } from '../utils/apiError'
 
 const { t } = useI18n()
 const router = useRouter()
 const breedingStore = useBreedingEventsStore()
 const animalsStore = useAnimalsStore()
+const breedTypesStore = useBreedTypesStore()
+const speciesStore = useSpeciesStore()
 
 function goTo(path) {
   router.push(path)
@@ -97,12 +101,15 @@ const pregnantCount = computed(
   () => animalsStore.animals.filter((c) => c.sex !== 'male' && c.status === 'pregnant').length
 )
 
+// Ready to breed: heifers, cows and ewes that are not pregnant, sold or dead (calves/lambs excluded).
+const BREEDABLE_PHASES = new Set(['heifer', 'cow', 'ewe'])
 const openCount = computed(
   () =>
-    animalsStore.animals.filter(
-      (c) =>
-        c.sex !== 'male' && c.status !== 'pregnant' && c.status !== 'sold' && c.status !== 'dead'
-    ).length
+    animalsStore.animals.filter((c) => {
+      if (c.sex === 'male' || ['pregnant', 'sold', 'dead'].includes(c.status)) return false
+      const bt = c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null
+      return BREEDABLE_PHASES.has(computeLifePhase(c, bt, speciesStore.lifePhasesFor(c)))
+    }).length
 )
 
 const dueSoonCount = computed(() => breedingStore.upcoming.calvings.length)
@@ -139,7 +146,9 @@ const latestEventLabel = computed(() => {
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 onMounted(async () => {
-  if (animalsStore.animals.length === 0) await animalsStore.fetchAll()
+  // Always load the whole herd: the Animals list leaves only one page (20) in the store.
+  if (!breedTypesStore.hasData) breedTypesStore.fetchActive().catch(() => {})
+  await animalsStore.fetchAll()
   const [eventsData] = await Promise.all([
     breedingStore.fetchAll({ limit: 1 }),
     breedingStore.fetchUpcoming(),

@@ -127,6 +127,29 @@ describe('BreedingHubView', () => {
     expect(nums[1].text()).toBe('1') // open (female, non-pregnant, non-sold, non-dead — male excluded)
   })
 
+  it('ready-to-breed count leaves out calves', async () => {
+    breedingStore.loading = false
+    const twoMonthsAgo = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+    animalsStore.animals = [
+      { id: '1', sex: 'female', status: 'active', life_phase_override: 'cow' },
+      { id: '2', sex: 'female', status: 'active', life_phase_override: 'heifer' },
+      { id: '3', sex: 'female', status: 'active', life_phase_override: 'calf' },
+      { id: '4', sex: 'female', status: 'active', dob: twoMonthsAgo },
+    ]
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.findAll('.stat-num')[1].text()).toBe('2')
+  })
+
+  it('loads the whole herd even when the store already holds one page of animals', async () => {
+    animalsStore.animals = [{ id: '1', sex: 'female', status: 'active' }]
+    createWrapper()
+    await flushPromises()
+
+    expect(animalsStore.fetchAll).toHaveBeenCalledWith()
+  })
+
   it('renders notifications card with count badge', async () => {
     breedingStore.loading = false
     breedingStore.upcoming.heats = [{ id: 'h1' }]
