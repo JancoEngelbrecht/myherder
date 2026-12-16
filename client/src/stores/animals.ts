@@ -10,9 +10,14 @@ import { extractApiError } from '../utils/apiError'
 // computeLifePhase lives in utils/lifePhase.ts (shared with the server parity test)
 export { computeLifePhase } from '../utils/lifePhase'
 
+// Phases set by hand (or by a breeding event) that mean "old enough to breed"
+const BREEDING_AGE_PHASES = ['heifer', 'cow', 'ewe']
+
 /**
  * Compute whether an animal is ready to breed.
- * Male, pregnant, sold or dead → false. Based on age (heifer) or days since last calving (cow).
+ * Male, pregnant, sold or dead → false.
+ * Calving logged → ready once past the voluntary waiting period (no dob needed).
+ * No calving → ready if her phase is set to heifer/cow/ewe, else if old enough by dob.
  */
 export function computeIsReadyToBreed(
   animal: any,
@@ -21,22 +26,20 @@ export function computeIsReadyToBreed(
 ): boolean {
   if (animal.sex === 'male') return false
   if (['pregnant', 'sold', 'dead'].includes(animal.status)) return false
+
+  if (lastCalvingDate) {
+    const vwd = breedType?.voluntary_waiting_days ?? 45
+    const daysSinceCalving =
+      (Date.now() - new Date(lastCalvingDate).getTime()) / (1000 * 60 * 60 * 24)
+    return daysSinceCalving >= vwd
+  }
+
+  if (BREEDING_AGE_PHASES.includes(animal.life_phase_override)) return true
   if (!animal.dob) return false
 
   const heiferMin = breedType?.heifer_min_months ?? 15
-  const vwd = breedType?.voluntary_waiting_days ?? 45
-
-  const ageMs = Date.now() - new Date(animal.dob).getTime()
-  const ageMonths = ageMs / (1000 * 60 * 60 * 24 * 30.44)
-
-  if (!lastCalvingDate) {
-    // Heifer: ready if old enough
-    return ageMonths >= heiferMin
-  }
-  // Animal with calving history: ready if past voluntary waiting period
-  const daysSinceCalving =
-    (Date.now() - new Date(lastCalvingDate).getTime()) / (1000 * 60 * 60 * 24)
-  return daysSinceCalving >= vwd
+  const ageMonths = (Date.now() - new Date(animal.dob).getTime()) / (1000 * 60 * 60 * 24 * 30.44)
+  return ageMonths >= heiferMin
 }
 
 export const useAnimalsStore = defineStore('animals', () => {

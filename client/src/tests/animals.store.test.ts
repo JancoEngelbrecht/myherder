@@ -509,8 +509,47 @@ describe('computeIsReadyToBreed', () => {
     )
   })
 
-  it('returns false when no dob', () => {
+  it('returns false when no dob, no calving and no phase set', () => {
     expect(computeIsReadyToBreed({ sex: 'female', status: 'active' })).toBe(false)
+  })
+
+  it('no dob: judged by days since calving when a calving is logged', () => {
+    const day = 24 * 60 * 60 * 1000
+    const old = new Date(Date.now() - 60 * day).toISOString()
+    const recent = new Date(Date.now() - 20 * day).toISOString()
+    expect(computeIsReadyToBreed({ sex: 'female', status: 'active' }, null, old)).toBe(true)
+    expect(computeIsReadyToBreed({ sex: 'female', status: 'active' }, null, recent)).toBe(false)
+  })
+
+  it('no calving: phase set to cow/heifer/ewe counts as breeding age, with or without dob', () => {
+    for (const phase of ['cow', 'heifer', 'ewe']) {
+      expect(
+        computeIsReadyToBreed({ sex: 'female', status: 'active', life_phase_override: phase })
+      ).toBe(true)
+    }
+    const youngDob = new Date(Date.now() - 300 * 24 * 60 * 60 * 1000).toISOString()
+    expect(
+      computeIsReadyToBreed({
+        sex: 'female',
+        status: 'active',
+        dob: youngDob,
+        life_phase_override: 'cow',
+      })
+    ).toBe(true)
+    expect(
+      computeIsReadyToBreed({ sex: 'female', status: 'active', life_phase_override: 'calf' })
+    ).toBe(false)
+  })
+
+  it('a phase set by hand does not skip the waiting period after calving', () => {
+    const recent = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString()
+    expect(
+      computeIsReadyToBreed(
+        { sex: 'female', status: 'active', life_phase_override: 'cow' },
+        null,
+        recent
+      )
+    ).toBe(false)
   })
 
   it('returns true for heifer old enough', () => {
