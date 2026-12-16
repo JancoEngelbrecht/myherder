@@ -335,6 +335,91 @@ describe('useMilkRecordsStore', () => {
       expect(store.getStatus('cow-1')).toBe('error')
     })
 
+    it('after a 409, edits go to the existing record instead of re-creating', async () => {
+      const serverRow = { ...RECORD, id: 'server-rec', litres: 9, recorded_by: 'u-2' }
+      api.get.mockImplementation(async (url: string) =>
+        url === '/milk-records/server-rec' ? { data: serverRow } : { data: [] }
+      )
+      api.post.mockRejectedValue(
+        Object.assign(new Error('Conflict'), {
+          response: { status: 409, data: { id: 'server-rec', recorded_by_name: 'Sipho' } },
+        })
+      )
+      api.put.mockResolvedValue({ data: { ...serverRow, litres: 11 } })
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { litres: 12.5 }, { session: 'morning', date: '2026-02-22' })
+      await vi.runAllTimersAsync()
+
+      expect(store.getStatus('cow-1')).toBe('error')
+      expect(store.getRecord('cow-1')).toMatchObject({ id: 'server-rec', litres: 9 })
+
+      store.autoSave('cow-1', { sampleNumber: 'b7' }, { session: 'morning', date: '2026-02-22' })
+      await vi.runAllTimersAsync()
+
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.put).toHaveBeenCalledWith('/milk-records/server-rec', { sample_number: 'B7' })
+      expect(store.getStatus('cow-1')).toBe('saved')
+    })
+
+    it('after a 409, a save typed during the failed create is dropped, not re-sent', async () => {
+      api.get.mockImplementation(async (url: string) =>
+        url === '/milk-records/server-rec'
+          ? { data: { ...RECORD, id: 'server-rec', litres: 9 } }
+          : { data: [] }
+      )
+      let rejectPost!: (e: unknown) => void
+      api.post.mockReturnValue(new Promise((_, reject) => (rejectPost = reject)))
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { litres: 12 }, { session: 'morning', date: '2026-02-22' })
+      await vi.advanceTimersByTimeAsync(1500) // create in flight
+      store.autoSave('cow-1', { litres: 13 }, { session: 'morning', date: '2026-02-22' })
+      await vi.advanceTimersByTimeAsync(1500) // second save waits behind the create
+
+      rejectPost(
+        Object.assign(new Error('Conflict'), {
+          response: { status: 409, data: { id: 'server-rec' } },
+        })
+      )
+      await vi.runAllTimersAsync()
+
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.put).not.toHaveBeenCalled()
+      expect(store.getRecord('cow-1')).toMatchObject({ id: 'server-rec', litres: 9 })
+    })
+
+    it('a queued update without a cached copy does not invent the milking time', async () => {
+      const { isOfflineError } = await import('../services/syncManager')
+      api.get.mockResolvedValue({ data: [{ ...RECORD, session_time: '05:30' }] })
+      api.put.mockRejectedValue(new Error('Network Error'))
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      vi.mocked(isOfflineError).mockReturnValue(true)
+
+      store.autoSave('cow-1', { litres: 14 }, { session: 'morning', date: '2026-02-22' })
+      // Neither the phone's cache (db.get → undefined) nor the screen still has the row
+      delete store.records['cow-1']
+      await vi.runAllTimersAsync()
+
+      const db = (await import('../db/indexedDB')).default
+      const stored = vi.mocked(db.milkRecords.put).mock.calls.at(-1)?.[0] as Record<string, any>
+      expect(stored).toMatchObject({
+        id: 'rec-1',
+        animal_id: 'cow-1',
+        session: 'morning',
+        recording_date: '2026-02-22',
+        litres: 14,
+      })
+      expect(stored).not.toHaveProperty('session_time')
+      expect(stored).not.toHaveProperty('captured_at')
+    })
+
     it('sets syncStatus to error on unrecoverable failure', async () => {
       api.get.mockResolvedValue({ data: [] })
       api.post.mockRejectedValue(new Error('Server error'))

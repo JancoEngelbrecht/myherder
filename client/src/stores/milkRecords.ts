@@ -70,6 +70,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Per-cow promise chain: saves for one cow run strictly in order, so an edit
   // never overtakes the create of the same record
   const persistChains: Record<string, Promise<void>> = {}
+  // Client ids whose create got a 409 (the cow already had a record): saves still
+  // carrying one were typed against a record that will never exist, so they are dropped
+  const replacedIds = new Set<string>()
 
   const loading = ref(false)
   const error = ref<string | null>(null)
@@ -277,6 +280,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
   async function _write(cowId: string, p: PendingSave) {
     const { recordId, session, date } = p
+    if (replacedIds.has(recordId)) return
     const isUpdate = savedIds.has(recordId)
     const litresFields = {
       litres: Math.round(Number(p.litres) * 100) / 100,
@@ -320,7 +324,11 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
             : (await api.post('/milk-records', createData)).data,
       })
       savedIds.add(recordId)
-      const saved = queued ? { ...(cached || createData), ...body } : result
+      // Queued update without a cached copy: only what is known for sure. createData
+      // would invent session_time/captured_at (= now) for a milking done earlier.
+      const identity = { id: recordId, animal_id: cowId, session, recording_date: date }
+      const base = cached || (isUpdate ? identity : createData)
+      const saved = queued ? { ...base, ...body } : result
       await db.milkRecords.put(saved)
       if (isCurrent()) {
         // Edits typed while this write was in flight are still waiting: keep them on screen
@@ -338,9 +346,52 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = recorder
           ? `Record already exists (recorded by ${recorder})`
           : err.response.data?.error || 'Record already exists'
+        const existingId = err.response.data?.id
+        if (!isUpdate && typeof existingId === 'string' && existingId !== recordId) {
+          await _adoptExisting(cowId, recordId, existingId, isCurrent)
+        }
         return
       }
       error.value = extractApiError(err)
+    }
+  }
+
+  /**
+   * The cow already had a record for this session (409 on create): from now on this
+   * screen edits that record instead of re-sending a create that can only fail again.
+   * Saves typed before the 409 are dropped (they were meant as a new milking), and the
+   * screen shows the server's values.
+   */
+  async function _adoptExisting(
+    cowId: string,
+    clientId: string,
+    existingId: string,
+    isCurrent: () => boolean
+  ) {
+    replacedIds.add(clientId)
+    savedIds.add(existingId)
+    if (pendingData[cowId]?.recordId === clientId) {
+      clearTimeout(debounceTimers[cowId])
+      delete debounceTimers[cowId]
+      delete pendingData[cowId]
+    }
+    // Point the card at the server record right away, so typing during the fetch below
+    // already becomes an edit of it
+    if (isCurrent() && records[cowId]?.id === clientId) {
+      records[cowId] = { ...records[cowId], id: existingId }
+    }
+    try {
+      const { data } = await api.get(`/milk-records/${existingId}`)
+      await cacheServerRows('milkRecords', [data]).catch((e) =>
+        console.warn('[milk] offline cache failed', e)
+      )
+      if (isCurrent() && records[cowId]?.id === existingId) {
+        const waiting = pendingData[cowId]?.recordId === existingId ? pendingData[cowId] : null
+        records[cowId] = waiting ? withPending(data, waiting) : data
+      }
+    } catch (e) {
+      // The id is known, so later edits still go to the right record
+      console.warn('[milk] could not load the existing record', e)
     }
   }
 

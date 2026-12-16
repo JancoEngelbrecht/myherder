@@ -181,3 +181,10 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
   - A sample typed before any litres is a screen-only draft: switching date/session or leaving the screen drops it (the plan's "no record without litres" rule). Options: warn before leaving, or keep drafts per session.
   - A sample-only edit of a milking recorded by someone else gets 403 (PUT is owner-or-admin, as documented). If another worker labels bottles, sample-only edits would need to be allowed for anyone with `can_record_milk`.
 - **Pre-existing, left as is:** after a 409 on create the record keeps its client id, so later edits (now sample edits too) keep failing with 409; clearing the litres box saves 0 L; queued-update fallback copies `createData` (`session_time` = now) into IndexedDB when the cached row is gone.
+
+### 2026-12-16 — pre-existing milk store bugs
+
+- **409 on create fixed:** the store takes over the existing record (`id` from the 409 body, then `GET /milk-records/:id`), shows the server's values, and later edits are `PUT`s to it. Saves typed before the 409 arrived are dropped (`replacedIds`), not re-sent.
+- **Queued update without a cached row fixed:** IndexedDB gets only id/animal/session/date + the changed fields, no invented `session_time`/`captured_at`.
+- **Clearing litres → 0 L:** not changed here; that is Phase 20G ([milk-record-delete.md](milk-record-delete.md), Slices 2–3).
+- 3 regression tests in `milkRecords.store.test.ts` (fail on the old code). Client 1153/1153, lint, prettier, typecheck green.
