@@ -1,7 +1,7 @@
 # Phase 20G: Delete milk records + no more 0 L records
 
 > Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
-> Status: IN PROGRESS — planned 2026-12-16 (user request, decisions below)
+> Status: IN REVIEW — planned 2026-12-16 (user request, decisions below)
 > **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
 > **Build after 20F is merged** (same files: milk store, MilkEntryCard, MilkRecordCard, MilkHistoryView). No migration.
 
@@ -11,10 +11,10 @@
 
 | Field         | Value                                            |
 | ------------- | ------------------------------------------------ |
-| Status        | IN PROGRESS                                      |
-| Current slice | Release checklist                                |
+| Status        | IN REVIEW                                        |
+| Current slice | — (all slices done; `/code-review` next)         |
 | Branch        | `phase-20g`                                      |
-| Last commit   | `9f1eccf1` (S3)                                  |
+| Last commit   | `bb2fa849` (S4)                                  |
 | Last updated  | 2026-12-16                                       |
 | Blockers      | — (20F merged + deployed 2026-12-16, `c333543b`) |
 
@@ -106,7 +106,7 @@ Agreed with the user (2026-12-16):
   - Verify: `cd client && npx vitest run src/tests/MilkEntryCard.test.ts src/tests/MilkRecordingView.test.ts`
   - Commit: `feat(20G-S3): clearing the litres box removes the record instead of saving 0`
 
-- [x] **Slice 4: Delete button on Milk History** (D1a, Q2) — `{S4}`
+- [x] **Slice 4: Delete button on Milk History** (D1a, Q2) — `bb2fa849`
   - `MilkRecordCard.vue`: prop `canDelete` → a small bin icon button (`AppIcon`, aria-label `milkHistory.deleteRecord`) that emits `delete`.
   - `MilkHistoryView.vue`: `canDelete(rec)` per Q2 (`authStore.isAdmin` or `rec.recorded_by === authStore.user.id`). `@delete` opens `ConfirmDialog` with the message `milkHistory.confirmDelete` ("Delete the {litres} L record of {tag} ({session}, {date})? This can't be undone."). On confirm, call the store's `deleteById`, then remove the row from the list, `total--`, and show a toast `milkHistory.deleted`. On error, show a toast with `resolveError(extractApiError(err), t)`.
   - Offline: works (queued); the row also disappears from `getUnsyncedLocal` results.
@@ -115,7 +115,7 @@ Agreed with the user (2026-12-16):
   - Verify: `cd client && npx vitest run src/tests/MilkRecordCard.test.ts src/tests/MilkHistoryView.test.ts`
   - Commit: `feat(20G-S4): delete a milk record from Milk History`
 
-- [x] **Slice 5: Empty report says so** (user, 2026-12-16, 20F follow-up) — `{S5}`
+- [x] **Slice 5: Empty report says so** (user, 2026-12-16, 20F follow-up) — `4f93b811`
   - Seen on prod: the Milk Samples report for a range with no sample numbers showed only "TOTAL 0.00 / 0 samples", which looks broken.
   - `reportService.ts`: when a report has no rows, PDF and Excel show "No records in this period." instead of the summary row (all reports).
   - `production.ts`: "1 sample" (singular), else "N samples".
@@ -125,9 +125,9 @@ Agreed with the user (2026-12-16):
 
 ## Release checklist
 
-- [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green
-- [ ] `npm run test:mysql` (only if Slice 1 changed the server)
-- [ ] CLAUDE.md: `DELETE /api/milk-records/:id` = owner or admin (per Q1); an empty litres box removes the record; `PUT` with only `sample_number` = anyone with `can_record_milk`
+- [x] Full `npm test` (1055), `cd client && npm run test:run` (1173), `npm run lint`, `npm --prefix client run typecheck` green (after S1–S5)
+- [x] `npm run test:mysql` — 41/41 files on MariaDB 11.4 (TZ=UTC), after S1–S5
+- [x] CLAUDE.md: `DELETE /api/milk-records/:id` = owner or admin (per Q1); an empty litres box removes the record; `PUT` with only `sample_number` = anyone with `can_record_milk`
 - [ ] Rebuild `client/dist`, push, deploy
 - [ ] Tell the farm team: an empty report now says "No records in this period."
 - [ ] Tell the farm team: clear the box to remove a wrong entry; the bin on Milk Records deletes old ones. Then delete the 0.0 L record of cow 1119 (15/12, Aand) from the app.
@@ -146,6 +146,7 @@ Agreed with the user (2026-12-16):
 | 2026-12-16 | main | Q1 = owner or admin, Q2 = same                                      |
 | 2026-12-16 | main | 20F merged; sample-only edits by any milk recorder added to Slice 1 |
 | 2026-12-16 | main | Slice 5 (empty report message) added and built, from user request   |
+| 2026-12-16 | 20G  | Slices 1–4 built; release checks green; IN REVIEW                   |
 
 ## Deviations
 
@@ -159,4 +160,12 @@ Agreed with the user (2026-12-16):
 
 ## Handoff log
 
-_(none yet)_
+### 2026-12-16 — build session (Slices 1–4), status IN REVIEW
+
+- **Done:** S1 `efb0f931`, S2 `36c4e134`, S3 `9f1eccf1`, S4 `bb2fa849` on `phase-20g` (S5 `4f93b811` was built by another session on the same branch). Release checks green: backend 1055, client 1173, lint, typecheck, MySQL 41/41. CLAUDE.md milk notes updated (committed with this entry).
+- **Not done (by instruction):** rebuild `client/dist`, push, deploy; tell the farm team; delete the 0.0 L record of cow 1119.
+- **Review hints for `/code-review`:**
+  - Store (`stores/milkRecords.ts`): `removeRecord` runs on the cow's `persistChains` and checks `savedIds` there; `_write` no longer puts a record back on screen when the card shows another id (cleared mid-create). Look at races: clear → retype during the delete; clear while a create gets a 409.
+  - Known edge, left as is: clearing the box while a create is in flight that then gets a 409 (another phone recorded the cow) leaves the other phone's record in place and the card empty until reload. It isn't ours to delete.
+  - Server: sample-only = patch keys exactly `['sample_number']` (D-2).
+- **Deviations:** D-1 … D-7 above.
