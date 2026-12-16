@@ -50,8 +50,14 @@ export function deriveUpcoming(events: any[], animals: any[], now = Date.now()) 
   const replaced = (e: any, alertType: string) => {
     const at = Date.parse(e.event_date)
     const clearedBy = ALERT_CLEARED_BY[alertType]
+    // As the server: a positive check replaces calving/dry-off alerts only with its own dates
+    const needsOwnDate = alertType === 'calving' || alertType === 'dry_off'
     return byAnimal[e.animal_id].some(
-      (o) => o.id !== e.id && clearedBy.includes(o.event_type) && Date.parse(o.event_date) > at
+      (o) =>
+        o.id !== e.id &&
+        clearedBy.includes(o.event_type) &&
+        Date.parse(o.event_date) > at &&
+        !(needsOwnDate && o.event_type === 'preg_check_positive' && !o.expected_calving)
     )
   }
 

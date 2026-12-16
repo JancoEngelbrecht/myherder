@@ -5,7 +5,8 @@
 // expected calving/dry-off. This one-off script finds and fixes those rows.
 //
 // Production (read-only dry run is the default; --apply writes in one transaction):
-//   NODE_ENV=production node dist/scripts/fixBreedingEventTz.js --deployed-at 2026-12-16T08:00:00Z
+//   TZ=UTC NODE_ENV=production node dist/scripts/fixBreedingEventTz.js --deployed-at 2026-12-16T08:00:00Z
+// (the CLI forces TZ=UTC itself: mysql2 reads TIMESTAMPs in the process timezone)
 //   … --farm ANGORA --apply
 // Dev: npx tsx server/scripts/fixBreedingEventTz.ts --deployed-at <ISO>
 //
@@ -19,6 +20,7 @@ const { calcDates, getBreedTimings } = require('../helpers/breedingCalc')
 const { STATUS_TRANSITIONS } = require('../helpers/breedingSchemas')
 
 const AUDIT_TYPE = 'breeding_event'
+const FINAL = ['sold', 'dead']
 const AUTO_DATE_TYPES = ['heat_observed', 'ai_insemination', 'bull_service', 'ram_service']
 const EXPECTED_COLS = [
   'expected_next_heat',
@@ -45,6 +47,8 @@ export interface RowFix {
   shift_minutes: number
   old_expected: Record<string, string | null>
   new_expected: Record<string, string | null>
+  /** Preg check dates taken back from the audit log: check these by eye */
+  restored: boolean
 }
 
 export interface StatusSuspect {
@@ -178,8 +182,11 @@ export async function planFixes(
   const timingsCache: Record<string, any> = {}
   const fixes: RowFix[] = []
   for (const row of rows) {
+    // MySQL audit times have whole seconds: on a tie the create comes first
     const audits = (auditsById[row.id] ?? []).sort(
-      (a, b) => toMs(a.created_at) - toMs(b.created_at)
+      (a, b) =>
+        toMs(a.created_at) - toMs(b.created_at) ||
+        Number(b.action === 'create') - Number(a.action === 'create')
     )
     const shift = computeShiftMinutes(savesFor(row, audits, deployedMs), offsetMinutes)
     const oldMs = toMs(row.event_date)
@@ -188,14 +195,18 @@ export async function planFixes(
     const oldExpected: Record<string, string | null> = {}
     for (const col of EXPECTED_COLS) oldExpected[col] = dateOnly(row[col])
     let newExpected = { ...oldExpected }
+    let restored = false
     // Auto dates only move with the time (breed timings may have changed since)
     if (shift && AUTO_DATE_TYPES.includes(row.event_type)) {
       const key = `${row.farm_id}:${row.breed_type_id ?? ''}`
       timingsCache[key] ??= await getBreedTimings(row.breed_type_id, row.farm_id, knex)
       newExpected = calcDates(row.event_type, newDate, timingsCache[key])
     } else if (row.event_type === 'preg_check_positive' && !oldExpected.expected_calving) {
-      const restored = lastPregCheckDates(audits)
-      if (restored) newExpected = { ...newExpected, ...restored }
+      const fromAudit = lastPregCheckDates(audits)
+      if (fromAudit) {
+        newExpected = { ...newExpected, ...fromAudit }
+        restored = true
+      }
     }
 
     const expectedChanged = EXPECTED_COLS.some((c) => newExpected[c] !== oldExpected[c])
@@ -211,6 +222,7 @@ export async function planFixes(
       shift_minutes: shift,
       old_expected: oldExpected,
       new_expected: newExpected,
+      restored,
     })
   }
 
@@ -251,31 +263,36 @@ async function findStatusSuspects(
       .where('created_at', '>=', since)
       .select('animal_id', 'event_type', 'created_at')
 
-    // The animal's last status set by hand (animal audit)
-    const lastStatus: Record<string, { status: string; atMs: number; at: unknown }> = {}
+    // The animal's status just before each status-changing event, from the animal
+    // audits written before it. Breeding side effects (`_breeding_event`, 20E) are
+    // not a status set by hand. Every animal edit audits the whole row, so later
+    // edits must not hide an earlier revival: judge each event by what came before.
+    const manual: Record<string, { status: string; atMs: number }[]> = {}
     for (const entry of audits) {
-      const status = parseJson(entry.new_values).status
-      const atMs = toMs(entry.created_at)
-      if (!status) continue
-      if (!lastStatus[entry.entity_id] || atMs >= lastStatus[entry.entity_id].atMs) {
-        lastStatus[entry.entity_id] = { status, atMs, at: entry.created_at }
-      }
+      const values = parseJson(entry.new_values)
+      if (!values.status || values._breeding_event) continue
+      ;(manual[entry.entity_id] ??= []).push({
+        status: values.status,
+        atMs: toMs(entry.created_at),
+      })
     }
-    for (const ev of events) {
-      const last = lastStatus[ev.animal_id]
-      if (!last || !['sold', 'dead'].includes(last.status)) continue
-      if (toMs(ev.created_at) < last.atMs) continue
+    for (const ev of events.sort((a, b) => toMs(a.created_at) - toMs(b.created_at))) {
       if (suspects.some((s) => s.animal_id === ev.animal_id)) continue
+      const evMs = toMs(ev.created_at)
+      const before = (manual[ev.animal_id] ?? [])
+        .filter((m) => m.atMs <= evMs)
+        .sort((a, b) => b.atMs - a.atMs)[0]
+      if (!before || !FINAL.includes(before.status)) continue
       const animal = byId[ev.animal_id]
       suspects.push({
         farm_code: animal.farm_code,
         animal_id: animal.id,
         tag_number: animal.tag_number,
         status: animal.status,
-        was: last.status,
-        set_at: new Date(last.atMs).toISOString(),
+        was: before.status,
+        set_at: new Date(before.atMs).toISOString(),
         event_type: ev.event_type,
-        event_created_at: new Date(toMs(ev.created_at)).toISOString(),
+        event_created_at: new Date(evMs).toISOString(),
       })
     }
   }
@@ -333,7 +350,9 @@ function printReport(fixes: RowFix[], suspects: StatusSuspect[]) {
     console.log(
       `  ${f.farm_code} ${f.tag_number} ${f.event_type}: ${short(f.old_event_date)}Z → ${short(
         f.new_event_date
-      )}Z (−${f.shift_minutes / 60}h)${changed ? ` | ${changed}` : ''}`
+      )}Z (−${f.shift_minutes / 60}h)${changed ? ` | ${changed}` : ''}${
+        f.restored ? ' [restored from audit: check]' : ''
+      }`
     )
   }
   console.log(`\nAnimals a breeding event brought back from sold/dead: ${suspects.length}`)
@@ -353,6 +372,8 @@ async function main() {
     console.error('       [--offset-minutes 120] [--apply]   (dry run by default)')
     process.exit(1)
   }
+  // mysql2 turns TIMESTAMPs into Dates in the process timezone: read them as UTC
+  process.env.TZ = 'UTC'
   const db = require('../config/database')
   try {
     const opts: FixOptions = {

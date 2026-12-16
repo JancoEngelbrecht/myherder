@@ -351,3 +351,25 @@ describe.each(['rest', 'push'])('positive check takes the service before it (%s)
     expect(check.expected_calving).toBeNull()
   })
 })
+
+describe.each(['rest', 'push'])('positive check ignores an earlier cycle (%s)', (via) => {
+  it('a service before the last calving is not used', async () => {
+    const animalId = await createAnimal()
+    await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'ai_insemination',
+      event_date: '2025-01-10T08:00:00.000Z',
+    })
+    await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'calving',
+      event_date: '2025-10-18T08:00:00.000Z',
+    })
+    const check = await logEvent(via, {
+      animal_id: animalId,
+      event_type: 'preg_check_positive',
+      event_date: '2026-03-01T08:00:00.000Z',
+    })
+    expect(check.expected_calving).toBeNull()
+  })
+})

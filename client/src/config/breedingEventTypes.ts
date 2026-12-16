@@ -49,6 +49,28 @@ export const ALERT_CLEARED_BY: Readonly<Record<string, readonly string[]>> = {
   dry_off: [...CYCLE_EVENTS, 'dry_off'],
 }
 
+/**
+ * Events that end a pregnancy (or show there is none); a service or expected
+ * calving from before the latest of these belongs to an earlier cycle. Mirrors
+ * PREGNANCY_END_EVENTS in server/helpers/breedingSchemas.ts (clientParity test).
+ */
+export const PREGNANCY_END_EVENTS: readonly string[] = [
+  'calving',
+  'lambing',
+  'abortion',
+  'preg_check_negative',
+]
+
+/** Instant of the animal's latest pregnancy-ending event (on or before `beforeMs`), or -Infinity. */
+export function lastPregnancyEndMs(events: any[], beforeMs = Infinity): number {
+  let last = -Infinity
+  for (const e of events) {
+    const ms = Date.parse(e.event_date)
+    if (PREGNANCY_END_EVENTS.includes(e.event_type) && ms <= beforeMs && ms > last) last = ms
+  }
+  return last
+}
+
 export const BREEDING_EVENT_TYPES = [
   { code: 'heat_observed', emoji: '🔥', icon: 'flame', sort: 0, species: null },
   { code: 'ai_insemination', emoji: '🧬', icon: 'syringe', sort: 1, species: null },

@@ -258,7 +258,11 @@ import { formatDate, toLocalDateTimeInput } from '../utils/format'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
-import { getEventType, getEventTypesForSpecies } from '../config/breedingEventTypes'
+import {
+  getEventType,
+  getEventTypesForSpecies,
+  lastPregnancyEndMs,
+} from '../config/breedingEventTypes'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useAnimalsStore } from '../stores/animals'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
@@ -364,17 +368,20 @@ watch(
 )
 
 // The cow's latest insemination on or before the check date (a backfilled check
-// must not take a later service), compared as instants
+// must not take a later service) in the current cycle, compared as instants
 function findLatestInsemCalving(beforeDate: string) {
   const before = Date.parse(beforeDate)
   if (Number.isNaN(before)) return null
+  // Not from an earlier cycle: after the latest calving/abortion/negative check (as the server)
+  const cycleStart = lastPregnancyEndMs(cowEvents.value, before)
   return (
     cowEvents.value
       .filter(
         (e) =>
           ['ai_insemination', 'bull_service', 'ram_service'].includes(e.event_type) &&
           e.expected_calving &&
-          Date.parse(e.event_date) <= before
+          Date.parse(e.event_date) <= before &&
+          Date.parse(e.event_date) > cycleStart
       )
       .sort((a, b) => Date.parse(b.event_date) - Date.parse(a.event_date))[0] ?? null
   )

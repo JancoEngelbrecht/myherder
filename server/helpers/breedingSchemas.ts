@@ -54,12 +54,25 @@ const CYCLE_EVENTS = [
   'lambing',
   'abortion',
 ]
+// A positive check clears the calving/dry-off alerts only when it carries its own
+// expected_calving (backfilled newest-first, a check may have none): see
+// whereNotReplaced (routes/breedingEvents.ts) and deriveUpcoming (client store).
 export const ALERT_CLEARED_BY: Readonly<Record<string, readonly string[]>> = {
   heat: [...VALID_EVENT_TYPES],
   preg_check: ['heat_observed', ...CYCLE_EVENTS],
   calving: CYCLE_EVENTS,
   dry_off: [...CYCLE_EVENTS, 'dry_off'],
 }
+
+// Events that end a pregnancy (or show there is none): a service or expected
+// calving from before the latest of these belongs to an earlier cycle.
+// Mirrored in client/src/config/breedingEventTypes.ts (clientParity test).
+export const PREGNANCY_END_EVENTS: readonly string[] = [
+  'calving',
+  'lambing',
+  'abortion',
+  'preg_check_negative',
+]
 
 // Birth event types that produce offspring
 export const BIRTH_EVENT_TYPES = ['calving', 'lambing'] as const
@@ -148,6 +161,7 @@ module.exports = {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
   ALERT_CLEARED_BY,
+  PREGNANCY_END_EVENTS,
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
   SERVICE_EVENT_TYPES,

@@ -228,6 +228,12 @@ describe('breeding status transitions: client copy matches server', () => {
     }
   })
 
+  it('ends a pregnancy with the same events', () => {
+    const { PREGNANCY_END_EVENTS: server } = require('../helpers/breedingSchemas')
+    const { PREGNANCY_END_EVENTS: client } = require('../../client/src/config/breedingEventTypes')
+    expect([...client].sort()).toEqual([...server].sort())
+  })
+
   it('uses the same events that make a calf a heifer', () => {
     const { HEIFER_EVENTS: server } = require('../helpers/breedingSchemas')
     const { HEIFER_EVENTS: client } = require('../../client/src/config/breedingEventTypes')

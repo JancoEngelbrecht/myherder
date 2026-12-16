@@ -159,6 +159,7 @@ import { useBreedTypesStore } from '../stores/breedTypes'
 import { useToast } from '../composables/useToast'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { formatDate } from '../utils/format'
+import { lastPregnancyEndMs } from '../config/breedingEventTypes'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -184,10 +185,15 @@ const latestEvent = computed(() => [...animalEvents.value].sort(byDateDesc)[0] ?
 
 // The current pregnancy's dates: the newest event that has an expected calving
 // (insemination or positive check), not the newest event overall (a later heat
-// or calving has none)
-const pregnancyEvent = computed(
-  () => [...animalEvents.value].sort(byDateDesc).find((ev) => ev.expected_calving) ?? null
-)
+// or calving has none), and only if no calving/abortion/negative check came after it
+const pregnancyEvent = computed(() => {
+  const cycleStart = lastPregnancyEndMs(animalEvents.value)
+  return (
+    [...animalEvents.value]
+      .sort(byDateDesc)
+      .find((ev) => ev.expected_calving && Date.parse(ev.event_date) > cycleStart) ?? null
+  )
+})
 
 const hasKeyDates = computed(() => {
   const ev = latestEvent.value
@@ -280,7 +286,8 @@ async function doDelete() {
 onMounted(async () => {
   loading.value = true
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive().catch(() => {})
-  if (animalsStore.animals.length === 0) await animalsStore.fetchAll()
+  // The store may hold only one page of the Animals list — load the herd if she isn't in it.
+  if (!animalsStore.animals.some((a) => a.id === animalId.value)) await animalsStore.fetchAll()
   animalEvents.value = await breedingStore.fetchForCow(animalId.value)
   loading.value = false
 })

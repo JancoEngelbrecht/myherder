@@ -324,6 +324,20 @@ describe('useBreedingEventsStore', () => {
       expect(alertsFor(result, 'gone')).toEqual([])
     })
 
+    it('a later positive check without its own date does not wipe the calving alert', () => {
+      const events = [
+        ev('i', 'a', 'ai_insemination', -270, {
+          expected_calving: dateIn(10),
+          expected_dry_off: dateIn(-3),
+        }),
+        ev('c', 'a', 'preg_check_positive', -200),
+      ]
+      expect(alertsFor(deriveUpcoming(events, [cow('a', 'pregnant')], NOW), 'a')).toEqual([
+        'calvings:i',
+        'overdue-dry_off:i',
+      ])
+    })
+
     it('fetchUpcoming falls back to it when the request fails', async () => {
       api.get.mockRejectedValue(new Error('Network'))
       ;(db.breedingEvents.toArray as any).mockResolvedValueOnce([

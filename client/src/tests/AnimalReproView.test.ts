@@ -264,6 +264,32 @@ describe('AnimalReproView', () => {
       expect(wrapper.find('.banner-sub').exists()).toBe(true)
     })
 
+    it('no gestation card from an earlier cycle (calving after the service)', async () => {
+      const wrapper = await mountWith([
+        {
+          id: 'i1',
+          animal_id: 'animal-1',
+          event_type: 'ai_insemination',
+          event_date: '2025-01-10T08:00:00.000Z',
+          expected_calving: '2025-10-20',
+        },
+        {
+          id: 'k1',
+          animal_id: 'animal-1',
+          event_type: 'calving',
+          event_date: '2025-10-18T08:00:00.000Z',
+        },
+        {
+          id: 'p1',
+          animal_id: 'animal-1',
+          event_type: 'preg_check_positive',
+          event_date: '2026-03-01T08:00:00.000Z',
+        },
+      ])
+      expect(wrapper.find('.gestation-card').exists()).toBe(false)
+      expect(wrapper.find('.banner-sub').exists()).toBe(false)
+    })
+
     it('no days-to-calving once the cow is no longer pregnant', async () => {
       const wrapper = await mountWith(MOCK_EVENTS, { ...MOCK_ANIMAL, status: 'active' })
       expect(wrapper.find('.banner-sub').exists()).toBe(false)

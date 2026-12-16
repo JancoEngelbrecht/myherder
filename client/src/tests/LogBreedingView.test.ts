@@ -387,6 +387,22 @@ describe('LogBreedingView', () => {
       expect(wrapper.html()).not.toContain('breeding.form.expectedCalvingHint')
     })
 
+    it('ignores a service from before the last calving (earlier cycle)', async () => {
+      const wrapper = await pregCheckFor(
+        [
+          insem('i1', '2025-01-10T08:00:00.000Z', '2025-10-20'),
+          {
+            id: 'k1',
+            animal_id: 'cow-abc',
+            event_type: 'calving',
+            event_date: '2025-10-18T08:00:00.000Z',
+          },
+        ],
+        '2026-03-01T08:00'
+      )
+      expect((wrapper.vm as any).form.expected_calving).toBe('')
+    })
+
     it('follows a change of the check date, but keeps a date typed by hand', async () => {
       const wrapper = await pregCheckFor([
         insem('i1', '2026-01-15T08:00:00.000Z', '2026-10-25'),

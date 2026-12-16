@@ -67,6 +67,14 @@ function whereNotReplaced(q, alertType) {
       .whereRaw('later.animal_id = be.animal_id')
       .whereRaw('later.event_date > be.event_date')
       .whereIn('later.event_type', ALERT_CLEARED_BY[alertType])
+    // A positive check replaces calving/dry-off alerts only with its own dates
+    if (alertType === 'calving' || alertType === 'dry_off') {
+      this.where((w) =>
+        w
+          .whereNot('later.event_type', 'preg_check_positive')
+          .orWhereNotNull('later.expected_calving')
+      )
+    }
   })
 }
 

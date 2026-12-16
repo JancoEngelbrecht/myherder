@@ -10,14 +10,14 @@
 
 > Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
 
-| Field         | Value             |
-| ------------- | ----------------- |
-| Status        | IN PROGRESS       |
-| Current slice | Slice 1           |
-| Branch        | `phase-20e`       |
-| Last commit   | —                 |
-| Last updated  | 2026-12-15        |
-| Blockers      | none (20C merged) |
+| Field         | Value                                        |
+| ------------- | -------------------------------------------- |
+| Status        | IN PROGRESS                                  |
+| Current slice | Review round 2                               |
+| Branch        | `phase-20e`                                  |
+| Last commit   | review round 1 fixes (after `e8efe13`)       |
+| Last updated  | 2026-12-16                                   |
+| Blockers      | D2 gap (hand-set status) needs user decision |
 
 Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
 
@@ -80,7 +80,7 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
   - Verify: `cd client && npx vitest run src/tests/LogBreedingView.test.ts`
   - Commit: `fix(20E-S1): breeding dates sent as UTC, no +2h drift on edit`
 
-- [x] **Slice 2: Production data fix script** (problem 1 data; run once after Slice 1 is deployed) — `a8d7237` (tests + dev dry run; the production dry run is in the Handoff log: the script isn't deployed yet, so it was checked with read-only SQL)
+- [x] **Slice 2: Production data fix script** (problem 1 data; run once after Slice 1 is deployed) — `a8d7237` (tests + dev dry run; production dry run: see the Handoff log. The script isn't deployed yet, so it was piped read-only to the server)
   - Write service: a create/update whose raw `event_date` has no timezone designator adds `_event_date_no_tz: true` to the audit `new_values` (D1)
   - `server/scripts/fixBreedingEventTz.ts` (prod: `NODE_ENV=production node dist/scripts/fixBreedingEventTz.js …`; dev: `npx tsx server/scripts/fixBreedingEventTz.ts …`): `--dry-run` (default) / `--apply`, `--farm <code>`, `--offset-minutes 120`, `--since 2026-12-14`, `--deployed-at <ISO>` (required: when the Slice 1 client went live)
   - Rows to check: `breeding_events` with `created_at >= --since`. A save (audit `create`, or `update` whose `event_date` changed) is an **old-form save** if it is audited before `--deployed-at` or carries `_event_date_no_tz`. New-form saves store the instant the user meant.
@@ -156,11 +156,12 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 
 ## Release checklist
 
-- [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (Slice 7 raw SQL)
+- [x] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (Slice 7 raw SQL) — MariaDB 11.4 TZ=UTC 40/40 after S4, full 41/41 after S7 (one earlier run crashed the container: InnoDB latch timeout while the PC slept, rerun clean)
 - [x] CLAUDE.md: breeding notes — "status follows the newest event; sold/dead untouched", "alerts clear when a later event replaces them", "breeding `event_date` is sent as UTC ISO"
 - [ ] Rebuild `client/dist`, push, deploy
 - [ ] **After deploy:** Slice 2 dry run on production → user approves → `--apply`; user decides on the 1005-type list. Dry run again after a week
 - [ ] Tell the farm team: the date field starts at "now", change it for past events
+- [ ] Run the script's `--apply` when the team's phones are synced: it bumps `updated_at`, so an edit still queued on a phone from before comes back as a conflict in the Sync panel (review round 1, #7)
 - [ ] Note in [20D](breeding-push-alerts.md) (via the orchestrator): `getDueByType` must keep the Slice 7 clearing rule
 
 ## Out of scope
@@ -190,6 +191,14 @@ The screenshot case (1005 shows "calved on the capture date") is the form defaul
 - **S4:** the animal audit entry's `new_values` carry `_breeding_event: { id, event_type }`; no entry (and no `updated_at` bump) when nothing changes, e.g. a calving on a dead cow already in the cow phase. The client mirror skips a write that changes nothing.
 - **S5:** the server filters the earlier insemination in JS by instant, not in SQL: MariaDB only compares a bound `…Z` string with a "truncated value" warning, and SQLite compares strings. The view reads the cow's events through a new store function `cachedForCow()` (Dexie), not straight from the DB. A date the farmer typed into expected calving is kept when the check date changes; a prefilled one is redone (and cleared when the cow changes).
 - **S7:** the offline fallback is a pure exported function `deriveUpcoming(events, animals, now)` in the store (tested directly). It fills `tag_number`/`animal_name` from the cached animal (pulled rows have no joins) and leaves out events of animals not in the cache (the server's inner join). The client `latestPerCow` now keeps the newest row by the alert's date column, like the server (it used `event_date`). Dismissed later events still clear an alert (they are real events; only their own alert was dismissed).
+- **Review round 1 (Opus auditor), fixed:**
+  - _A positive check without its own date wiped calving/dry-off alerts_ (important): a later `preg_check_positive` clears those two alerts only when it has `expected_calving` (server `whereNotReplaced`, client `deriveUpcoming`); tests both sides.
+  - _Earlier cycle's service_ (minor): the preg check prefill (server + form) and the repro gestation card/banner ignore services and expected calvings from before the latest calving/lambing/abortion/negative check (`PREGNANCY_END_EVENTS`, server helper + client config, parity-tested; client helper `lastPregnancyEndMs`).
+  - Fix script: the CLI forces `TZ=UTC` (mysql2 reads TIMESTAMPs in the process timezone); the sold/dead list judges each event by the last status set by hand before it (ignores `_breeding_event` side-effect audits), so later edits don't hide a revival; audits in the same second sort create-first; preg check dates taken back from the audit log are flagged `[restored from audit: check]` in the report.
+- **Review round 1, not changed:**
+  - _#2 A status set by hand is still overwritten by a backdated event when no later event exists_ (e.g. a cow added as `pregnant`, then last year's calving logged → `active`). Real gap in D2, but the suggested rule (skip events dated before `animals.created_at`) breaks the main onboarding case: add the herd today, then log last week's positive check → skipped, stays `active`. **Needs a user decision**; options in the Handoff log. Until then D2 stands as written.
+  - _#7 Queued edits from before `--apply` come back as conflicts_: operational, added to the release checklist.
+  - _#9_: MariaDB had run (now ticked in the release checklist); the Progress table had stopped updating because prettier narrowed its columns and the scripted edits no longer matched. Fixed.
 - **S8:** the gestation card's start date is the conception date (expected calving − gestation), the same base as its day count and %, instead of the latest event's date. Lifetime calvings are sorted by instant.
 
 ## Handoff log

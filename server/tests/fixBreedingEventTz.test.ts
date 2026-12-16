@@ -273,3 +273,100 @@ describe('audit marker for timezone-less saves (write service)', () => {
     expect((await auditOf(modern.body.id, 'update'))._event_date_no_tz).toBe(true)
   })
 })
+
+describe('review fixes (round 1)', () => {
+  async function animalAudit(animalId, at, values) {
+    await db('audit_log').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      action: 'update',
+      entity_type: 'animal',
+      entity_id: animalId,
+      new_values: JSON.stringify(values),
+      created_at: at,
+    })
+  }
+  async function calving(animalId, at) {
+    await db('breeding_events').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      event_type: 'calving',
+      event_date: at,
+      recorded_by: ADMIN_ID,
+      created_at: at,
+      updated_at: at,
+    })
+  }
+
+  it('still lists a revived animal after later edits audit her as active', async () => {
+    const animalId = await createAnimal({ status: 'pregnant' })
+    await animalAudit(animalId, '2026-12-15T14:42:00.000Z', { status: 'dead' })
+    await calving(animalId, '2026-12-15T14:51:00.000Z')
+    await animalAudit(animalId, '2026-12-16T09:00:00.000Z', { status: 'active', name: 'Renamed' })
+    await animalAudit(animalId, '2026-12-17T09:00:00.000Z', {
+      status: 'pregnant',
+      _breeding_event: { id: 'x', event_type: 'preg_check_positive' },
+    })
+    const { suspects } = await plan()
+    expect(suspects.find((s) => s.animal_id === animalId)).toMatchObject({ was: 'dead' })
+  })
+
+  it('does not list an animal revived by hand before the event', async () => {
+    const animalId = await createAnimal({ status: 'active' })
+    await animalAudit(animalId, '2026-12-15T14:42:00.000Z', { status: 'dead' })
+    await animalAudit(animalId, '2026-12-15T14:45:00.000Z', { status: 'active' })
+    await calving(animalId, '2026-12-15T14:51:00.000Z')
+    const { suspects } = await plan()
+    expect(suspects.find((s) => s.animal_id === animalId)).toBeUndefined()
+  })
+
+  it('orders a create and an edit audited in the same second create-first', async () => {
+    // Audit rows inserted edit-first, same timestamp (MySQL whole seconds)
+    const animalId = await createAnimal()
+    const id = randomUUID()
+    await db('breeding_events').insert({
+      id,
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      event_type: 'heat_observed',
+      event_date: iso(STORED + 2 * H),
+      recorded_by: ADMIN_ID,
+      created_at: '2026-12-14T12:00:00.000Z',
+      updated_at: '2026-12-14T12:00:00.000Z',
+    })
+    const base = {
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      entity_type: 'breeding_event',
+      entity_id: id,
+      created_at: '2026-12-14T12:00:00.000Z',
+    }
+    await db('audit_log').insert({
+      ...base,
+      id: randomUUID(),
+      action: 'update',
+      old_values: JSON.stringify({ event_date: iso(STORED) }),
+      new_values: JSON.stringify({ event_date: iso(STORED + 2 * H) }),
+    })
+    await db('audit_log').insert({
+      ...base,
+      id: randomUUID(),
+      action: 'create',
+      new_values: JSON.stringify({ event_date: iso(STORED) }),
+    })
+    const { fixes } = await plan()
+    expect(fixFor(fixes, id).shift_minutes).toBe(240)
+  })
+
+  it('flags preg check dates taken back from the audit log', async () => {
+    const { id } = await seedRow({
+      eventType: 'preg_check_positive',
+      saves: [{ at: '2026-12-14T12:00:00.000Z', value: STORED }],
+      auditExtra: [{ expected_calving: '2027-05-01', expected_dry_off: '2027-03-02' }],
+    })
+    const { fixes } = await plan()
+    expect(fixFor(fixes, id).restored).toBe(true)
+  })
+})

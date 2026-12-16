@@ -165,4 +165,18 @@ describe('GET /api/breeding-events/upcoming — alerts clear when replaced', () 
     await addEvent(other, 'calving', at(-1))
     expect(alertsFor(await upcoming(), animalId)).toEqual([`overdue-heat:${insem}`])
   })
+
+  it('a later positive check without its own date does not wipe the calving alert', async () => {
+    // Backfilled newest-first: the check went in before the service, so it got no date
+    const animalId = await createAnimal({ status: 'pregnant' })
+    const insem = await addEvent(animalId, 'ai_insemination', at(-270), {
+      expected_calving: dateIn(10),
+      expected_dry_off: dateIn(-3),
+    })
+    await addEvent(animalId, 'preg_check_positive', at(-200))
+    expect(alertsFor(await upcoming(), animalId)).toEqual([
+      `calvings:${insem}`,
+      `overdue-dry_off:${insem}`,
+    ])
+  })
 })
