@@ -858,6 +858,7 @@
     "lastEvent": "Last: {type} — {tag}",
     "filterAll": "All",
     "filterHeats": "Heats",
+    "filterInseminations": "Inseminations",
     "filterCalvings": "Calvings",
     "filterPregChecks": "Preg Checks",
     "filterDryOffs": "Dry-Offs",

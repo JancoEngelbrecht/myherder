@@ -1,20 +1,24 @@
 <template>
-  <div class="breeding-event-card card" :class="{ compact }" @click="navigateToEvent">
+  <div
+    class="breeding-event-card card"
+    :class="[{ compact, clickable: showCow && !!event.animal_id }, `cat-${eventCategory}`]"
+    @click="navigateToEvent"
+  >
     <!-- Header row: avatar + title/subtitle + badge -->
     <div class="card-header">
       <div class="event-avatar" :class="`event-${eventCategory}`">
-        <AppIcon :name="getEventType(event.event_type)?.icon ?? 'clipboard-list'" :size="20" />
+        <AppIcon :name="getEventType(event.event_type)?.icon ?? 'clipboard-list'" :size="18" />
       </div>
 
       <div class="header-text">
         <div v-if="showCow" class="event-title">
-          {{ event.tag_number
-          }}<span v-if="event.animal_name" class="cow-name-sub"> · {{ event.animal_name }}</span>
+          <span class="tag mono">{{ event.tag_number }}</span>
+          <span v-if="showName" class="cow-name-sub">{{ event.animal_name }}</span>
         </div>
         <div class="event-subtitle">
           <span class="event-date mono">{{ formatDate(event.event_date) }}</span>
           <template v-if="hasMetaText">
-            <span class="subtitle-sep">·</span>
+            <span class="subtitle-sep" aria-hidden="true">•</span>
             <span class="event-meta">{{ metaText }}</span>
           </template>
         </div>
@@ -27,32 +31,43 @@
 
     <!-- Body: auto-dates + notes -->
     <div v-if="hasAutoDates || event.notes" class="card-body">
-      <div v-if="hasAutoDates" class="auto-dates">
-        <span v-if="event.expected_next_heat" class="date-chip">
-          <AppIcon name="flame" :size="12" />
-          <span>{{ t('breeding.dates.nextHeat') }}</span>
-          <span class="mono">{{ formatDate(event.expected_next_heat) }}</span>
-        </span>
-        <span v-if="event.expected_preg_check" class="date-chip">
-          <AppIcon name="stethoscope" :size="12" />
-          <span>{{ t('breeding.dates.pregCheck') }}</span>
-          <span class="mono">{{ formatDate(event.expected_preg_check) }}</span>
-        </span>
-        <span v-if="event.expected_calving" class="date-chip">
-          <AppIcon name="baby" :size="12" />
-          <span>{{ t('breeding.dates.calving') }}</span>
-          <span class="mono">{{ formatDate(event.expected_calving) }}</span>
-        </span>
-      </div>
+      <dl v-if="hasAutoDates" class="auto-dates">
+        <div v-if="event.expected_next_heat" class="date-row">
+          <dt><AppIcon name="flame" :size="14" />{{ t('breeding.dates.nextHeat') }}</dt>
+          <dd class="mono">{{ formatDate(event.expected_next_heat) }}</dd>
+        </div>
+        <div v-if="event.expected_preg_check" class="date-row">
+          <dt><AppIcon name="stethoscope" :size="14" />{{ t('breeding.dates.pregCheck') }}</dt>
+          <dd class="mono">{{ formatDate(event.expected_preg_check) }}</dd>
+        </div>
+        <div v-if="event.expected_calving" class="date-row">
+          <dt><AppIcon name="baby" :size="14" />{{ t('breeding.dates.calving') }}</dt>
+          <dd class="mono">{{ formatDate(event.expected_calving) }}</dd>
+        </div>
+      </dl>
 
       <p v-if="event.notes" class="event-notes">{{ event.notes }}</p>
     </div>
 
     <!-- Footer: actions -->
     <div v-if="showDelete" class="card-footer" @click.stop>
-      <button class="btn-edit" @click="$emit('edit', event.id)">{{ t('common.edit') }}</button>
-      <button class="btn-delete" @click="$emit('delete', event.id)">
-        {{ t('common.delete') }}
+      <button
+        type="button"
+        class="btn-icon btn-edit"
+        :title="t('common.edit')"
+        :aria-label="t('common.edit')"
+        @click="$emit('edit', event.id)"
+      >
+        <AppIcon name="pencil" :size="16" />
+      </button>
+      <button
+        type="button"
+        class="btn-icon btn-delete"
+        :title="t('common.delete')"
+        :aria-label="t('common.delete')"
+        @click="$emit('delete', event.id)"
+      >
+        <AppIcon name="trash" :size="16" />
       </button>
     </div>
   </div>
@@ -129,6 +144,12 @@ const metaText = computed(() => {
 
 const hasMetaText = computed(() => metaText.value.length > 0)
 
+// Many animals carry their tag as name too ("1005 · 1005"): show the name only when it adds something
+const showName = computed(() => {
+  const name = String(props.event.animal_name ?? '').trim()
+  return name !== '' && name.toLowerCase() !== String(props.event.tag_number ?? '').toLowerCase()
+})
+
 const hasAutoDates = computed(
   () =>
     props.event.expected_next_heat ||
@@ -144,172 +165,223 @@ function navigateToEvent() {
 </script>
 
 <style scoped>
+/* Per-category palette: --cat = accent, --cat-bg = soft tint, --cat-fg = text on tint */
 .breeding-event-card {
+  --cat: var(--text-muted);
+  --cat-bg: var(--bg);
+  --cat-fg: var(--text-secondary);
+
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  cursor: pointer;
-  transition:
-    transform 0.1s,
-    box-shadow 0.1s;
+  gap: 12px;
+  padding: 14px 16px 14px 18px;
+  height: 100%;
   overflow: hidden;
+  transition:
+    transform 0.12s,
+    box-shadow 0.15s,
+    border-color 0.15s;
 }
 
-.breeding-event-card:active {
-  transform: scale(0.99);
-  box-shadow: none;
+/* Thin accent stripe on the left edge, colour per event type */
+.breeding-event-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--cat);
+}
+
+.cat-heat,
+.cat-abort,
+.cat-preg-neg {
+  --cat: #dc2626;
+  --cat-bg: #fef2f2;
+  --cat-fg: #991b1b;
+}
+.cat-insem {
+  --cat: #4f46e5;
+  --cat-bg: #eef2ff;
+  --cat-fg: #3730a3;
+}
+.cat-preg-pos {
+  --cat: #059669;
+  --cat-bg: #ecfdf5;
+  --cat-fg: #065f46;
+}
+.cat-dry-off {
+  --cat: #0d9488;
+  --cat-bg: #f0fdfa;
+  --cat-fg: #115e59;
+}
+.cat-calving {
+  --cat: #d97706;
+  --cat-bg: #fffbeb;
+  --cat-fg: #92400e;
+}
+
+.breeding-event-card.clickable {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .breeding-event-card.clickable:hover {
+    box-shadow: var(--shadow);
+    border-color: var(--border-strong, var(--border));
+  }
+}
+
+.breeding-event-card.clickable:active {
+  transform: scale(0.995);
 }
 
 /* ── Header ─────────────────────────────────── */
 .card-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
 }
 
 .event-avatar {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-sm, 8px);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--text-secondary);
-}
-
-.event-heat,
-.event-preg-neg,
-.event-abort {
-  background: #fff0f0;
-}
-.event-insem {
-  background: #eff0ff;
-}
-.event-preg-pos,
-.event-dry-off {
-  background: #eefbf0;
-}
-.event-calving {
-  background: #fff8ec;
-}
-.event-default {
-  background: var(--bg);
+  background: var(--cat-bg);
+  color: var(--cat);
 }
 
 .header-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .event-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.tag {
   font-weight: 700;
   font-size: 1rem;
   color: var(--text-primary);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
 }
 
 .cow-name-sub {
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .event-subtitle {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 2px;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   min-width: 0;
 }
 
 .event-date {
-  font-weight: 600;
-  color: var(--primary);
+  font-weight: 500;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .subtitle-sep {
   color: var(--text-muted);
+  font-size: 0.6rem;
 }
 
 .event-meta {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-transform: capitalize;
 }
 
 .badge {
   flex-shrink: 0;
-  font-size: 0.7rem;
+  font-family: inherit;
+  letter-spacing: 0;
+  font-size: 0.75rem;
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 4px 10px;
   border-radius: 999px;
   white-space: nowrap;
-}
-
-.badge-event-heat,
-.badge-event-preg-neg,
-.badge-event-abort {
-  background: #fecaca;
-  color: #991b1b;
-}
-.badge-event-insem {
-  background: #dbeafe;
-  color: #1e40af;
-}
-.badge-event-preg-pos,
-.badge-event-dry-off {
-  background: #d1fae5;
-  color: #065f46;
-}
-.badge-event-calving {
-  background: #fef3c7;
-  color: #92400e;
-}
-.badge-event-default {
-  background: var(--bg);
-  color: var(--text-secondary);
+  background: var(--cat-bg);
+  color: var(--cat-fg);
+  border: 1px solid color-mix(in srgb, var(--cat) 22%, transparent);
 }
 
 /* ── Body ───────────────────────────────────── */
 .card-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-left: 54px; /* align with header-text (avatar 42 + gap 12) */
+  gap: 10px;
 }
 
 .auto-dates {
+  margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 4px 12px;
 }
 
-.date-chip {
+.date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 0.8125rem;
+}
+
+.date-row + .date-row {
+  border-top: 1px solid var(--border);
+}
+
+.date-row dt {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.72rem;
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--primary) 20%, transparent);
-  color: var(--primary);
-  border-radius: 6px;
-  padding: 3px 8px;
+  gap: 8px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.date-row dt :deep(svg) {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.date-row dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-primary);
   white-space: nowrap;
-  font-weight: 500;
 }
 
 .event-notes {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   margin: 0;
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -321,40 +393,38 @@ function navigateToEvent() {
   display: flex;
   justify-content: flex-end;
   gap: 4px;
-  padding-top: 8px;
+  margin-top: auto; /* pin actions to the bottom so cards in a row line up */
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
-.btn-edit,
-.btn-delete {
-  background: none;
-  border: none;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 6px 12px;
-  border-radius: 6px;
-  transition: background 0.1s;
+/* Global .btn-icon (style.css), sized down and muted for the card footer */
+.card-footer .btn-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--text-secondary);
 }
 
-.btn-edit {
-  color: var(--primary);
-}
 .btn-edit:hover {
+  color: var(--primary);
   background: color-mix(in srgb, var(--primary) 10%, transparent);
 }
 
-.btn-delete {
-  color: var(--danger);
-}
 .btn-delete:hover {
+  color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.card-footer .btn-icon:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 /* ── Compact mode (per-cow lists) ───────────── */
 .breeding-event-card.compact {
-  padding: 10px 12px;
-  gap: 6px;
+  padding: 12px 14px 12px 16px;
+  gap: 10px;
 }
 
 .breeding-event-card.compact .event-avatar {
@@ -362,7 +432,7 @@ function navigateToEvent() {
   height: 36px;
 }
 
-.breeding-event-card.compact .card-body {
-  padding-left: 48px;
+.breeding-event-card.compact .card-footer {
+  padding-top: 6px;
 }
 </style>
