@@ -18,6 +18,7 @@ const DOMAIN_TABLES = new Set([
   'breeding_events',
   'medications',
   'breed_types',
+  'breeding_alert_mutes',
   'issue_type_definitions',
   'sync_tombstones',
 ])

@@ -63,6 +63,7 @@ import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
 import UpdateBanner from './components/molecules/UpdateBanner.vue'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
+import { refreshPushSubscription } from './composables/usePushNotifications'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -88,6 +89,10 @@ watch(
     if (ready && !syncInitialized) {
       await initSync()
       syncInitialized = true
+      // Keep this phone's alert registration current (no-op unless this user enabled it)
+      if (authStore.user?.id && authStore.hasPermission('can_log_breeding')) {
+        refreshPushSubscription(String(authStore.user.id)).catch(() => {})
+      }
     }
     if (!ready && syncInitialized) {
       destroySync()

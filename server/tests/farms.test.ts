@@ -486,6 +486,41 @@ describe('DELETE /api/farms/:id — hard delete', () => {
       farm_id: targetFarmId,
       species_id: '00000000-0000-4000-a000-000000000001',
     })
+    // Breeding alerts: a phone, a delivery to it, the farm's rules and a muted cow
+    const subId = randomUUID()
+    await db('push_subscriptions').insert({
+      id: subId,
+      user_id: targetUserId,
+      farm_id: targetFarmId,
+      endpoint: 'https://push.example/del',
+      endpoint_hash: 'a'.repeat(64),
+      p256dh: 'p',
+      auth: 'a',
+      created_at: now,
+    })
+    await db('push_deliveries').insert({
+      id: randomUUID(),
+      farm_id: targetFarmId,
+      scope_key: 'k',
+      subscription_id: subId,
+      status: 'sent',
+      created_at: now,
+    })
+    await db('breeding_alert_settings').insert({
+      farm_id: targetFarmId,
+      types: '{}',
+      send_times: '["06:00"]',
+      send_days: '[1,2,3,4,5,6,7]',
+      updated_at: now,
+    })
+    await db('breeding_alert_mutes').insert({
+      id: randomUUID(),
+      farm_id: targetFarmId,
+      animal_id: animalId,
+      event_type: 'heat',
+      created_at: now,
+      updated_at: now,
+    })
     await db('audit_log').insert({
       id: randomUUID(),
       farm_id: targetFarmId,
@@ -533,6 +568,14 @@ describe('DELETE /api/farms/:id — hard delete', () => {
     expect(await db('farm_species').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('audit_log').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('sync_log').where('farm_id', targetFarmId).first()).toBeUndefined()
+    for (const table of [
+      'push_subscriptions',
+      'push_deliveries',
+      'breeding_alert_settings',
+      'breeding_alert_mutes',
+    ]) {
+      expect(await db(table).where('farm_id', targetFarmId).first()).toBeUndefined()
+    }
   })
 
   it('returns 404 for non-existent farm', async () => {

@@ -206,6 +206,121 @@ function alreadyApplied(data, serverData) {
   )
 }
 
+// ── Push alerts (breeding) ───────────────────────────────────────
+// A push ALWAYS ends in showNotification: browsers revoke a subscription whose
+// pushes show nothing. Payload: { title, body, url, type, delivery_id, farm_id }.
+
+const PUSH_ICON = '/icons/icon-192.png'
+const PUSH_FALLBACK_URL = '/breed/notifications'
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(showPushAlert(event))
+})
+
+async function showPushAlert(event) {
+  let data = {}
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch {
+    // Malformed payload: still show something
+  }
+  if (!data || typeof data !== 'object') data = {}
+  await self.registration.showNotification(String(data.title || 'MyHerder'), {
+    body: String(data.body || ''),
+    icon: PUSH_ICON,
+    badge: PUSH_ICON,
+    // Same type = replaces the earlier alert instead of stacking
+    tag: String(data.type || 'myherder-breeding'),
+    renotify: true,
+    data: { url: typeof data.url === 'string' ? data.url : PUSH_FALLBACK_URL },
+  })
+  if (data.delivery_id) await reportShown(data).catch(() => {})
+}
+
+// Tell the server this phone showed the alert. Best effort: no session, expired
+// login or no network just means no receipt.
+async function reportShown(data) {
+  const session = await findSession(data.farm_id ? `myherder_db_${data.farm_id}` : null)
+  if (!session) return
+  await fetch('/api/push/shown', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+    body: JSON.stringify({ delivery_id: data.delivery_id }),
+  })
+}
+
+// The farm database is named per farm and the worker may have restarted since it
+// was told which one is open, so look for a stored login (preferred name first).
+async function findSession(preferredName) {
+  const names = []
+  if (preferredName) names.push(preferredName)
+  try {
+    for (const info of (await indexedDB.databases?.()) || []) {
+      if (info.name?.startsWith('myherder_db') && !names.includes(info.name)) names.push(info.name)
+    }
+  } catch {
+    // databases() unsupported: preferred name only
+  }
+  for (const name of names) {
+    let db
+    try {
+      db = await idbOpen(name)
+      if (!db.objectStoreNames.contains('auth')) continue
+      const session = await idbGet(
+        db.transaction('auth', 'readonly').objectStore('auth'),
+        'session'
+      )
+      if (session?.token) return session
+    } catch {
+      // Try the next database
+    } finally {
+      db?.close()
+    }
+  }
+  return null
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = event.notification.data?.url || PUSH_FALLBACK_URL
+  event.waitUntil(openAlertPage(url))
+})
+
+async function openAlertPage(url) {
+  const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true })
+  for (const win of windows) {
+    if ('focus' in win) {
+      await win.focus()
+      if ('navigate' in win) await win.navigate(url).catch(() => {})
+      return
+    }
+  }
+  await clients.openWindow(url)
+}
+
+// The browser replaced this phone's subscription: register the new one so alerts
+// keep coming without the user opening the app.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(resubscribePush(event.oldSubscription))
+})
+
+async function resubscribePush(oldSubscription) {
+  const options = oldSubscription?.options
+  if (!options?.applicationServerKey) return
+  const subscription = await self.registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: options.applicationServerKey,
+  })
+  const session = await findSession(null)
+  if (!session) return
+  const json = subscription.toJSON()
+  await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+  })
+}
+
 // ── IDB helpers (Promise wrappers) ───────────────────────────────
 
 function idbOpen(name) {

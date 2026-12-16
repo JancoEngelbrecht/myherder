@@ -1094,6 +1094,23 @@
     "roleAdmin": "Admin",
     "roleWorker": "Werker",
     "roleSuperAdmin": "Super Admin",
+    "push": {
+      "title": "Teelwaarskuwings op hierdie toestel",
+      "statusOn": "Aan: hierdie foon kry teelwaarskuwings.",
+      "statusOff": "Af: skakel aan om teelwaarskuwings op hierdie foon te kry.",
+      "statusUnavailable": "Hierdie foon kan nie waarskuwings kry nie.",
+      "enable": "Skakel waarskuwings aan",
+      "disable": "Skakel waarskuwings af",
+      "test": "Stuur 'n toetswaarskuwing",
+      "enabled": "Waarskuwings is aan vir hierdie foon.",
+      "disabled": "Waarskuwings is af vir hierdie foon.",
+      "testSent": "Toetswaarskuwing gestuur. Dit behoort binne 'n minuut op hierdie foon te wys.",
+      "testFailed": "Die toetswaarskuwing kon nie afgelewer word nie. Probeer weer, of skakel waarskuwings af en weer aan.",
+      "needsConnection": "Koppel aan die internet om dit te verander.",
+      "hintIos": "Op iPhone, voeg eers MyHerder by jou Tuisskerm (Deel, dan Voeg by Tuisskerm), maak dit daar oop, en kom terug hierheen. Vereis iOS 16.4 of nuwer.",
+      "hintNoPush": "Hierdie foon of blaaier kan nie waarskuwings kry nie (sommige fone sonder Google-dienste, of 'n ou blaaier). Alles wys steeds onder Teel, Kennisgewings.",
+      "hintBlocked": "Kennisgewings is geblokkeer vir MyHerder. Laat dit toe in die foon se instellings vir hierdie toep, en kom dan terug hierheen."
+    },
     "logoutConfirmPending": "Jy het {count} ongestuurde verandering(e). Dit bly op hierdie foon en word gestuur die volgende keer as jy hier aanmeld. Teken uit?"
   },
   "twoFactor": {

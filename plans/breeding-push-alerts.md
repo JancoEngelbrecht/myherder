@@ -14,7 +14,7 @@
 | Field         | Value                                                           |
 | ------------- | --------------------------------------------------------------- |
 | Status        | IN PROGRESS                                                     |
-| Current slice | Foundation                                                      |
+| Current slice | Slice 1 done; Slice 2 next                                      |
 | Branch        | `phase-20d`                                                     |
 | Last commit   | —                                                               |
 | Last updated  | 2026-12-16                                                      |
@@ -71,13 +71,13 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 
 ---
 
-- [x] **Foundation: Shared "what is due" query** — `FOUNDATION_HASH`
+- [x] **Foundation: Shared "what is due" query** — `38de2eb6`
   - Why it can't be sliced: `/upcoming` and the cron sender must agree on what's due (DRY)
   - Files: `server/services/breedingDueService.ts` (new): `getDueByType(farmId, { today, daysAheadByType })` extracted from `server/routes/breedingEvents.ts` `GET /upcoming` (~lines 57–150) (`dateRangeQuery`, `latestPerCow`, dry-off status filter); `/upcoming` calls it with current constants
   - Also add `heifer_ready` to `getDueByType` and to `/upcoming` as a new `heifersReady` array (additive, so existing keys are unchanged). `BreedingNotificationsView.vue` gets a matching filter chip + section, and `BreedingHubView` counts it in the badge.
   - Verify: `/upcoming` existing tests unchanged and green; new tests: a heifer at breeding age with no service → listed; after an insemination → gone; a cow (has calved) → never listed; a breed with breeding age 13 is respected
 
-- [ ] **Slice 1: Device opt-in end-to-end (subscribe + test push)**
+- [x] **Slice 1: Device opt-in end-to-end (subscribe + test push)** — `S1_HASH`
   - Files:
     - `package.json`: `web-push` (same version as mycultivar)
     - `server/config/env.ts`: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; `.env.example`
@@ -187,6 +187,9 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - **`getDueByType(db, farmId, { today, daysAhead, types })` takes the knex instance** (the cron has its own, like `retention.js`); same for the push helper and the sender. New `server/helpers/farmTime.ts` holds the farm-local clock (`farmClock`, `addDays`). `/upcoming` now also uses the farm-local date instead of the UTC date (what Delivery rules say for "today"); `breedingUpcoming.test.ts` uses the same date.
 - **Per-type window:** `days_ahead` of `overdue` means days back (default 30, as the in-app list). Defaults (same as the in-app windows): heat 7, preg_check 7, dry_off 14, calving 14, overdue 30, heifer_ready 30.
 - **`heifer_ready` needs a date of birth** (no dob = no breeding age to reach). Candidates are uncalved female cattle in phase calf or heifer, never inseminated/served, whose breeding age falls within the window; the offline mirror is `deriveHeifersReady` inside `deriveUpcoming` (breed types from Dexie). Items carry `ready_date`; the screen's `?type=heifer_ready` filter key is `heifersReady`.
+- **Slice 1:** the card is its own molecule `components/molecules/PushAlertsCard.vue` (ProfileView stays small); `App.vue` calls `refreshPushSubscription()` after login (re-send on app open); `server/helpers/pushText.ts` holds the server-side alert wording (en/af). `pushNotification.ts` only sends and reports `sent | failed | gone`: deleting dead subscriptions is done by the callers, which own the DB handle. `GET /push/status` returns `{ configured, devices }`; `/push/vapid-key` and `/push/test` answer 503 when the VAPID env vars are missing. `farms.test.ts` also covers the hard delete of the new tables.
+- **Shared phones:** `POST /push/subscribe` removes other users' rows for the same endpoint (a phone belongs to whoever enabled alerts on it last), and the app re-sends the subscription on open only for the user who tapped Enable (kept in `localStorage.myherder_push_user`), so one worker's login never takes over another's phone.
+- **Service worker:** a restarted worker no longer knows which farm database is open, so the shown-receipt and `pushsubscriptionchange` look for a stored login via `indexedDB.databases()` (payload `farm_id` first). Tapping an alert focuses and navigates an open window instead of opening a second one.
 - **Docker app container** runs the compiled server (`tsc` output) with a Linux `npm ci --omit=dev` image, because the repo's `node_modules` are Windows binaries.
 
 ## Handoff log

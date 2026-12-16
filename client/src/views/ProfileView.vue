@@ -23,6 +23,8 @@
         </span>
       </div>
 
+      <PushAlertsCard />
+
       <div class="settings-list">
         <RouterLink v-if="authStore.isAdmin && hasFarmContext" to="/settings" class="settings-item">
           <span class="settings-icon">
@@ -83,6 +85,7 @@ import { getInitials } from '../utils/initials'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
+import PushAlertsCard from '../components/molecules/PushAlertsCard.vue'
 import { useSyncStore } from '../stores/sync'
 
 const { t } = useI18n()

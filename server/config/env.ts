@@ -93,6 +93,10 @@ export interface EnvConfig {
   lockoutDuration: number
   lockoutThreshold: number
   corsOrigins: string[]
+  /** Web Push (VAPID). Push is off unless all three are set. */
+  vapidPublicKey: string
+  vapidPrivateKey: string
+  vapidSubject: string
   /** @deprecated use corsOrigins */
   allowedOrigins: string[]
 }
@@ -116,6 +120,11 @@ const envConfig: EnvConfig = {
 
   // CORS — always a non-null array
   corsOrigins,
+
+  // Web Push — generate keys with: npx web-push generate-vapid-keys
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+  vapidSubject: process.env.VAPID_SUBJECT || '',
 
   // Legacy alias (kept for any existing code that imports allowedOrigins)
   allowedOrigins: corsOrigins,

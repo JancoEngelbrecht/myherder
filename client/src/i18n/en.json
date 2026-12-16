@@ -1094,6 +1094,23 @@
     "roleAdmin": "Admin",
     "roleWorker": "Worker",
     "roleSuperAdmin": "Super Admin",
+    "push": {
+      "title": "Breeding alerts on this device",
+      "statusOn": "On: this phone gets breeding alerts.",
+      "statusOff": "Off: turn on to get breeding alerts on this phone.",
+      "statusUnavailable": "This phone cannot get alerts.",
+      "enable": "Turn on alerts",
+      "disable": "Turn off alerts",
+      "test": "Send a test alert",
+      "enabled": "Alerts are on for this phone.",
+      "disabled": "Alerts are off for this phone.",
+      "testSent": "Test alert sent. It should show on this phone within a minute.",
+      "testFailed": "The test alert could not be delivered. Try again, or turn alerts off and on.",
+      "needsConnection": "Connect to the internet to change this.",
+      "hintIos": "On iPhone, first add MyHerder to your Home Screen (Share, then Add to Home Screen), open it from there, and come back here. Needs iOS 16.4 or newer.",
+      "hintNoPush": "This phone or browser cannot receive alerts (some phones without Google services, or an old browser). Everything still shows under Breeding, Notifications.",
+      "hintBlocked": "Notifications are blocked for MyHerder. Allow them in the phone's settings for this app, then come back here."
+    },
     "logoutConfirmPending": "You have {count} unsent change(s). They stay on this phone and are sent the next time you log in here. Log out?"
   },
   "twoFactor": {

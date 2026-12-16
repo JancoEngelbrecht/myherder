@@ -1,0 +1,203 @@
+// Phase 20D Slice 1: push device registration, test push, delivery receipts
+process.env.VAPID_PUBLIC_KEY = 'test-public-key'
+process.env.VAPID_PRIVATE_KEY = 'test-private-key'
+process.env.VAPID_SUBJECT = 'mailto:test@example.com'
+
+jest.mock('web-push', () => ({ sendNotification: jest.fn() }))
+
+const { randomUUID } = require('crypto')
+const request = require('supertest')
+const webpush = require('web-push')
+const app = require('../app')
+const db = require('../config/database')
+const {
+  seedUsers,
+  seedFarm,
+  seedFarmUser,
+  tokenForFarm,
+  ADMIN_ID,
+  WORKER_ID,
+  DEFAULT_FARM_ID,
+} = require('./helpers/setup')
+const { adminToken, workerToken, workerTokenWith } = require('./helpers/tokens')
+const { farmClock } = require('../helpers/farmTime')
+
+const ENDPOINT_A = 'https://push.example.com/send/phone-a'
+const ENDPOINT_B = 'https://push.example.com/send/phone-b'
+const keys = { p256dh: 'p256dh-key', auth: 'auth-key' }
+
+beforeAll(async () => {
+  await db.migrate.latest()
+  await seedUsers(db)
+})
+
+afterAll(() => db.destroy())
+
+beforeEach(async () => {
+  webpush.sendNotification.mockReset()
+  webpush.sendNotification.mockResolvedValue({ statusCode: 201 })
+  await db('push_deliveries').del()
+  await db('push_subscriptions').del()
+})
+
+const subscribe = (token, endpoint = ENDPOINT_A) =>
+  request(app).post('/api/push/subscribe').set('Authorization', token).send({ endpoint, keys })
+
+describe('POST /api/push/subscribe', () => {
+  it('stores a subscription, and repeating it is idempotent', async () => {
+    const first = await subscribe(adminToken())
+    expect(first.status).toBe(201)
+    const second = await subscribe(adminToken())
+    expect(second.status).toBe(200)
+    const rows = await db('push_subscriptions').where({ user_id: ADMIN_ID })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].farm_id).toBe(DEFAULT_FARM_ID)
+    expect(rows[0].endpoint).toBe(ENDPOINT_A)
+  })
+
+  it('refreshes the keys and last_seen_at of an existing phone', async () => {
+    await subscribe(adminToken())
+    await request(app)
+      .post('/api/push/subscribe')
+      .set('Authorization', adminToken())
+      .send({ endpoint: ENDPOINT_A, keys: { p256dh: 'rotated', auth: 'rotated-auth' } })
+    const row = await db('push_subscriptions').where({ user_id: ADMIN_ID }).first()
+    expect(row.p256dh).toBe('rotated')
+    expect(row.last_seen_at).toBeTruthy()
+  })
+
+  it('rejects a non-https endpoint and missing keys', async () => {
+    const http = await subscribe(adminToken(), 'http://push.example.com/x')
+    expect(http.status).toBe(400)
+    const noKeys = await request(app)
+      .post('/api/push/subscribe')
+      .set('Authorization', adminToken())
+      .send({ endpoint: ENDPOINT_A })
+    expect(noKeys.status).toBe(400)
+  })
+
+  it('a shared phone belongs to whoever enabled alerts on it last', async () => {
+    await subscribe(adminToken())
+    await subscribe(workerToken())
+    const rows = await db('push_subscriptions')
+    expect(rows.map((r) => r.user_id)).toEqual([WORKER_ID])
+  })
+
+  it('a worker without can_log_breeding gets 403', async () => {
+    const res = await subscribe(workerTokenWith(['can_record_milk']))
+    expect(res.status).toBe(403)
+    expect(await db('push_subscriptions')).toHaveLength(0)
+  })
+})
+
+describe('POST /api/push/unsubscribe', () => {
+  it("removes the caller's phone only", async () => {
+    await subscribe(adminToken(), ENDPOINT_A)
+    await subscribe(workerToken(), ENDPOINT_B)
+    const res = await request(app)
+      .post('/api/push/unsubscribe')
+      .set('Authorization', workerToken())
+      .send({ endpoint: ENDPOINT_A })
+    expect(res.status).toBe(204)
+    expect(await db('push_subscriptions')).toHaveLength(2)
+    await request(app)
+      .post('/api/push/unsubscribe')
+      .set('Authorization', workerToken())
+      .send({ endpoint: ENDPOINT_B })
+    expect((await db('push_subscriptions')).map((r) => r.user_id)).toEqual([ADMIN_ID])
+  })
+})
+
+describe('GET /api/push/vapid-key and /status', () => {
+  it('returns the public key and counts only the caller’s phones in this farm', async () => {
+    const farmB = await seedFarm(db, 'PUSHB', 'Push B')
+    const userB = await seedFarmUser(db, farmB, { username: 'push_b', password: 'x' })
+    await subscribe(adminToken(), ENDPOINT_A)
+    await subscribe(tokenForFarm(farmB, userB), ENDPOINT_B)
+
+    const key = await request(app).get('/api/push/vapid-key').set('Authorization', adminToken())
+    expect(key.body).toEqual({ publicKey: 'test-public-key' })
+    const status = await request(app).get('/api/push/status').set('Authorization', adminToken())
+    expect(status.body).toEqual({ configured: true, devices: 1 })
+  })
+})
+
+describe('POST /api/push/test', () => {
+  it('sends with high urgency and a TTL that ends at the farm midnight', async () => {
+    await subscribe(adminToken())
+    const res = await request(app).post('/api/push/test').set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ sent: 1, failed: 0, gone: 0 })
+
+    const [subscription, body, options] = webpush.sendNotification.mock.calls[0]
+    expect(subscription.endpoint).toBe(ENDPOINT_A)
+    expect(JSON.parse(body).type).toBe('test')
+    expect(options.urgency).toBe('high')
+    expect(options.TTL).toBeGreaterThanOrEqual(0)
+    expect(options.TTL).toBeLessThanOrEqual(farmClock().secondsToMidnight)
+    expect(options.topic).toBe('test')
+  })
+
+  it('removes a phone the push service reports gone, and counts failures', async () => {
+    await subscribe(adminToken(), ENDPOINT_A)
+    await subscribe(adminToken(), ENDPOINT_B)
+    webpush.sendNotification.mockImplementation(async (sub) => {
+      if (sub.endpoint === ENDPOINT_A) throw Object.assign(new Error('gone'), { statusCode: 410 })
+      throw Object.assign(new Error('down'), { statusCode: 503 })
+    })
+    const res = await request(app).post('/api/push/test').set('Authorization', adminToken())
+    expect(res.body).toEqual({ sent: 0, failed: 1, gone: 1 })
+    const left = await db('push_subscriptions')
+    expect(left.map((r) => r.endpoint)).toEqual([ENDPOINT_B])
+  })
+
+  it('404 when this user has no phone registered', async () => {
+    const res = await request(app).post('/api/push/test').set('Authorization', adminToken())
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /api/push/shown', () => {
+  async function seedDelivery(token) {
+    await subscribe(token)
+    const sub = await db('push_subscriptions').first()
+    const id = randomUUID()
+    await db('push_deliveries').insert({
+      id,
+      farm_id: DEFAULT_FARM_ID,
+      scope_key: 'k',
+      subscription_id: sub.id,
+      status: 'sent',
+      created_at: new Date().toISOString(),
+    })
+    return id
+  }
+
+  it('records the receipt for the caller’s own delivery', async () => {
+    const id = await seedDelivery(adminToken())
+    const res = await request(app)
+      .post('/api/push/shown')
+      .set('Authorization', adminToken())
+      .send({ delivery_id: id })
+    expect(res.status).toBe(200)
+    expect((await db('push_deliveries').where({ id }).first()).shown_at).toBeTruthy()
+  })
+
+  it('404 for another user’s delivery or another farm’s, and shown_at stays empty', async () => {
+    const id = await seedDelivery(adminToken())
+    const sameFarm = await request(app)
+      .post('/api/push/shown')
+      .set('Authorization', workerToken())
+      .send({ delivery_id: id })
+    expect(sameFarm.status).toBe(404)
+
+    const farmB = await seedFarm(db, 'PUSHC', 'Push C')
+    const userB = await seedFarmUser(db, farmB, { username: 'push_c', password: 'x' })
+    const otherFarm = await request(app)
+      .post('/api/push/shown')
+      .set('Authorization', tokenForFarm(farmB, userB))
+      .send({ delivery_id: id })
+    expect(otherFarm.status).toBe(404)
+    expect((await db('push_deliveries').where({ id }).first()).shown_at).toBeNull()
+  })
+})
