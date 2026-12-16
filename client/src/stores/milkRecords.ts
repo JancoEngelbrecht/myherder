@@ -59,7 +59,7 @@ function withPending(saved: Record<string, any>, p: PendingSave): Record<string,
 export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Map: animal_id → record (for the currently viewed session/date)
   const records = reactive<Record<string, any>>({})
-  // Map: animal_id → 'idle' | 'saving' | 'saved' | 'error'
+  // Map: animal_id → 'idle' | 'saving' | 'saved' | 'removed' | 'error'
   const syncStatus = reactive<Record<string, string>>({})
   // Non-reactive debounce timers: animal_id → timeoutId
   const debounceTimers: Record<string, ReturnType<typeof setTimeout>> = {}
@@ -273,7 +273,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   }
 
   function _persist(cowId: string, pending: PendingSave): Promise<void> {
-    const run = (persistChains[cowId] || Promise.resolve()).then(() => _write(cowId, pending))
+    return _chain(cowId, () => _write(cowId, pending))
+  }
+
+  /** Run one cow's writes strictly one after another (a delete waits for her create). */
+  function _chain(cowId: string, step: () => Promise<void>): Promise<void> {
+    const run = (persistChains[cowId] || Promise.resolve()).then(step)
     persistChains[cowId] = run.catch(() => {})
     return run
   }
@@ -330,12 +335,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       const base = cached || (isUpdate ? identity : createData)
       const saved = queued ? { ...base, ...body } : result
       await db.milkRecords.put(saved)
-      if (isCurrent()) {
+      // The box was cleared while this write was in flight: a delete follows, don't show it again
+      if (isCurrent() && records[cowId]?.id === recordId) {
         // Edits typed while this write was in flight are still waiting: keep them on screen
         const waiting = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
         records[cowId] = waiting ? withPending(saved, waiting) : saved
         syncStatus[cowId] = waiting ? 'saving' : 'saved'
-      } else {
+      } else if (!isCurrent()) {
         syncStatus[cowId] = 'idle'
       }
     } catch (err: any) {
@@ -395,6 +401,96 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     }
   }
 
+  // ── Remove ───────────────────────────────────────────────────────────────────
+
+  /**
+   * The litres box was cleared: the cow has no milking for this session. A save still
+   * waiting is dropped; a record the server has (or that is queued) is deleted, after any
+   * write of it still in flight. A sample number typed for her stays on screen as a
+   * draft (it needs litres to be saved), under a new id: the server never re-creates
+   * a deleted id.
+   */
+  function removeRecord(cowId: string): Promise<void> {
+    const rec = records[cowId]
+    if (!rec) return Promise.resolve()
+    if (debounceTimers[cowId]) {
+      clearTimeout(debounceTimers[cowId])
+      delete debounceTimers[cowId]
+    }
+    delete pendingData[cowId]
+
+    const sample = rec.sample_number ?? null
+    const draft = sample
+      ? {
+          id: uuidv4(),
+          animal_id: cowId,
+          session: rec.session,
+          recording_date: rec.recording_date,
+          sample_number: sample,
+        }
+      : null
+    if (draft) records[cowId] = draft
+    else delete records[cowId]
+    syncStatus[cowId] = 'saving'
+
+    const { session, recording_date: date } = rec
+    const isCurrent = () => session === currentSession.value && date === currentDate.value
+    // What the screen shows now: put the record back only if nothing was typed since
+    const untouched = () =>
+      isCurrent() && records[cowId]?.id === draft?.id && records[cowId]?.litres == null
+
+    const run = _chain(cowId, async () => {
+      // Never reached the server or the queue (only a draft, or its create failed)
+      if (!savedIds.has(rec.id)) {
+        if (untouched()) syncStatus[cowId] = 'removed'
+        return
+      }
+      try {
+        await _delete(rec.id)
+        if (untouched()) syncStatus[cowId] = 'removed'
+      } catch (err) {
+        if (untouched()) {
+          records[cowId] = rec
+          syncStatus[cowId] = 'error'
+        }
+        error.value = extractApiError(err)
+      }
+    })
+    return run
+  }
+
+  /**
+   * Delete one saved milk record (Milk History). Runs after any save of the same cow
+   * still in flight. Throws on a refusal (e.g. 403) so the screen can say so.
+   */
+  function deleteById(record: { id: string; animal_id: string }): Promise<void> {
+    return _chain(record.animal_id, async () => {
+      await _delete(record.id)
+      if (records[record.animal_id]?.id === record.id) {
+        delete records[record.animal_id]
+        delete syncStatus[record.animal_id]
+      }
+    })
+  }
+
+  /** @private Delete on the server (or queue it offline) and drop the local copy. */
+  async function _delete(id: string) {
+    try {
+      await writeThrough({
+        entityType: 'milkRecords',
+        action: 'delete',
+        id,
+        data: { id },
+        request: async () => (await api.delete(`/milk-records/${id}`)).data,
+      })
+    } catch (err: any) {
+      // Already gone on the server (deleted on another phone): same outcome
+      if (err?.response?.status !== 404) throw err
+    }
+    savedIds.delete(id)
+    await db.milkRecords.delete(id)
+  }
+
   // ── Getters ──────────────────────────────────────────────────────────────────
 
   function getRecord(cowId: string): any {
@@ -416,6 +512,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     fetchSession,
     fetchCowHistory,
     autoSave,
+    removeRecord,
+    deleteById,
     getRecord,
     getStatus,
   }

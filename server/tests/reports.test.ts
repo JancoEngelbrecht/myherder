@@ -455,10 +455,18 @@ describe('GET /api/reports/milk-samples', () => {
     expect(summary[4]).toBe('5 samples')
   })
 
-  it('no sample numbers in the range → just the 0 samples summary', async () => {
+  it('no sample numbers in the range → a "no records" line, no summary of zeros', async () => {
     const rows = await xlsxRows('from=2020-01-01&to=2020-01-31')
     expect(rows).toHaveLength(1)
-    expect(rows[0][4]).toBe('0 samples')
+    expect(rows[0][0]).toBe('No records in this period.')
+    expect(rows.flat()).not.toContain('TOTAL')
+  })
+
+  it('one sample → "1 sample" (singular)', async () => {
+    const rows = await xlsxRows('from=2025-06-11&to=2025-06-11')
+    const summary = rows[rows.length - 1]
+    expect(summary[0]).toBe('TOTAL')
+    expect(summary[4]).toBe('1 sample')
   })
 
   it('returns a PDF named milk-samples', async () => {

@@ -23,9 +23,9 @@ function makeRecord(overrides = {}) {
   }
 }
 
-function createWrapper(record) {
+function createWrapper(record, extra = {}) {
   return mount(MilkRecordCard, {
-    props: { record },
+    props: { record, ...extra },
   })
 }
 
@@ -96,5 +96,22 @@ describe('MilkRecordCard', () => {
     )
     expect(wrapper.find('.cow-name').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('null')
+  })
+
+  // ─── Delete button (Phase 20G) ─────────────────────────────────────────────
+
+  it('hides the delete button by default', () => {
+    const wrapper = createWrapper(makeRecord())
+    expect(wrapper.find('.delete-btn').exists()).toBe(false)
+  })
+
+  it('shows the delete button when canDelete and emits delete with the record', async () => {
+    const rec = makeRecord()
+    const wrapper = createWrapper(rec, { canDelete: true })
+    const btn = wrapper.find('.delete-btn')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('aria-label')).toBeTruthy()
+    await btn.trigger('click')
+    expect(wrapper.emitted('delete')[0]).toEqual([rec])
   })
 })

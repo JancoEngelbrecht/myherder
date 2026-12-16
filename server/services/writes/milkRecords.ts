@@ -157,6 +157,12 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   return { created: true, row }
 }
 
+/** The patch changes the sample number and nothing else. */
+function isSampleOnlyPatch(patch: Record<string, unknown>): boolean {
+  const keys = Object.keys(patch || {})
+  return keys.length > 0 && keys.every((k) => k === 'sample_number')
+}
+
 export async function update(
   ctx: WriteContext,
   id: string,
@@ -165,7 +171,11 @@ export async function update(
 ) {
   assertAllowed(ctx, { permission: PERMISSION })
   const existing = await findInFarm(ctx, table, id, 'Milk record not found')
-  assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to edit this record')
+  // Anyone who records milk may label any milking's lab bottle; litres and the
+  // discard flag stay with the person who recorded it (or an admin)
+  if (!isSampleOnlyPatch(patch)) {
+    assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to edit this record')
+  }
   assertNotStale(existing, options.baseUpdatedAt)
 
   const value = validate(updateSchema, patch, { partial: true })
@@ -193,8 +203,9 @@ export async function update(
 }
 
 export async function remove(ctx: WriteContext, id: string) {
-  assertAllowed(ctx, { adminOnly: true })
+  assertAllowed(ctx, { permission: PERMISSION })
   const existing = await findInFarm(ctx, table, id, 'Milk record not found')
+  assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to delete this record')
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
   await recordTombstone(ctx, entityType, id)
   await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })

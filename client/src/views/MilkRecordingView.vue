@@ -232,8 +232,10 @@ const duplicateSamples = computed(() => {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
-function handleUpdate(cowId, litres) {
-  milkStore.autoSave(cowId, { litres }, saveContext(cowId))
+/** litres null = the box was cleared: the cow has no milking this session. */
+function handleUpdate(cowId, litres: number | null) {
+  if (litres === null) milkStore.removeRecord(cowId)
+  else milkStore.autoSave(cowId, { litres }, saveContext(cowId))
 }
 
 function handleSampleUpdate(cowId, sampleNumber: string) {

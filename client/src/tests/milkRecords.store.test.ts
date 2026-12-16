@@ -10,6 +10,7 @@ vi.mock('../services/api', () => ({
     get: vi.fn(),
     post: vi.fn(),
     put: vi.fn(),
+    delete: vi.fn(),
   },
 }))
 
@@ -19,6 +20,7 @@ vi.mock('../db/indexedDB', () => ({
       bulkPut: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue(undefined),
       put: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
       where: vi.fn(() => ({
         equals: vi.fn(() => ({
           and: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })),
@@ -666,6 +668,162 @@ describe('useMilkRecordsStore', () => {
       expect(db.milkRecords.put).toHaveBeenLastCalledWith(
         expect.objectContaining({ litres: 10, sample_number: 'F6' })
       )
+    })
+  })
+
+  // ─── removeRecord / deleteById (Phase 20G) ────────────────────────────────
+
+  describe('removeRecord', () => {
+    const ctx = { session: 'morning', date: '2026-02-22' }
+
+    async function loaded(rows: any[] = []) {
+      api.get.mockResolvedValue({ data: rows })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      return store
+    }
+
+    it('clear during the debounce of a new record → no write at all', async () => {
+      const store = await loaded()
+      store.autoSave('cow-1', { litres: 7 }, ctx)
+      await store.removeRecord('cow-1')
+      await vi.runAllTimersAsync()
+
+      expect(api.post).not.toHaveBeenCalled()
+      expect(api.delete).not.toHaveBeenCalled()
+      expect(store.getRecord('cow-1')).toBeNull()
+    })
+
+    it('clear a saved record → api.delete + Dexie delete; new litres create a new id', async () => {
+      const db = (await import('../db/indexedDB')).default
+      const store = await loaded([RECORD])
+      api.delete.mockResolvedValue({ data: { message: 'ok' } })
+
+      await store.removeRecord('cow-1')
+
+      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1')
+      expect(db.milkRecords.delete).toHaveBeenCalledWith('rec-1')
+      expect(store.getRecord('cow-1')).toBeNull()
+      expect(store.getStatus('cow-1')).toBe('removed')
+
+      api.post.mockImplementation(async (_url, body) => ({ data: body }))
+      store.autoSave('cow-1', { litres: 9 }, ctx)
+      await vi.runAllTimersAsync()
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.put).not.toHaveBeenCalled()
+      const created = api.post.mock.calls[0][1]
+      expect(created.id).not.toBe('rec-1')
+    })
+
+    it('offline → the delete is queued', async () => {
+      const { enqueue, isOfflineError } = await import('../services/syncManager')
+      const store = await loaded([RECORD])
+      api.delete.mockRejectedValue(new Error('Network Error'))
+      vi.mocked(isOfflineError).mockReturnValue(true)
+
+      await store.removeRecord('cow-1')
+
+      expect(enqueue).toHaveBeenCalledWith(
+        'milkRecords',
+        'delete',
+        'rec-1',
+        { id: 'rec-1' },
+        expect.anything()
+      )
+      expect(store.getRecord('cow-1')).toBeNull()
+    })
+
+    it('create in flight + clear → the delete runs after the create', async () => {
+      const store = await loaded()
+      const order: string[] = []
+      let finishCreate: (v: any) => void = () => {}
+      api.post.mockImplementation(
+        (_url, body) =>
+          new Promise((resolve) => {
+            finishCreate = () => {
+              order.push('create')
+              resolve({ data: body })
+            }
+          })
+      )
+      api.delete.mockImplementation(async () => {
+        order.push('delete')
+        return { data: {} }
+      })
+
+      store.autoSave('cow-1', { litres: 4 }, ctx)
+      await vi.advanceTimersByTimeAsync(1600) // debounce fires, create in flight
+      const id = api.post.mock.calls[0][1].id
+      const removing = store.removeRecord('cow-1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.delete).not.toHaveBeenCalled()
+
+      finishCreate(null)
+      await removing
+
+      expect(order).toEqual(['create', 'delete'])
+      expect(api.delete).toHaveBeenCalledWith(`/milk-records/${id}`)
+      expect(store.getRecord('cow-1')).toBeNull()
+    })
+
+    it('403 → status error, record kept', async () => {
+      const db = (await import('../db/indexedDB')).default
+      const store = await loaded([RECORD])
+      api.delete.mockRejectedValue({
+        response: { status: 403, data: { error: 'Not authorised to delete this record' } },
+      })
+
+      await store.removeRecord('cow-1')
+
+      expect(store.getStatus('cow-1')).toBe('error')
+      expect(store.getRecord('cow-1')).toEqual(RECORD)
+      expect(store.error).toBeTruthy()
+      expect(db.milkRecords.delete).not.toHaveBeenCalled()
+    })
+
+    it('keeps the sample number as a draft under a new id after clearing', async () => {
+      const store = await loaded([{ ...RECORD, sample_number: 'S9' }])
+      api.delete.mockResolvedValue({ data: {} })
+
+      await store.removeRecord('cow-1')
+
+      const draft = store.getRecord('cow-1')
+      expect(draft.sample_number).toBe('S9')
+      expect(draft.litres).toBeUndefined()
+      expect(draft.id).not.toBe('rec-1')
+      // The draft itself is never written
+      await vi.runAllTimersAsync()
+      expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('a 404 (already deleted elsewhere) counts as removed', async () => {
+      const store = await loaded([RECORD])
+      api.delete.mockRejectedValue({ response: { status: 404, data: {} } })
+      await store.removeRecord('cow-1')
+      expect(store.getStatus('cow-1')).toBe('removed')
+      expect(store.getRecord('cow-1')).toBeNull()
+    })
+  })
+
+  describe('deleteById', () => {
+    it('deletes a history record and drops it from the screen map', async () => {
+      const db = (await import('../db/indexedDB')).default
+      api.get.mockResolvedValue({ data: [RECORD] })
+      api.delete.mockResolvedValue({ data: {} })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      await store.deleteById({ id: 'rec-1', animal_id: 'cow-1' })
+
+      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1')
+      expect(db.milkRecords.delete).toHaveBeenCalledWith('rec-1')
+      expect(store.getRecord('cow-1')).toBeNull()
+    })
+
+    it('throws on a refusal so the screen can say so', async () => {
+      api.delete.mockRejectedValue({ response: { status: 403, data: { error: 'no' } } })
+      const store = useMilkRecordsStore()
+      await expect(store.deleteById({ id: 'rec-9', animal_id: 'cow-9' })).rejects.toBeTruthy()
     })
   })
 

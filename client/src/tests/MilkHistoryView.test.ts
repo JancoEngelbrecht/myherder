@@ -9,7 +9,12 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../services/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), delete: vi.fn() },
+}))
+
+const toastShow = vi.hoisted(() => vi.fn())
+vi.mock('../composables/useToast', () => ({
+  useToast: () => ({ show: toastShow }),
 }))
 
 vi.mock('../services/syncManager', () => {
@@ -47,6 +52,7 @@ vi.mock('../db/indexedDB', () => ({
     milkRecords: {
       toArray: vi.fn().mockResolvedValue([]),
       bulkGet: vi.fn().mockResolvedValue([]),
+      delete: vi.fn().mockResolvedValue(undefined),
     },
     syncQueue: {
       where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })) })),
@@ -352,5 +358,108 @@ describe('MilkHistoryView', () => {
     const listCall = api.get.mock.calls.find(([url]) => url === '/milk-records')
     expect(listCall[1].params).not.toHaveProperty('from', '')
     expect(listCall[1].params.from).toBeUndefined()
+  })
+
+  // ─── Delete (Phase 20G) ────────────────────────────────────────────────────
+
+  async function loginAs(user) {
+    const { useAuthStore } = await import('../stores/auth')
+    useAuthStore().user = user
+  }
+  const worker = { id: 'user-2', role: 'worker', permissions: ['can_record_milk'] }
+
+  it('shows the bin only on records the worker recorded; an admin sees it on all', async () => {
+    mockApiResponse([makeRecord('1', { recorded_by: 'user-2' }), makeRecord('2')], 2)
+    await loginAs(worker)
+    const wrapper = createWrapper()
+    await flushPromises()
+    const bins = wrapper.findAll('.milk-record-card').map((c) => c.find('.delete-btn').exists())
+    expect(bins).toEqual([true, false])
+
+    await loginAs({ id: 'user-9', role: 'admin', permissions: [] })
+    await flushPromises()
+    expect(wrapper.findAll('.delete-btn').length).toBe(2)
+  })
+
+  it('a worker without can_record_milk sees no bin, even on own records', async () => {
+    mockApiResponse([makeRecord('1', { recorded_by: 'user-2' })], 1)
+    await loginAs({ ...worker, permissions: [] })
+    const wrapper = createWrapper()
+    await flushPromises()
+    expect(wrapper.find('.delete-btn').exists()).toBe(false)
+  })
+
+  it('a record still queued offline shows the bin to the worker who queued it', async () => {
+    const db = (await import('../db/indexedDB')).default
+    vi.mocked(db.syncQueue.where).mockReturnValueOnce({
+      equals: vi.fn(() => ({
+        toArray: vi
+          .fn()
+          .mockResolvedValue([
+            { id: 'q1', entityType: 'milkRecords', action: 'create', userId: 'user-2' },
+          ]),
+      })),
+    } as any)
+    vi.mocked(db.milkRecords.bulkGet).mockResolvedValueOnce([
+      {
+        ...makeRecord('q1', { recording_date: new Date().toISOString().slice(0, 10) }),
+        recorded_by: undefined,
+      },
+    ] as any)
+    mockApiResponse([], 0)
+    await loginAs(worker)
+    const wrapper = createWrapper()
+    await flushPromises()
+    expect(wrapper.findAll('.milk-record-card').length).toBe(1)
+    expect(wrapper.find('.delete-btn').exists()).toBe(true)
+  })
+
+  it('confirm deletes through the store and removes the card', async () => {
+    mockApiResponse([makeRecord('1'), makeRecord('2')], 2)
+    api.delete.mockResolvedValue({ data: {} })
+    await loginAs({ id: 'user-1', role: 'admin', permissions: [] })
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.findAll('.delete-btn')[0].trigger('click')
+    expect(wrapper.find('.dialog').exists()).toBe(true)
+    await wrapper.find('.dialog .btn-danger').trigger('click')
+    await flushPromises()
+
+    expect(api.delete).toHaveBeenCalledWith('/milk-records/1')
+    expect(wrapper.findAll('.milk-record-card').length).toBe(1)
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    expect(toastShow).toHaveBeenCalledWith('milkHistory.deleted', 'success')
+  })
+
+  it('cancel does nothing', async () => {
+    mockApiResponse([makeRecord('1')], 1)
+    await loginAs({ id: 'user-1', role: 'admin', permissions: [] })
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.find('.delete-btn').trigger('click')
+    await wrapper.find('.dialog .btn-secondary').trigger('click')
+    await flushPromises()
+
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.milk-record-card').length).toBe(1)
+  })
+
+  it('an error shows a toast and keeps the card', async () => {
+    mockApiResponse([makeRecord('1')], 1)
+    api.delete.mockRejectedValue({
+      response: { status: 403, data: { error: 'Not authorised to delete this record' } },
+    })
+    await loginAs({ id: 'user-1', role: 'admin', permissions: [] })
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.find('.delete-btn').trigger('click')
+    await wrapper.find('.dialog .btn-danger').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.milk-record-card').length).toBe(1)
+    expect(toastShow).toHaveBeenCalledWith(expect.any(String), 'error')
   })
 })

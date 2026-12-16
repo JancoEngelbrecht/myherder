@@ -237,7 +237,7 @@ async function getMilkSamplesData(from, to, farmId) {
     summaryRow: {
       date: 'TOTAL',
       litres: totalLitres.toFixed(2),
-      sample_number: `${records.length} samples`,
+      sample_number: `${records.length} ${records.length === 1 ? 'sample' : 'samples'}`,
     },
   }
 }

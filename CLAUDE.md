@@ -112,8 +112,8 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/milk-records/summary?date=YYYY-MM-DD` — session totals for a date
 - `GET /api/milk-records/:id` — single record with joins
 - `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate). Optional `sample_number` (lab bottle no., free text max 20, trimmed, stored in capitals, blank → NULL; migration 045); never unique-checked: the recording screen warns when two cows in one session share one, and a sample number is only saved with litres
-- `PUT /api/milk-records/:id` — update litres/discard/`sample_number` (patch: only the fields sent); owner or admin only
-- `DELETE /api/milk-records/:id` — admin only
+- `PUT /api/milk-records/:id` — update litres/discard/`sample_number` (patch: only the fields sent); owner or admin only, except a patch with only `sample_number`, which anyone with `can_record_milk` may send for any milking of the farm (labelling bottles)
+- `DELETE /api/milk-records/:id` — the recorder or an admin (`can_record_milk`; same rule for sync push `delete`); hard delete + sync tombstone. On the recording screen an empty litres box removes the record (a typed `0` saves 0 L); Milk History shows a bin to the same people
 - `GET /api/treatments?animal_id=X` — with medication/user names joined; `GET /api/treatments/withdrawal` — latest per cow on withdrawal; POST auto-calculates `withdrawal_end_milk`/`withdrawal_end_meat`
 - `POST /api/treatments/batch` — "treat a group" (`can_log_treatments`); body `{ batch_id, treatments: [{ id?, animal_id }] (1..500), treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. One treatment per animal in one transaction (all-or-nothing), each with its own withdrawal dates; `total_cost` split in cents, remainder on the first animal; same `batch_id` again returns the existing batch (200, else 201); 404 if an animal or medication is missing/other farm. Returns `{ batch_id, count, treatments[] }`. `DELETE /api/treatments/batch/:batchId` — admin only; deletes the whole batch + a sync tombstone per treatment, one audit entry. `GET /api/treatments/:id` adds `batch_size` when `batch_id` is set. Treatment rows carry nullable `batch_id` (migration 043); queued offline creates send it per row through the normal create path
 - `GET/POST /api/health-issues`, `PATCH /api/health-issues/:id/status`, `DELETE /api/health-issues/:id`
@@ -140,12 +140,12 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/settings` — **public** (no auth); returns key-value object `{ farm_name, default_language }`
 - `PATCH /api/settings` — admin only; upserts settings `{ farm_name?, default_language? }`
 - `GET /api/export` — admin only; JSON dump of all tables (hashes stripped)
-- `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header.
+- `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header. A report with no rows shows "No records in this period." instead of its TOTAL row.
   - `GET /api/reports/treatment-history` — all treatments with medications, costs, vet visits, linked health issues
   - `GET /api/reports/discarded-milk` — all discarded milk records with reasons
   - `GET /api/reports/medication-usage` — grouped by medication: usage count, total cost, % of treatments
   - `GET /api/reports/milk-production` — per-cow production summary with session averages
-  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count
+  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count ("1 sample" / "N samples")
   - `GET /api/reports/breeding` — all breeding events with type breakdown
   - `GET /api/reports/herd-health` — health issues with severity, resolution time, linked treatment count
 - `GET /api/audit-log` — admin only; paginated `{ data: [...], total }`. Filters: `entity_type`, `entity_id`, `user_id`, `action`, `from`, `to`

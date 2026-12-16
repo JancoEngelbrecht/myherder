@@ -129,6 +129,9 @@ function createPdfDocument({ title, farmName, dateRange, generatedBy }: PdfOptio
   return { doc, finalize }
 }
 
+/** Shown in place of the summary row when a report has no rows. */
+const NO_RECORDS_TEXT = 'No records in this period.'
+
 function drawPdfTable(
   doc: typeof PDFDocument.prototype,
   { columns, rows, summaryRow }: PdfTableOptions
@@ -201,8 +204,21 @@ function drawPdfTable(
     y += rowHeight
   }
 
-  // Summary row
-  if (summaryRow) {
+  // Nothing in the period: say so instead of a summary of zeros
+  if (rows.length === 0) {
+    y = checkPageBreak(y, rowHeight + 4)
+    y += 4
+    doc
+      .font(FONT_REGULAR)
+      .fontSize(fontSize + 1)
+      .fillColor('#666')
+    doc.text(NO_RECORDS_TEXT, PAGE_MARGIN + 3, y + (rowHeight - fontSize) / 2, {
+      width: pageWidth - 6,
+      lineBreak: false,
+    })
+    y += rowHeight
+  } else if (summaryRow) {
+    // Summary row
     y = checkPageBreak(y, rowHeight + 4)
     y += 4
     const cells = columns.map((c) => summaryRow[c.key] ?? '')
@@ -271,8 +287,13 @@ async function createExcelReport({
     ws.addRow(columns.map((c) => row[c.key] ?? ''))
   }
 
-  // Summary row
-  if (summaryRow) {
+  if (rows.length === 0) {
+    // Nothing in the period: say so instead of a summary of zeros
+    const emptyRow = ws.addRow([NO_RECORDS_TEXT])
+    emptyRow.font = { italic: true, color: { argb: 'FF666666' } }
+    ws.mergeCells(emptyRow.number, 1, emptyRow.number, columns.length)
+  } else if (summaryRow) {
+    // Summary row
     const sRow = ws.addRow(columns.map((c) => summaryRow[c.key] ?? ''))
     sRow.eachCell((cell) => {
       cell.font = { bold: true }

@@ -98,13 +98,26 @@ describe('MilkEntryCard', () => {
     expect(wrapper.emitted('update')[0]).toEqual([15.5])
   })
 
-  it('emits update(0) when the field is cleared', async () => {
+  it('emits update(null) when the field is cleared (no record, not 0 L)', async () => {
     const wrapper = mountCard({ record: savedRecord })
-    const input = wrapper.find('input')
+    const input = wrapper.find('input[type="number"]')
     await input.setValue('')
-    await input.trigger('input')
+
     expect(wrapper.emitted('update')).toBeTruthy()
+    expect(wrapper.emitted('update')[0]).toEqual([null])
+  })
+
+  it('emits update(0) when 0 is typed on purpose', async () => {
+    const wrapper = mountCard()
+    const input = wrapper.find('input[type="number"]')
+    await input.setValue('0')
+
     expect(wrapper.emitted('update')[0]).toEqual([0])
+  })
+
+  it('shows a Removed badge when syncStatus is removed', () => {
+    const wrapper = mountCard({ syncStatus: 'removed' })
+    expect(wrapper.find('.sync-badge').text()).toContain('Removed')
   })
 
   it('does not emit update for negative values', async () => {

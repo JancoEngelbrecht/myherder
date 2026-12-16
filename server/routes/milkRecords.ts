@@ -4,7 +4,6 @@ const db = require('../config/database')
 const authenticate = require('../middleware/auth')
 const tenantScope = require('../middleware/tenantScope')
 const authorize = require('../middleware/authorize')
-const { requireAdmin } = authorize
 const {
   ISO_DATE_RE,
   MAX_SEARCH_LENGTH,
@@ -225,8 +224,8 @@ router.put('/:id', authorize('can_record_milk'), async (req, res, next) => {
   }
 })
 
-// DELETE /api/milk-records/:id — admin only
-router.delete('/:id', requireAdmin, async (req, res, next) => {
+// DELETE /api/milk-records/:id — the recorder or an admin (checked in the write service)
+router.delete('/:id', authorize('can_record_milk'), async (req, res, next) => {
   try {
     await withWrite(req, (ctx) => milkWrites.remove(ctx, req.params.id))
     res.json({ message: 'Milk record deleted' })

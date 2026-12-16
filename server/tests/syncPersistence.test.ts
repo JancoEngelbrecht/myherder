@@ -430,7 +430,7 @@ describe('sync: animals', () => {
 // ── Permission parity & tenant integrity ────────────────────────
 
 describe('sync: permission parity', () => {
-  it('refuses a worker deleting their own milk record (REST is admin-only)', async () => {
+  it('lets a worker delete their own milk record (REST: owner or admin)', async () => {
     const c = change('milkRecords', 'create', {
       animal_id: cowId,
       session: 'morning',
@@ -439,8 +439,8 @@ describe('sync: permission parity', () => {
     })
     await push([c])
     const res = await push([change('milkRecords', 'delete', { id: c.id })])
-    expect(res.body.results[0].status).toBe('error')
-    expect(await db('milk_records').where({ id: c.id }).first()).toBeTruthy()
+    expect(res.body.results[0].status).toBe('applied')
+    expect(await db('milk_records').where({ id: c.id }).first()).toBeUndefined()
   })
 
   it('refuses records pointing at another farm’s animal', async () => {
