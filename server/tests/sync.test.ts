@@ -474,6 +474,53 @@ describe('POST /api/sync/push — permission checks', () => {
     expect(res.body.results[0].status).toBe('applied')
   })
 
+  it('sync push create and update carry the milk sample number', async () => {
+    const animalId = randomUUID()
+    const now = new Date().toISOString()
+    await db('animals').insert({
+      id: animalId,
+      farm_id: DEFAULT_FARM_ID,
+      tag_number: `SMP-${animalId.slice(0, 6)}`,
+      sex: 'female',
+      status: 'active',
+      created_at: now,
+      updated_at: now,
+    })
+    const recordId = randomUUID()
+    const push = (change) =>
+      request(app)
+        .post('/api/sync/push')
+        .set('Authorization', adminToken())
+        .send({ deviceId: randomUUID(), changes: [change] })
+
+    const created = await push({
+      entityType: 'milkRecords',
+      action: 'create',
+      id: recordId,
+      data: {
+        id: recordId,
+        animal_id: animalId,
+        recording_date: '2024-02-01',
+        session: 'morning',
+        litres: 10,
+        sample_number: ' S-1 ',
+      },
+    })
+    expect(created.body.results[0].status).toBe('applied')
+    expect((await db('milk_records').where({ id: recordId }).first()).sample_number).toBe('S-1')
+
+    const updated = await push({
+      entityType: 'milkRecords',
+      action: 'update',
+      id: recordId,
+      data: { sample_number: 'S-2' },
+    })
+    expect(updated.body.results[0].status).toBe('applied')
+    const row = await db('milk_records').where({ id: recordId }).first()
+    expect(row.sample_number).toBe('S-2')
+    expect(Number(row.litres)).toBe(10)
+  })
+
   it('admin can sync breedTypes changes', async () => {
     const id = randomUUID()
     const now = new Date().toISOString()

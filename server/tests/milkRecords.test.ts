@@ -418,3 +418,67 @@ describe('GET /api/milk-records unbounded guard', () => {
     expect(res.body).toHaveProperty('total')
   })
 })
+
+// ── sample_number (Phase 20F) ───────────────────────────────────────────────
+
+describe('milk record sample_number', () => {
+  function postRecord(animalId, extra = {}) {
+    return request(app)
+      .post('/api/milk-records')
+      .set('Authorization', adminToken())
+      .send({
+        animal_id: animalId,
+        session: 'morning',
+        litres: 11,
+        recording_date: '2026-03-10',
+        ...extra,
+      })
+  }
+
+  it('stores a trimmed sample number on create', async () => {
+    const animalId = await createAnimal()
+    const res = await postRecord(animalId, { sample_number: '  A-0042 ' })
+    expect(res.status).toBe(201)
+    const row = await db('milk_records').where({ id: res.body.id }).first()
+    expect(row.sample_number).toBe('A-0042')
+  })
+
+  it('stores an empty sample number as null', async () => {
+    const animalId = await createAnimal()
+    const res = await postRecord(animalId, { sample_number: '' })
+    expect(res.status).toBe(201)
+    const row = await db('milk_records').where({ id: res.body.id }).first()
+    expect(row.sample_number).toBeNull()
+  })
+
+  it('rejects a sample number over 20 characters', async () => {
+    const animalId = await createAnimal()
+    const res = await postRecord(animalId, { sample_number: 'x'.repeat(21) })
+    expect(res.status).toBe(400)
+  })
+
+  it('updates only the sample number, litres unchanged', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { litres: 9.5 })
+    const res = await request(app)
+      .put(`/api/milk-records/${id}`)
+      .set('Authorization', adminToken())
+      .send({ sample_number: '007' })
+    expect(res.status).toBe(200)
+    const row = await db('milk_records').where({ id }).first()
+    expect(row.sample_number).toBe('007')
+    expect(Number(row.litres)).toBe(9.5)
+  })
+
+  it('clears the sample number when updated to blank', async () => {
+    const animalId = await createAnimal()
+    const id = await createRecord(animalId, { sample_number: 'B12' })
+    const res = await request(app)
+      .put(`/api/milk-records/${id}`)
+      .set('Authorization', adminToken())
+      .send({ sample_number: '  ' })
+    expect(res.status).toBe(200)
+    const row = await db('milk_records').where({ id }).first()
+    expect(row.sample_number).toBeNull()
+  })
+})

@@ -1,0 +1,152 @@
+# Phase 20F: Milk sample number (monster nommer)
+
+> Parent: [PLAN.md](../PLAN.md) → Phase 20 (Farmer Feedback Round)
+> Status: IN PROGRESS — planned 2026-12-16 (discussion with the user, decisions below)
+> **Gate:** run the [Phase 20 prerequisite check](../PLAN.md#phase-20-farmer-feedback-round--not-started) first
+> Siblings: [20B Melk](melk-calving-phase.md) · [20C Bulk treatment](bulk-treatment.md) · [20D Breeding alerts](breeding-push-alerts.md) · [20E Breeding backfill](breeding-backfill-fixes.md)
+> Independent of 20D/20E (no shared files). Migration **045** (043 = 20C, 044 reserved for 20D).
+
+## Progress
+
+> Updated by the agent working on this sub-plan, at the start and end of every slice. Read this first.
+
+| Field         | Value       |
+| ------------- | ----------- |
+| Status        | IN PROGRESS |
+| Current slice | 1           |
+| Branch        | `phase-20f` |
+| Last commit   | —           |
+| Last updated  | 2026-12-16  |
+| Blockers      | —           |
+
+Mark slices `[x]` only when their **Verify** step passes, and add the commit hash, e.g. `- [x] **Slice 1: …** — \`abc1234\``. A partly done slice stays `[ ]`, and the Handoff log says what's left.
+
+**Owns** (stage only these):
+
+- `server/migrations/045_add_milk_sample_number.js` (new)
+- `server/services/writes/milkRecords.ts`
+- `server/routes/milkRecords.ts` (search filter only)
+- `server/routes/reports/production.ts` (new `milk-samples` route only; the existing reports stay untouched)
+- `client/src/views/admin/ReportsView.vue` (one `reportTypes` entry)
+- `client/src/components/molecules/MilkEntryCard.vue`
+- `client/src/components/molecules/MilkRecordCard.vue`
+- `client/src/views/MilkRecordingView.vue`
+- `client/src/views/MilkHistoryView.vue` (offline search only)
+- `client/src/stores/milkRecords.ts`
+- `client/src/i18n/{en,af}.json` (`milkRecording.*`, `milkHistory.*`, `reports.types.milkSamples` keys only)
+- tests:
+  - `server/tests/milkRecords.test.ts`, `server/tests/reports.test.ts`, `server/tests/sync*.test.ts` (milk cases only)
+  - `client/src/tests/{MilkEntryCard,MilkRecordingView,MilkRecordCard,milkRecords.store,ReportsView}.test.*`
+- `CLAUDE.md` (milk-records + reports API notes only)
+- this plan file
+
+**Never touch:** another plan's files, breeding files (20D/20E), treatments files (20C), `client/src/db/indexedDB.ts` (no new index needed).
+
+## Why
+
+Farm-team request (Dec 2026): on milk recording (test) days each cow's milk sample goes into a numbered bottle for the lab. The farmer needs to record that bottle's number (the "monster nommer") with the cow's litres, and send the lab a simple sheet: per milking, the cow, her litres and the sample code, so lab results can be matched back to the cow and session.
+
+## How it works today (checked 2026-12-16)
+
+- `milk_records`: one row per farm/animal/session/date (`session` morning/afternoon/evening, `session_time` HH:MM, `litres`, `milk_discarded`, `discard_reason`, `notes`, `recorded_by`).
+- All writes go through `server/services/writes/milkRecords.ts` (`createSchema` / `updateSchema` Joi, line ~33–57), for REST and `/api/sync/push` alike.
+- `server/routes/milkRecords.ts` selects `mr.*` in `milkQuery()`, so a new column is returned by every GET without changes. `search` does a LIKE on tag/name/recorder (line ~68).
+- Sync pull returns whole rows, and Dexie stores whole rows (`milkRecords: 'id, animal_id, session, recording_date, updated_at'`), so no schema/index change there.
+- Recording screen: `MilkRecordingView.vue` → one `MilkEntryCard` per cow in milk, `@update(litres)` → `milkStore.autoSave(cowId, litres, session, date, discarded, discardReason, sessionTime)` (positional args, debounced, `pendingData` + `flushPending` + `_persist` + `_write` → `writeThrough`). An empty litres box saves `0`.
+- History: `MilkHistoryView.vue` lists `MilkRecordCard` (read-only, no edit screen). Online search uses the REST `search` param; offline search filters local rows (line ~325).
+- Report: `GET /api/reports/milk-production` = one row **per cow** for the whole range (totals, days, session averages). `generateReport()` (`reports/shared.ts`) draws **one** table: `drawPdfTable` once / `createExcelReport` one worksheet.
+
+## Decisions (agreed with the user 2026-12-16)
+
+- **D1 Per cow, per session.** `sample_number` lives on `milk_records` (each record = one cow's milking).
+- **D2 Always shown, optional.** Every entry card has the field; empty is fine. No "test day" switch.
+- **D3 Free text, max 20 chars**, trimmed; `''` stored as `NULL`. Letters, digits, dashes, leading zeros all allowed. Text keyboard (`inputmode="text"`), not numeric.
+- **D4 Duplicates warn, never block.** Two cows with the same sample number in one session (same date + session, case-insensitive, trimmed) → a warning on both cards. Saves still go through; the server doesn't check (no 409, so offline saves can't fail on sync).
+- **D5 A separate lab report: "Milk Samples" / "Melkmonsters"** (user, 2026-12-16; replaces the earlier "second table in Milk Production" idea). It is sent to the lab, so it stays minimal. `GET /api/reports/milk-samples?from&to&format` (admin, like every report), built with the existing `generateReport()` (one table, no shared-code change). Columns: **Date, Session, Tag #, Litres, Sample No.** (no name, time or recorder). Sorted date ↑, session (morning → afternoon → evening), sample no. ↑ (the order the lab's bottles are likely in). Summary row: sample count + total litres. Milk Production stays exactly as it is.
+- **D6 Sample number needs litres to save.** A record can't exist without litres, and saving `0` would add fake zero milkings to the averages. If the sample number is typed first, the card keeps it locally and shows a hint ("Enter litres to save"); it saves with the litres.
+- **D7 Editing = recording screen.** History stays read-only (shows the number). To fix a number, open that date/session on the recording screen (as for litres today).
+- **D8 Search finds sample numbers.** History search (online `search` param and offline filter) also matches `sample_number`.
+- **D9 The lab report lists only milkings with a sample number** (user, 2026-12-16), PDF and Excel alike; deleted animals left out (like the other reports). No sample numbers in the range → the file has just the header and a "0 samples" summary row.
+
+---
+
+## Slices
+
+- [ ] **Slice 1: Column + write service** (D1, D3)
+  - Migration `045_add_milk_sample_number.js`: `milk_records.sample_number` `string(20)` nullable. Down drops it. No index (searched only together with farm/date filters, like `notes`).
+  - `writes/milkRecords.ts`: `sample_number: Joi.string().trim().max(20).allow('', null)` in `createSchema` and `updateSchema`; normalise `''` → `null` before insert/update (same spot as `notes`). Include it in the audit values (comes for free if the insert/patch object is audited).
+  - Tests (`milkRecords.test.ts`): create with sample → stored trimmed; `''` → null; 21 chars → 400; update sample only → saved, litres unchanged; sync push create + update carry it (milk case in the sync test file).
+  - Verify: `npm run migrate` on dev, `npm test -- --testPathPatterns="milkRecords|sync"`
+  - Commit: `feat(20F-S1): milk_records.sample_number + write service`
+
+- [ ] **Slice 2: Search by sample number** (D8)
+  - `routes/milkRecords.ts` `search`: add `.orWhere('mr.sample_number', 'like', s)`.
+  - `MilkHistoryView.vue` offline filter: also match `r.sample_number`.
+  - `MilkRecordCard.vue`: show "Sample no. A-0042" (mono) when set.
+  - Tests: REST search by sample → found; MilkRecordCard shows it when set, hides the line when null.
+  - Verify: `npm test -- --testPathPatterns=milkRecords` + `cd client && npx vitest run src/tests/MilkRecordCard.test.*`
+  - Commit: `feat(20F-S2): milk history shows and searches sample numbers`
+
+- [ ] **Slice 3: Store saves the sample number** (D6)
+  - `stores/milkRecords.ts`: change `autoSave` to `autoSave(cowId, { litres?, sampleNumber? }, ctx)` where `ctx = { session, date, discarded, discardReason, sessionTime }` (the positional list doesn't scale). Thread it through `pendingData`, `_persist`, `_write`: create body adds `sample_number`; an update sends only the changed field(s) as the patch.
+  - New record + sample only (no litres yet): keep `records[cowId].sample_number` locally, set status `'idle'`/no write; the next litres save includes it. Existing record + sample change → update patch `{ sample_number }`.
+  - `flushPending` keeps working with the new shape (navigating away mid-debounce still saves both).
+  - Update the one caller (`MilkRecordingView.handleUpdate`) to the new signature.
+  - Tests (`milkRecords.store.test`): litres then sample → one create with both after debounce (or create + patch); sample then litres → one create with both; sample alone on new record → no write; sample change on existing record → patch with only `sample_number`; offline → queued entry carries it (queue folding keeps both fields).
+  - Verify: `cd client && npx vitest run src/tests/milkRecords.store.test.*`
+  - Commit: `feat(20F-S3): milk store saves sample numbers, waits for litres`
+
+- [ ] **Slice 4: Entry card field + duplicate warning** (D2, D4, D6)
+  - `MilkEntryCard.vue`: second input "Sample no." beside/under litres (keep the card compact on a 360px phone; litres stays the first, autofocused field). `maxlength="20"`, `inputmode="text"`, `autocapitalize="characters"`. Same "don't overwrite while focused" sync from the prop as litres. Emits `update-sample` (string). Props: `duplicateSample: boolean` → warning text under the field; hint "Enter litres to save" when there's a sample but no record yet. Disabled when `readonly`.
+  - `MilkRecordingView.vue`: `duplicateSamples` computed: count the session's records' trimmed upper-cased `sample_number`s, a set of the ones seen twice or more; pass `:duplicate-sample` per cow. Wire `@update-sample` → `milkStore.autoSave(cowId, { sampleNumber }, ctx)`.
+  - i18n (`en` / `af`): `milkRecording.sampleNumber` "Sample no." / "Monsternr.", `milkRecording.sampleDuplicate` "Same sample no. as another cow" / "Selfde monsternr. as 'n ander koei", `milkRecording.sampleNeedsLitres` "Enter litres to save" / "Vul liters in om te stoor", `milkHistory.sampleNumber`.
+  - Tests: card emits `update-sample`; readonly disables it; duplicate prop shows the warning; view marks both cows when two share a number (case/space-insensitive), not when unique.
+  - Verify: `cd client && npx vitest run src/tests/MilkEntryCard.test.* src/tests/MilkRecordingView.test.*`
+  - Commit: `feat(20F-S4): sample number on the milk entry card, duplicate warning`
+
+- [ ] **Slice 5: Milk Samples lab report** (D5, D9)
+  - `reports/production.ts`: new `milkSamplesColumns` (Date, Session, Tag #, Litres, Sample No.) + `getMilkSamplesData(from, to, farmId)`: `milk_records` join animals (`whereNull('c.deleted_at')`), farm, `recording_date` between `from` and `to`, `whereNotNull('mr.sample_number')`; order by date, session via `CASE` (morning 1, afternoon 2, evening 3), then sample number by `LENGTH(sample_number)` and value, so "9" comes before "10" (plain text order would put "10" first; same in SQLite and MySQL). Rows use `formatDate()`, litres `toFixed(2)`. Summary row: `date: 'TOTAL'`, litres total, `sample_number: '<n> samples'`. Route `GET /milk-samples` → `generateReport({ title: 'Milk Samples', sheetName: 'Milk Samples', slug: 'milk-samples', … })`. Copy the discarded-milk route in the same file; no change to `shared.ts` / `reportService.ts`.
+  - `ReportsView.vue`: add `{ key: 'milkSamples', icon: '🧪', slug: 'milk-samples' }` after `milkProduction`.
+  - i18n `reports.types.milkSamples`: en name "Milk Samples", desc "Sample numbers per milking, to send to the lab"; af name "Melkmonsters", desc "Monsternommers per melking, om na die lab te stuur".
+  - Tests (`reports.test.ts`): xlsx lists a record with a sample number and leaves out one without; deleted animal left out; sort order (date, session, sample no.); no samples → 0-samples summary; pdf returns `application/pdf` with `milk-samples` in the filename; worker → 403 (admin only). `ReportsView` test: the new card shows (if a ReportsView test exists; otherwise skip).
+  - Verify: `npm test -- --testPathPatterns=reports`; generate one PDF + xlsx from dev and look at them
+  - Commit: `feat(20F-S5): milk samples report for the lab`
+
+## Release checklist
+
+- [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green; `npm run test:mysql` (migration + the report's `CASE` sort on MariaDB)
+- [ ] CLAUDE.md: `milk_records.sample_number` in the milk-records API notes (POST/PUT accept it, `search` matches it); new `GET /api/reports/milk-samples` in the reports list (Date, Session, Tag #, Litres, Sample No.; only records with a sample number)
+- [ ] Rebuild `client/dist`, push, deploy (migration 045 runs on deploy)
+- [ ] Tell the farm team: the sample box is on every cow card; type litres too or it won't save
+
+## Out of scope
+
+- Importing lab results (fat/protein/SCC) against the sample number — possible follow-up once numbers are in
+- A "test day" mode / hiding the field on normal days (D2)
+- Editing records from Milk History (D7)
+- Server-side duplicate check (D4)
+- Cow name / time / recorder on the lab sheet (D5: kept minimal for the lab)
+- Changing the Milk Production report (D5)
+
+## Progress log
+
+| Date       | Who  | What                                             |
+| ---------- | ---- | ------------------------------------------------ |
+| 2026-12-16 | main | Plan written from user discussion                |
+| 2026-12-16 | main | Report changed to a separate lab report (D5, D9) |
+
+## Deviations
+
+Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No design-level mismatch.
+
+- **Line refs:** Joi schemas are at lines 33–58 of `writes/milkRecords.ts`, `search` at line 68 of `routes/milkRecords.ts`, and the offline search filter in `MilkHistoryView.getLocalRecords()` at ~line 322. All match.
+- **`validate()` uses `stripUnknown`:** today a `sample_number` sent to the server is dropped without an error, so the schema change alone makes it stored.
+- **Slice 3, sample-only drafts:** `records[cowId]` may now hold a draft without litres. `MilkRecordingView`'s `summary` counts every record as "recorded", so it must count only records with litres (owned file, done in Slice 4).
+- **Slice 3, queued saves:** `_write`'s queued result (`{ ...(cached || createData), ...payload }`) must carry `sample_number` too, or the local copy loses it until the next pull.
+- **Slice 3, tests:** `milkRecords.store.test.ts` has 13 positional `autoSave` calls; all move to the new signature. `MilkRecordingView.test.ts` doesn't call `autoSave`.
+- **Slice 5:** copy the discarded-milk date filter (`>= from`, `<= to` on the DATE column), not milk-production's `whereBetween(from, endTs)`.
+- **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
+
+## Handoff log
+
+_(none yet)_
