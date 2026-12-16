@@ -33,7 +33,8 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - tests:
   - `server/tests/milkRecords.test.ts`, `server/tests/sync.test.ts`, `server/tests/syncPersistence.test.ts` (milk cases only)
   - `client/src/tests/{MilkEntryCard,MilkRecordingView,MilkRecordCard,MilkHistoryView,milkRecords.store}.test.ts`
-- `CLAUDE.md` (milk-records API notes only)
+- `CLAUDE.md` (milk-records API notes + reports note, Slice 5)
+- Slice 5: `server/services/reportService.ts`, `server/routes/reports/production.ts`, `server/tests/reports.test.ts`
 - this plan file
 
 **Never touch:** other plans' files, breeding/treatment files, `client/src/db/indexedDB.ts` (no new index needed).
@@ -114,12 +115,21 @@ Agreed with the user (2026-12-16):
   - Verify: `cd client && npx vitest run src/tests/MilkRecordCard.test.ts src/tests/MilkHistoryView.test.ts`
   - Commit: `feat(20G-S4): delete a milk record from Milk History`
 
+- [x] **Slice 5: Empty report says so** (user, 2026-12-16, 20F follow-up) — `{S5}`
+  - Seen on prod: the Milk Samples report for a range with no sample numbers showed only "TOTAL 0.00 / 0 samples", which looks broken.
+  - `reportService.ts`: when a report has no rows, PDF and Excel show "No records in this period." instead of the summary row (all reports).
+  - `production.ts`: "1 sample" (singular), else "N samples".
+  - Tests (`reports.test.ts`): empty range → the "no records" line and no TOTAL; one sample → "1 sample".
+  - Verify: `npm test -- --testPathPatterns=reports`
+  - Commit: `fix(20G-S5): empty report says "No records in this period."`
+
 ## Release checklist
 
 - [ ] Full `npm test`, `cd client && npm run test:run`, `npm run lint`, `npm --prefix client run typecheck` green
 - [ ] `npm run test:mysql` (only if Slice 1 changed the server)
 - [ ] CLAUDE.md: `DELETE /api/milk-records/:id` = owner or admin (per Q1); an empty litres box removes the record; `PUT` with only `sample_number` = anyone with `can_record_milk`
 - [ ] Rebuild `client/dist`, push, deploy
+- [ ] Tell the farm team: an empty report now says "No records in this period."
 - [ ] Tell the farm team: clear the box to remove a wrong entry; the bin on Milk Records deletes old ones. Then delete the 0.0 L record of cow 1119 (15/12, Aand) from the app.
 
 ## Out of scope
@@ -135,6 +145,7 @@ Agreed with the user (2026-12-16):
 | 2026-12-16 | main | Plan written from user request                                      |
 | 2026-12-16 | main | Q1 = owner or admin, Q2 = same                                      |
 | 2026-12-16 | main | 20F merged; sample-only edits by any milk recorder added to Slice 1 |
+| 2026-12-16 | main | Slice 5 (empty report message) added and built, from user request   |
 
 ## Deviations
 

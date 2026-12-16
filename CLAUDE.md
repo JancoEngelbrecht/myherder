@@ -140,12 +140,12 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/settings` — **public** (no auth); returns key-value object `{ farm_name, default_language }`
 - `PATCH /api/settings` — admin only; upserts settings `{ farm_name?, default_language? }`
 - `GET /api/export` — admin only; JSON dump of all tables (hashes stripped)
-- `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header.
+- `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header. A report with no rows shows "No records in this period." instead of its TOTAL row.
   - `GET /api/reports/treatment-history` — all treatments with medications, costs, vet visits, linked health issues
   - `GET /api/reports/discarded-milk` — all discarded milk records with reasons
   - `GET /api/reports/medication-usage` — grouped by medication: usage count, total cost, % of treatments
   - `GET /api/reports/milk-production` — per-cow production summary with session averages
-  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count
+  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count ("1 sample" / "N samples")
   - `GET /api/reports/breeding` — all breeding events with type breakdown
   - `GET /api/reports/herd-health` — health issues with severity, resolution time, linked treatment count
 - `GET /api/audit-log` — admin only; paginated `{ data: [...], total }`. Filters: `entity_type`, `entity_id`, `user_id`, `action`, `from`, `to`
