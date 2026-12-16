@@ -7,7 +7,7 @@
 // Production (read-only dry run is the default; --apply writes in one transaction):
 //   TZ=UTC NODE_ENV=production node dist/scripts/fixBreedingEventTz.js --deployed-at 2026-12-16T08:00:00Z
 // (the CLI forces TZ=UTC itself: mysql2 reads TIMESTAMPs in the process timezone)
-//   … --farm ANGORA --apply
+//   … --farm ANGORA --apply --expect <digest printed by the approved dry run>
 // Dev: npx tsx server/scripts/fixBreedingEventTz.ts --deployed-at <ISO>
 //
 // A save (audit create, or update that moved event_date) is an OLD-FORM save when
@@ -153,7 +153,7 @@ function lastPregCheckDates(audits: Record<string, any>[]) {
 export async function planFixes(
   knex: any,
   opts: FixOptions
-): Promise<{ fixes: RowFix[]; suspects: StatusSuspect[] }> {
+): Promise<{ fixes: RowFix[]; suspects: StatusSuspect[]; reordered: Reordered[] }> {
   const offsetMinutes = opts.offsetMinutes ?? 120
   const since = opts.since ?? '2026-12-14'
   const deployedMs = toMs(opts.deployedAt)
@@ -226,7 +226,11 @@ export async function planFixes(
     })
   }
 
-  return { fixes, suspects: await findStatusSuspects(knex, opts, since) }
+  return {
+    fixes,
+    suspects: await findStatusSuspects(knex, opts, since, deployedMs),
+    reordered: await findReordered(knex, fixes),
+  }
 }
 
 /**
@@ -236,7 +240,8 @@ export async function planFixes(
 async function findStatusSuspects(
   knex: any,
   opts: FixOptions,
-  since: string
+  since: string,
+  deployedMs: number
 ): Promise<StatusSuspect[]> {
   let q = knex('animals as a')
     .join('farms as f', 'a.farm_id', 'f.id')
@@ -252,16 +257,19 @@ async function findStatusSuspects(
   const ids = Object.keys(byId)
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500)
+    // Every hand-set status, also from before --since (she may have died earlier)
     const audits = await knex('audit_log')
       .where('entity_type', 'animal')
       .whereIn('entity_id', chunk)
-      .where('created_at', '>=', since)
       .select('entity_id', 'new_values', 'created_at')
-    const events = await knex('breeding_events')
-      .whereIn('animal_id', chunk)
-      .whereIn('event_type', Object.keys(STATUS_TRANSITIONS))
-      .where('created_at', '>=', since)
-      .select('animal_id', 'event_type', 'created_at')
+    // Only events logged before the 20E deploy: 20E never revives a sold/dead animal
+    const events = (
+      await knex('breeding_events')
+        .whereIn('animal_id', chunk)
+        .whereIn('event_type', Object.keys(STATUS_TRANSITIONS))
+        .where('created_at', '>=', since)
+        .select('animal_id', 'event_type', 'created_at')
+    ).filter((ev: any) => toMs(ev.created_at) < deployedMs)
 
     // The animal's status just before each status-changing event, from the animal
     // audits written before it. Breeding side effects (`_breeding_event`, 20E) are
@@ -297,6 +305,75 @@ async function findStatusSuspects(
     }
   }
   return suspects
+}
+
+export interface Reordered {
+  farm_code: string
+  tag_number: string
+  status: string
+  newest_before: string
+  newest_after: string
+}
+
+/**
+ * Shifts differ per row (−2h, −4h…), so two events of one animal can swap order.
+ * List animals whose newest status-changing event changes: the status it gave
+ * them may now be wrong (decide by hand; the script never changes a status).
+ */
+async function findReordered(knex: any, fixes: RowFix[]): Promise<Reordered[]> {
+  const shifted = new Map(fixes.map((f) => [f.id, toMs(f.new_event_date)]))
+  const ids = [
+    ...new Set(
+      (
+        await knex('breeding_events')
+          .whereIn('id', [...shifted.keys()])
+          .select('animal_id')
+      ).map((r: any) => r.animal_id)
+    ),
+  ]
+  const out: Reordered[] = []
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await knex('breeding_events as be')
+      .join('animals as a', 'be.animal_id', 'a.id')
+      .join('farms as f', 'be.farm_id', 'f.id')
+      .whereIn('be.animal_id', ids.slice(i, i + 500))
+      .whereIn('be.event_type', Object.keys(STATUS_TRANSITIONS))
+      .select(
+        'be.id',
+        'be.animal_id',
+        'be.event_type',
+        'be.event_date',
+        'a.tag_number',
+        'a.status',
+        'f.code as farm_code'
+      )
+    const byAnimal: Record<string, any[]> = {}
+    for (const r of rows) (byAnimal[r.animal_id] ??= []).push(r)
+    for (const list of Object.values(byAnimal)) {
+      const newest = (msOf: (r: any) => number) =>
+        list.reduce((best, r) => (!best || msOf(r) >= msOf(best) ? r : best), null)
+      const before = newest((r) => toMs(r.event_date))
+      const after = newest((r) => shifted.get(r.id) ?? toMs(r.event_date))
+      if (before.id === after.id) continue
+      out.push({
+        farm_code: before.farm_code,
+        tag_number: before.tag_number,
+        status: before.status,
+        newest_before: before.event_type,
+        newest_after: after.event_type,
+      })
+    }
+  }
+  return out
+}
+
+/** Short fingerprint of a fix list: --apply must name the one the user approved. */
+export function digestOf(fixes: RowFix[]): string {
+  const { createHash } = require('crypto')
+  const lines = fixes
+    .map((f) => `${f.id}|${f.old_event_date}|${f.new_event_date}|${JSON.stringify(f.new_expected)}`)
+    .sort()
+  return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12)
 }
 
 /** Apply in one transaction; one audit entry per row (user null = system). */
@@ -340,7 +417,7 @@ function parseArgs(argv: string[]) {
   return out
 }
 
-function printReport(fixes: RowFix[], suspects: StatusSuspect[]) {
+function printReport(fixes: RowFix[], suspects: StatusSuspect[], reordered: Reordered[]) {
   const short = (iso: string) => iso.slice(0, 16).replace('T', ' ')
   console.log(`\nBreeding events to fix: ${fixes.length}`)
   for (const f of fixes) {
@@ -363,13 +440,22 @@ function printReport(fixes: RowFix[], suspects: StatusSuspect[]) {
       } logged ${short(s.event_created_at)}Z (not changed — decide by hand)`
     )
   }
+  console.log(`\nAnimals whose newest status event changes after the fix: ${reordered.length}`)
+  for (const r of reordered) {
+    console.log(
+      `  ${r.farm_code} ${r.tag_number}: status ${r.status}; newest was ${r.newest_before}, becomes ${r.newest_after} (check the status by hand)`
+    )
+  }
+  console.log(`\nDigest of this list: ${digestOf(fixes)}`)
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (!args['deployed-at'] || args['deployed-at'] === true) {
     console.error('Usage: --deployed-at <ISO> [--farm CODE] [--since 2026-12-14]')
-    console.error('       [--offset-minutes 120] [--apply]   (dry run by default)')
+    console.error(
+      '       [--offset-minutes 120] [--apply --expect <digest>]   (dry run by default)'
+    )
     process.exit(1)
   }
   // mysql2 turns TIMESTAMPs into Dates in the process timezone: read them as UTC
@@ -382,9 +468,18 @@ async function main() {
       since: typeof args.since === 'string' ? args.since : undefined,
       offsetMinutes: args['offset-minutes'] ? Number(args['offset-minutes']) : undefined,
     }
-    const { fixes, suspects } = await planFixes(db, opts)
-    printReport(fixes, suspects)
+    const { fixes, suspects, reordered } = await planFixes(db, opts)
+    printReport(fixes, suspects, reordered)
     if (args.apply === true) {
+      // Apply exactly the list the user approved in the dry run (same options, and
+      // no queued old-phone entry synced in between), or nothing
+      if (args.expect !== digestOf(fixes)) {
+        console.error(
+          `\nRefused: --expect must be this list's digest (${digestOf(fixes)}). The list changed since the dry run, or --expect is missing.`
+        )
+        process.exitCode = 1
+        return
+      }
       const n = await applyFixes(db, fixes, 'Phase 20E: breeding time saved +2h by the old form')
       console.log(`\nApplied ${n} fix(es).`)
     } else {
@@ -402,4 +497,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { planFixes, applyFixes, computeShiftMinutes }
+module.exports = { planFixes, applyFixes, computeShiftMinutes, digestOf }

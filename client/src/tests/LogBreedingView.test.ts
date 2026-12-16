@@ -492,4 +492,62 @@ describe('LogBreedingView', () => {
       expect(wrapper.find('.date-now-hint').exists()).toBe(false)
     })
   })
+
+  describe('Phase 20E review: preg check dates on edit', () => {
+    function mountEditing(event: any) {
+      mockRouteParams = { id: event.id }
+      api.get.mockImplementation((url: string) => {
+        if (url === `/breeding-events/${event.id}`) return Promise.resolve({ data: event })
+        return Promise.resolve({ data: [] })
+      })
+      return mount(LogBreedingView, { global: { stubs } })
+    }
+
+    it('saving a positive check with its dates unchanged sends no expected dates', async () => {
+      const wrapper = mountEditing({
+        id: 'pc-1',
+        animal_id: 'cow-x',
+        event_type: 'preg_check_positive',
+        event_date: '2026-06-01T08:00:00.000Z',
+        expected_calving: '2027-01-10',
+        expected_dry_off: '2026-11-26',
+      })
+      await flushPromises()
+      api.patch.mockResolvedValueOnce({ data: { id: 'pc-1', animal_id: 'cow-x' } })
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      const body = api.patch.mock.calls[0][1]
+      expect(body).not.toHaveProperty('expected_dry_off')
+      expect(body).not.toHaveProperty('expected_calving')
+    })
+
+    it('a changed expected calving is sent with its dry-off', async () => {
+      const wrapper = mountEditing({
+        id: 'pc-1',
+        animal_id: 'cow-x',
+        event_type: 'preg_check_positive',
+        event_date: '2026-06-01T08:00:00.000Z',
+        expected_calving: '2027-01-10',
+      })
+      await flushPromises()
+      ;(wrapper.vm as any).form.expected_calving = '2027-01-20'
+      api.patch.mockResolvedValueOnce({ data: { id: 'pc-1', animal_id: 'cow-x' } })
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      const body = api.patch.mock.calls[0][1]
+      expect(body.expected_calving).toBe('2027-01-20')
+      expect(body.expected_dry_off).toBeTruthy()
+    })
+
+    it('fetches the cow on its own when she is not in the loaded list (breed timings)', async () => {
+      mountEditing({
+        id: 'pc-1',
+        animal_id: 'cow-x',
+        event_type: 'preg_check_positive',
+        event_date: '2026-06-01T08:00:00.000Z',
+      })
+      await flushPromises()
+      expect(api.get).toHaveBeenCalledWith('/animals/cow-x')
+    })
+  })
 })

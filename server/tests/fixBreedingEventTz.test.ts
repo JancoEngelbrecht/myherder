@@ -5,7 +5,12 @@ const app = require('../app')
 const db = require('../config/database')
 const { seedUsers, ADMIN_ID, DEFAULT_FARM_ID } = require('./helpers/setup')
 const { adminToken } = require('./helpers/tokens')
-const { planFixes, applyFixes, computeShiftMinutes } = require('../scripts/fixBreedingEventTz')
+const {
+  planFixes,
+  applyFixes,
+  computeShiftMinutes,
+  digestOf,
+} = require('../scripts/fixBreedingEventTz')
 
 const DEPLOYED_AT = '2026-12-16T08:00:00.000Z'
 const H = 3600_000
@@ -368,5 +373,140 @@ describe('review fixes (round 1)', () => {
     })
     const { fixes } = await plan()
     expect(fixFor(fixes, id).restored).toBe(true)
+  })
+})
+
+describe('review fixes (round 2)', () => {
+  async function animalAudit(animalId, at, values) {
+    await db('audit_log').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      action: 'update',
+      entity_type: 'animal',
+      entity_id: animalId,
+      new_values: JSON.stringify(values),
+      created_at: at,
+    })
+  }
+  async function event(animalId, type, eventDate, createdAt) {
+    const id = randomUUID()
+    await db('breeding_events').insert({
+      id,
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      event_type: type,
+      event_date: eventDate,
+      recorded_by: ADMIN_ID,
+      created_at: createdAt,
+      updated_at: createdAt,
+    })
+    return id
+  }
+  async function eventAudit(id, action, oldMs, newMs, at) {
+    await db('audit_log').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      action,
+      entity_type: 'breeding_event',
+      entity_id: id,
+      old_values: oldMs === null ? null : JSON.stringify({ event_date: iso(oldMs) }),
+      new_values: JSON.stringify({ event_date: iso(newMs) }),
+      created_at: at,
+    })
+  }
+
+  it('the digest changes when the list changes (--apply needs the approved one)', async () => {
+    await seedRow({ saves: [{ at: '2026-12-14T12:00:00.000Z', value: STORED }] })
+    const first = digestOf((await plan()).fixes)
+    expect(first).toMatch(/^[0-9a-f]{12}$/)
+    expect(digestOf((await plan()).fixes)).toBe(first)
+    await seedRow({
+      saves: [{ at: '2026-12-17T10:00:00.000Z', value: STORED }],
+      auditExtra: [{ _event_date_no_tz: true }],
+    })
+    expect(digestOf((await plan()).fixes)).not.toBe(first)
+  })
+
+  it('does not list an animal whose calving came after the deploy (20E kept her dead)', async () => {
+    const animalId = await createAnimal({ status: 'active' })
+    await animalAudit(animalId, '2026-12-17T09:00:00.000Z', { status: 'dead' })
+    await event(animalId, 'calving', '2026-12-17T10:00:00.000Z', '2026-12-17T10:00:00.000Z')
+    await animalAudit(animalId, '2026-12-18T09:00:00.000Z', { status: 'active' })
+    const { suspects } = await plan()
+    expect(suspects.find((s) => s.animal_id === animalId)).toBeUndefined()
+  })
+
+  it('lists an animal set dead before --since and revived after it', async () => {
+    const animalId = await createAnimal({ status: 'active' })
+    await animalAudit(animalId, '2026-12-10T09:00:00.000Z', { status: 'dead' })
+    await event(animalId, 'calving', '2026-12-15T10:00:00.000Z', '2026-12-15T10:00:00.000Z')
+    const { suspects } = await plan()
+    expect(suspects.find((s) => s.animal_id === animalId)).toMatchObject({ was: 'dead' })
+  })
+
+  it('lists animals whose newest status event changes after the shift', async () => {
+    // A negative check (−2h) and, 1h after it, a positive check edited once untouched (−4h)
+    const animalId = await createAnimal({ status: 'pregnant' })
+    const neg = await event(
+      animalId,
+      'preg_check_negative',
+      iso(STORED - 3 * H),
+      '2026-12-14T12:00:00.000Z'
+    )
+    await eventAudit(neg, 'create', null, STORED - 3 * H, '2026-12-14T12:00:00.000Z')
+    const pos = await event(
+      animalId,
+      'preg_check_positive',
+      iso(STORED - 2 * H),
+      '2026-12-14T12:30:00.000Z'
+    )
+    await eventAudit(pos, 'create', null, STORED - 4 * H, '2026-12-14T12:30:00.000Z')
+    await eventAudit(pos, 'update', STORED - 4 * H, STORED - 2 * H, '2026-12-14T13:00:00.000Z')
+    const { reordered } = await plan()
+    expect(reordered).toEqual([
+      expect.objectContaining({
+        status: 'pregnant',
+        newest_before: 'preg_check_positive',
+        newest_after: 'preg_check_negative',
+      }),
+    ])
+  })
+
+  it('marks old-format saves that arrive through sync push', async () => {
+    const animalId = await createAnimal()
+    const id = randomUUID()
+    const push = (change) =>
+      request(app)
+        .post('/api/sync/push')
+        .set('Authorization', adminToken())
+        .send({ deviceId: randomUUID(), changes: [change] })
+    const created = await push({
+      entityType: 'breedingEvents',
+      action: 'create',
+      id,
+      data: {
+        id,
+        animal_id: animalId,
+        event_type: 'heat_observed',
+        event_date: '2026-12-14T11:47',
+      },
+    })
+    expect(created.body.results[0].status).toBe('applied')
+    const updated = await push({
+      entityType: 'breedingEvents',
+      action: 'update',
+      id,
+      data: { event_date: '2026-12-14T13:47' },
+    })
+    expect(updated.body.results[0].status).toBe('applied')
+    const entries = await db('audit_log')
+      .where({ entity_type: 'breeding_event', entity_id: id })
+      .select('action', 'new_values')
+    for (const action of ['create', 'update']) {
+      const entry = entries.find((e) => e.action === action)
+      expect(JSON.parse(entry.new_values)._event_date_no_tz).toBe(true)
+    }
   })
 })

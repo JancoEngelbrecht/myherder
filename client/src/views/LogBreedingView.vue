@@ -341,13 +341,24 @@ const isPregCheck = computed(() =>
 
 const isBirthEvent = computed(() => ['calving', 'lambing'].includes(form.value.event_type))
 
+// The selected cow: from the loaded list, else fetched on its own (the list may
+// hold only one page), so her breed's timings are used, not the 60-day default
+const fetchedCow = ref<any>(null)
+const selectedCow = computed(
+  () =>
+    animalsStore.animals.find((c) => c.id === form.value.animal_id) ??
+    (fetchedCow.value?.id === form.value.animal_id ? fetchedCow.value : null)
+)
+
 // Look up breed timings for the selected cow
 const selectedCowBreed = computed(() => {
-  if (!form.value.animal_id) return null
-  const cow = animalsStore.animals.find((c) => c.id === form.value.animal_id)
+  const cow = selectedCow.value
   if (!cow?.breed_type_id) return null
   return breedTypesStore.getById(cow.breed_type_id)
 })
+
+// The event as loaded for editing (to send only what changed)
+const loadedEvent = { event_type: '', expected_calving: '' }
 
 // The last expected calving this form filled in by itself
 let lastPrefill = ''
@@ -363,6 +374,10 @@ watch(
     }
     const events = cowId ? await breedingStore.cachedForCow(cowId) : []
     if (cowId === form.value.animal_id) cowEvents.value = events
+    if (cowId && !animalsStore.animals.some((a) => a.id === cowId)) {
+      const cow = await animalsStore.fetchOne(cowId).catch(() => null)
+      if (cowId === form.value.animal_id) fetchedCow.value = cow
+    }
   },
   { immediate: true }
 )
@@ -529,7 +544,13 @@ async function submit() {
         payload.offspring_count = form.value.offspring_count || 1
       }
 
-      if (form.value.event_type === 'preg_check_positive') {
+      // Send the check's dates only when the farmer changed them (or made it a
+      // positive check): a recomputed dry-off must not overwrite the saved one
+      if (
+        form.value.event_type === 'preg_check_positive' &&
+        (form.value.expected_calving !== loadedEvent.expected_calving ||
+          loadedEvent.event_type !== 'preg_check_positive')
+      ) {
         payload.expected_calving = form.value.expected_calving || null
         payload.expected_dry_off = computedDryOff.value || null
       }
@@ -602,6 +623,8 @@ onMounted(async () => {
       form.value.sire_id = data.sire_id ?? ''
       form.value.preg_check_method = data.preg_check_method ?? null
       form.value.expected_calving = data.expected_calving ?? ''
+      loadedEvent.event_type = data.event_type
+      loadedEvent.expected_calving = data.expected_calving ?? ''
       form.value.cost = data.cost ?? null
       form.value.notes = data.notes ?? ''
 

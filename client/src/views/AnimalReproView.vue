@@ -51,32 +51,32 @@
         <div v-if="hasKeyDates" class="card key-dates-card">
           <h3 class="section-label">{{ t('breeding.keyDates') }}</h3>
           <div class="dates-grid">
-            <div v-if="latestEvent.expected_next_heat" class="date-item">
+            <div v-if="keyDates.expected_next_heat" class="date-item">
               <span class="date-icon"><AppIcon name="flame" :size="18" /></span>
               <div class="date-body">
                 <span class="date-key">{{ t('breeding.dates.nextHeat') }}</span>
-                <span class="date-val mono">{{ formatDate(latestEvent.expected_next_heat) }}</span>
+                <span class="date-val mono">{{ formatDate(keyDates.expected_next_heat) }}</span>
               </div>
             </div>
-            <div v-if="latestEvent.expected_preg_check" class="date-item">
+            <div v-if="keyDates.expected_preg_check" class="date-item">
               <span class="date-icon"><AppIcon name="stethoscope" :size="18" /></span>
               <div class="date-body">
                 <span class="date-key">{{ t('breeding.dates.pregCheck') }}</span>
-                <span class="date-val mono">{{ formatDate(latestEvent.expected_preg_check) }}</span>
+                <span class="date-val mono">{{ formatDate(keyDates.expected_preg_check) }}</span>
               </div>
             </div>
-            <div v-if="latestEvent.expected_calving" class="date-item">
+            <div v-if="keyDates.expected_calving" class="date-item">
               <span class="date-icon"><AppIcon name="baby" :size="18" /></span>
               <div class="date-body">
                 <span class="date-key">{{ t('breeding.dates.calving') }}</span>
-                <span class="date-val mono">{{ formatDate(latestEvent.expected_calving) }}</span>
+                <span class="date-val mono">{{ formatDate(keyDates.expected_calving) }}</span>
               </div>
             </div>
-            <div v-if="latestEvent.expected_dry_off" class="date-item">
+            <div v-if="keyDates.expected_dry_off" class="date-item">
               <span class="date-icon"><AppIcon name="leaf" :size="18" /></span>
               <div class="date-body">
                 <span class="date-key">{{ t('breeding.dates.dryOff') }}</span>
-                <span class="date-val mono">{{ formatDate(latestEvent.expected_dry_off) }}</span>
+                <span class="date-val mono">{{ formatDate(keyDates.expected_dry_off) }}</span>
               </div>
             </div>
           </div>
@@ -195,11 +195,27 @@ const pregnancyEvent = computed(() => {
   )
 })
 
-const hasKeyDates = computed(() => {
+// Key dates: heat/check from the latest event; calving/dry-off from it too, or —
+// while pregnant — from the pregnancy event (a check backfilled before its
+// service has no dates of its own)
+const keyDates = computed(() => {
   const ev = latestEvent.value
+  if (!ev) return null
+  const calvingFrom =
+    !ev.expected_calving && isPregnant.value && pregnancyEvent.value ? pregnancyEvent.value : ev
+  return {
+    expected_next_heat: ev.expected_next_heat,
+    expected_preg_check: ev.expected_preg_check,
+    expected_calving: calvingFrom.expected_calving,
+    expected_dry_off: calvingFrom.expected_dry_off,
+  }
+})
+
+const hasKeyDates = computed(() => {
+  const d = keyDates.value
   return !!(
-    ev &&
-    (ev.expected_next_heat || ev.expected_preg_check || ev.expected_calving || ev.expected_dry_off)
+    d &&
+    (d.expected_next_heat || d.expected_preg_check || d.expected_calving || d.expected_dry_off)
   )
 })
 

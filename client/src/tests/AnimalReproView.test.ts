@@ -290,6 +290,26 @@ describe('AnimalReproView', () => {
       expect(wrapper.find('.banner-sub').exists()).toBe(false)
     })
 
+    it('key dates show the pregnancy’s calving when the latest check has none', async () => {
+      const wrapper = await mountWith([
+        {
+          id: 'i1',
+          animal_id: 'animal-1',
+          event_type: 'ai_insemination',
+          event_date: '2026-03-01T08:00:00.000Z',
+          expected_calving: '2026-12-09',
+        },
+        {
+          id: 'p1',
+          animal_id: 'animal-1',
+          event_type: 'preg_check_positive',
+          event_date: '2026-04-10T08:00:00.000Z',
+        },
+      ])
+      expect(wrapper.find('.key-dates-card').exists()).toBe(true)
+      expect(wrapper.find('.key-dates-card').text()).toMatch(/09 \S+ 2026/)
+    })
+
     it('no days-to-calving once the cow is no longer pregnant', async () => {
       const wrapper = await mountWith(MOCK_EVENTS, { ...MOCK_ANIMAL, status: 'active' })
       expect(wrapper.find('.banner-sub').exists()).toBe(false)
