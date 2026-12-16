@@ -79,6 +79,30 @@ const shownSchema = Joi.object({ delivery_id: Joi.string().uuid().required() })
 
 const hashEndpoint = (endpoint) => createHash('sha256').update(endpoint).digest('hex')
 
+// The same phone can register twice at once (app open + the enable button): the
+// requests collide in the database (deadlock, or a duplicate of the row the other
+// just inserted). Running the transaction again sees the other's row and updates it.
+const RETRYABLE_DB_CODES = new Set([
+  'ER_LOCK_DEADLOCK',
+  'ER_LOCK_WAIT_TIMEOUT',
+  'ER_DUP_ENTRY',
+  'SQLITE_BUSY',
+  'SQLITE_CONSTRAINT_UNIQUE',
+  'SQLITE_CONSTRAINT_PRIMARYKEY',
+])
+const SUBSCRIBE_ATTEMPTS = 4
+
+async function withCollisionRetry(work) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work()
+    } catch (err) {
+      if (attempt >= SUBSCRIBE_ATTEMPTS || !RETRYABLE_DB_CODES.has(err?.code)) throw err
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt + Math.random() * 30))
+    }
+  }
+}
+
 function requireConfigured(res) {
   if (isPushConfigured()) return true
   res.status(503).json({ error: 'Push notifications are not set up on this server' })
@@ -122,54 +146,56 @@ router.post('/subscribe', async (req, res, next) => {
 
     const hash = hashEndpoint(value.endpoint)
     const now = new Date().toISOString()
-    const status = await db.transaction(async (trx) => {
-      // One phone = one user: a phone belongs to whoever is logged in on it (any farm)
-      await trx('push_subscriptions')
-        .where('endpoint_hash', hash)
-        .whereNot('user_id', req.user.id)
-        .del()
-      const existing = await trx('push_subscriptions')
-        .where({ user_id: req.user.id, endpoint_hash: hash })
-        .first()
-      if (existing) {
-        await trx('push_subscriptions').where({ id: existing.id }).update({
+    const status = await withCollisionRetry(() =>
+      db.transaction(async (trx) => {
+        // One phone = one user: a phone belongs to whoever is logged in on it (any farm)
+        await trx('push_subscriptions')
+          .where('endpoint_hash', hash)
+          .whereNot('user_id', req.user.id)
+          .del()
+        const existing = await trx('push_subscriptions')
+          .where({ user_id: req.user.id, endpoint_hash: hash })
+          .first()
+        if (existing) {
+          await trx('push_subscriptions').where({ id: existing.id }).update({
+            farm_id: req.farmId,
+            p256dh: value.keys.p256dh,
+            auth: value.keys.auth,
+            last_seen_at: now,
+          })
+          return 200
+        }
+        // Over the cap: the oldest phones make room (a user's old, forgotten devices)
+        const mine = await trx('push_subscriptions')
+          .where({ user_id: req.user.id })
+          .orderBy('created_at', 'asc')
+          .select('id')
+        const surplus = mine.length - (MAX_SUBSCRIPTIONS_PER_USER - 1)
+        if (surplus > 0) {
+          console.warn(
+            `[push] user ${req.user.id} is over ${MAX_SUBSCRIPTIONS_PER_USER} phones: removing the ${surplus} oldest`
+          )
+          await trx('push_subscriptions')
+            .whereIn(
+              'id',
+              mine.slice(0, surplus).map((r) => r.id)
+            )
+            .del()
+        }
+        await trx('push_subscriptions').insert({
+          id: randomUUID(),
+          user_id: req.user.id,
           farm_id: req.farmId,
+          endpoint: value.endpoint,
+          endpoint_hash: hash,
           p256dh: value.keys.p256dh,
           auth: value.keys.auth,
+          created_at: now,
           last_seen_at: now,
         })
-        return 200
-      }
-      // Over the cap: the oldest phones make room (a user's old, forgotten devices)
-      const mine = await trx('push_subscriptions')
-        .where({ user_id: req.user.id })
-        .orderBy('created_at', 'asc')
-        .select('id')
-      const surplus = mine.length - (MAX_SUBSCRIPTIONS_PER_USER - 1)
-      if (surplus > 0) {
-        console.warn(
-          `[push] user ${req.user.id} is over ${MAX_SUBSCRIPTIONS_PER_USER} phones: removing the ${surplus} oldest`
-        )
-        await trx('push_subscriptions')
-          .whereIn(
-            'id',
-            mine.slice(0, surplus).map((r) => r.id)
-          )
-          .del()
-      }
-      await trx('push_subscriptions').insert({
-        id: randomUUID(),
-        user_id: req.user.id,
-        farm_id: req.farmId,
-        endpoint: value.endpoint,
-        endpoint_hash: hash,
-        p256dh: value.keys.p256dh,
-        auth: value.keys.auth,
-        created_at: now,
-        last_seen_at: now,
+        return 201
       })
-      return 201
-    })
+    )
     res.status(status).json({ subscribed: true })
   } catch (err) {
     next(err)

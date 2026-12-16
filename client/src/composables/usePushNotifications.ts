@@ -57,9 +57,20 @@ function rememberOwner(userId: string) {
   return db.syncMeta.put({ key: 'pushOwner', value: userId })
 }
 
+// App open and the enable button can register the same phone at the same moment:
+// share the request in flight instead of sending it twice for the same login.
+const registering = new Map<string, Promise<unknown>>()
+
 function registerWithServer(subscription: PushSubscription) {
   const json = subscription.toJSON()
-  return api.post('/push/subscribe', { endpoint: json.endpoint, keys: json.keys })
+  const key = `${localStorage.getItem('auth_token') ?? ''}|${json.endpoint}`
+  const inFlight = registering.get(key)
+  if (inFlight) return inFlight
+  const request = api
+    .post('/push/subscribe', { endpoint: json.endpoint, keys: json.keys })
+    .finally(() => registering.delete(key))
+  registering.set(key, request)
+  return request
 }
 
 /**

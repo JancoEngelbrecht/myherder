@@ -55,6 +55,13 @@ describe('POST /api/push/subscribe', () => {
     expect(rows[0].endpoint).toBe(ENDPOINT_A)
   })
 
+  it('the same phone registering 4 times at once: no error, one row', async () => {
+    const results = await Promise.all([1, 2, 3, 4].map(() => subscribe(adminToken())))
+    for (const res of results) expect([200, 201]).toContain(res.status)
+    const rows = await db('push_subscriptions').where({ user_id: ADMIN_ID })
+    expect(rows).toHaveLength(1)
+  })
+
   it('refreshes the keys and last_seen_at of an existing phone', async () => {
     await subscribe(adminToken())
     await request(app)
