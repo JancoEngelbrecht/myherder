@@ -130,7 +130,13 @@
 
       <!-- Record list -->
       <div v-else class="record-list">
-        <MilkRecordCard v-for="rec in records" :key="rec.id" :record="rec" />
+        <MilkRecordCard
+          v-for="rec in records"
+          :key="rec.id"
+          :record="rec"
+          :can-delete="canDelete(rec)"
+          @delete="askDelete"
+        />
       </div>
 
       <!-- Pagination -->
@@ -144,6 +150,16 @@
         />
       </div>
     </div>
+
+    <ConfirmDialog
+      :show="!!deleting"
+      :message="deleteMessage"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      :loading="deleteLoading"
+      @confirm="executeDelete"
+      @cancel="deleting = null"
+    />
   </div>
 </template>
 
@@ -156,6 +172,9 @@ import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
+import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
+import { useAuthStore } from '../stores/auth'
+import { useMilkRecordsStore } from '../stores/milkRecords'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { extractApiError, resolveError } from '../utils/apiError'
@@ -165,6 +184,8 @@ import { formatDate } from '../utils/format'
 
 const { t } = useI18n()
 const toast = useToast()
+const authStore = useAuthStore()
+const milkStore = useMilkRecordsStore()
 
 const sessions = ['morning', 'afternoon', 'evening']
 
@@ -282,15 +303,62 @@ async function fetchRecords() {
   }
 }
 
+// ── Delete ────────────────────────────────────────────────────────────────────
+
+const deleting = ref<any>(null)
+const deleteLoading = ref(false)
+
+/** The recorder may delete their own records; an admin may delete any. */
+function canDelete(rec: any): boolean {
+  if (authStore.isAdmin) return true
+  return !!authStore.hasPermission('can_record_milk') && rec.recorded_by === authStore.user?.id
+}
+
+const deleteMessage = computed(() => {
+  const rec = deleting.value
+  if (!rec) return ''
+  return t('milkHistory.confirmDelete', {
+    litres: Number(rec.litres).toFixed(1),
+    tag: rec.tag_number || '',
+    session: t(`milkHistory.${rec.session}`),
+    date: formatDate(rec.recording_date),
+  })
+})
+
+function askDelete(rec: any) {
+  deleting.value = rec
+}
+
+async function executeDelete() {
+  const rec = deleting.value
+  if (!rec) return
+  deleteLoading.value = true
+  try {
+    await milkStore.deleteById(rec)
+    records.value = records.value.filter((r) => r.id !== rec.id)
+    total.value = Math.max(0, total.value - 1)
+    toast.show(t('milkHistory.deleted'), 'success')
+  } catch (err) {
+    toast.show(resolveError(extractApiError(err), t), 'error')
+  } finally {
+    deleting.value = null
+    deleteLoading.value = false
+  }
+}
+
 /** Get unsynced records from IndexedDB matching current filters */
 async function getUnsyncedLocal() {
   try {
     // Unsynced = still in the sync queue (cached server rows never carry synced_at)
     // Only creates: a queued edit of a record the server has would show twice
     const queued = await db.syncQueue.where('entityType').equals('milkRecords').toArray()
-    const unsentIds = new Set(queued.filter((e) => e.action === 'create').map((e) => e.id))
-    if (!unsentIds.size) return []
-    let local = await db.milkRecords.bulkGet([...unsentIds])
+    const creates = queued.filter((e) => e.action === 'create')
+    // A record saved offline has no recorded_by yet: it is the worker who queued it
+    const queuedBy = new Map(creates.map((e) => [e.id, e.userId ?? null]))
+    if (!queuedBy.size) return []
+    let local = (await db.milkRecords.bulkGet([...queuedBy.keys()])).map((r) =>
+      r && !r.recorded_by ? { ...r, recorded_by: queuedBy.get(r.id) } : r
+    )
     local = local.filter((r) => {
       if (!r) return false
       const d = (r.recording_date || '').slice(0, 10)

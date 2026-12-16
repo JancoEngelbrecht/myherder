@@ -10,6 +10,16 @@
         <span v-if="record.milk_discarded" class="discarded-badge">{{
           t('milkHistory.discardedLabel')
         }}</span>
+        <button
+          v-if="canDelete"
+          type="button"
+          class="btn-icon delete-btn"
+          :aria-label="t('milkHistory.deleteRecord')"
+          :title="t('milkHistory.deleteRecord')"
+          @click="emit('delete', record)"
+        >
+          <AppIcon name="trash-2" :size="18" />
+        </button>
       </div>
     </div>
     <div class="card-bottom">
@@ -31,12 +41,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppIcon from '../atoms/AppIcon.vue'
 
 const { t } = useI18n()
 
 const props = defineProps({
   record: { type: Object, required: true },
+  // The recorder (own records) or an admin may delete it
+  canDelete: { type: Boolean, default: false },
 })
+
+const emit = defineEmits(['delete'])
 
 const sessionLabel = computed(() => {
   const key = `milkHistory.${props.record.session}`
@@ -103,6 +118,18 @@ const formattedDate = computed(() => {
   align-items: center;
   gap: 0.5rem;
   flex-shrink: 0;
+}
+
+.delete-btn {
+  width: 36px;
+  height: 36px;
+  margin-right: -0.4rem;
+  color: var(--text-muted);
+}
+
+.delete-btn:hover,
+.delete-btn:focus-visible {
+  color: var(--danger);
 }
 
 .litres {

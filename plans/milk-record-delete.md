@@ -12,9 +12,9 @@
 | Field         | Value                                            |
 | ------------- | ------------------------------------------------ |
 | Status        | IN PROGRESS                                      |
-| Current slice | 4                                                |
+| Current slice | Release checklist                                |
 | Branch        | `phase-20g`                                      |
-| Last commit   | `36c4e134` (S2)                                  |
+| Last commit   | `9f1eccf1` (S3)                                  |
 | Last updated  | 2026-12-16                                       |
 | Blockers      | — (20F merged + deployed 2026-12-16, `c333543b`) |
 
@@ -97,7 +97,7 @@ Agreed with the user (2026-12-16):
   - Verify: `cd client && npx vitest run src/tests/milkRecords.store.test.ts`
   - Commit: `feat(20G-S2): milk store can remove a record, offline too`
 
-- [x] **Slice 3: Empty litres box = no record** (D1b, D2) — `{S3}`
+- [x] **Slice 3: Empty litres box = no record** (D1b, D2) — `9f1eccf1`
   - `MilkEntryCard.vue` `handleInput`: an empty box emits `update` with `null` (not `0`); a typed `0` still emits `0`.
   - `MilkRecordingView.handleUpdate`: `litres === null` → `milkStore.removeRecord(cowId)`, otherwise `autoSave` as today.
   - Q1 = (b) and the user is a worker: show `milkRecording.clearNeedsAdmin` on the card and put the saved litres back on blur (the existing blur sync does this).
@@ -106,7 +106,7 @@ Agreed with the user (2026-12-16):
   - Verify: `cd client && npx vitest run src/tests/MilkEntryCard.test.ts src/tests/MilkRecordingView.test.ts`
   - Commit: `feat(20G-S3): clearing the litres box removes the record instead of saving 0`
 
-- [ ] **Slice 4: Delete button on Milk History** (D1a, Q2)
+- [x] **Slice 4: Delete button on Milk History** (D1a, Q2) — `{S4}`
   - `MilkRecordCard.vue`: prop `canDelete` → a small bin icon button (`AppIcon`, aria-label `milkHistory.deleteRecord`) that emits `delete`.
   - `MilkHistoryView.vue`: `canDelete(rec)` per Q2 (`authStore.isAdmin` or `rec.recorded_by === authStore.user.id`). `@delete` opens `ConfirmDialog` with the message `milkHistory.confirmDelete` ("Delete the {litres} L record of {tag} ({session}, {date})? This can't be undone."). On confirm, call the store's `deleteById`, then remove the row from the list, `total--`, and show a toast `milkHistory.deleted`. On error, show a toast with `resolveError(extractApiError(err), t)`.
   - Offline: works (queued); the row also disappears from `getUnsyncedLocal` results.
@@ -154,6 +154,7 @@ Agreed with the user (2026-12-16):
 - **D-3 (plan check, Slice 4):** a record saved offline and still queued is cached by the store without `recorded_by` (the create payload has none), so `canDelete` would hide the bin from its own recorder. `MilkHistoryView.getUnsyncedLocal` fills `recorded_by` from the queue entry's `userId` when the row lacks it.
 - **D-5 (Slice 2):** `removeRecord` always runs on the cow's `persistChains` step and checks `savedIds` there (not up front): a create still in flight isn't in `savedIds` yet. `_write` no longer puts a record back on screen when the card no longer shows that id (the box was cleared while its create was in flight). After a clear the sample-number draft gets a **new** id: the server refuses a create that reuses a deleted id (`DELETED`). New sync status `'removed'` (shown by the card in Slice 3). `deleteById(record)` takes `{ id, animal_id }` so it can wait on that cow's chain; a 404 counts as deleted.
 - **D-6 (Slice 3):** the card ignores an empty value when the browser flags `validity.badInput` (a half-typed `-` or `e` also reads as `''`), so only a really empty box removes the record. `milkRecording.recordRemoved` ("✓ Removed" / "✓ Verwyder") is shown via the new `'removed'` status (green, like Saved). `clearNeedsAdmin` not needed (Q1 = a).
+- **D-7 (Slice 4):** `canDelete(rec)` = admin, or `can_record_milk` + `rec.recorded_by === user.id` (mirrors the server, so a worker who lost the permission sees no bin). The bin passes the record to `deleteById`. The ConfirmDialog stays open with its spinner while deleting; on error it closes and a toast explains.
 - **D-4 (plan check, Slice 1):** the route still imported `requireAdmin` only for DELETE; the import is removed with it.
 
 ## Handoff log
