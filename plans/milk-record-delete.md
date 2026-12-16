@@ -12,9 +12,9 @@
 | Field         | Value                                            |
 | ------------- | ------------------------------------------------ |
 | Status        | IN PROGRESS                                      |
-| Current slice | 2                                                |
+| Current slice | 3                                                |
 | Branch        | `phase-20g`                                      |
-| Last commit   | —                                                |
+| Last commit   | `efb0f931` (S1)                                  |
 | Last updated  | 2026-12-16                                       |
 | Blockers      | — (20F merged + deployed 2026-12-16, `c333543b`) |
 
@@ -70,7 +70,7 @@ Agreed with the user (2026-12-16):
 
 ## Slices
 
-- [x] **Slice 1: Server delete policy** (Q1) — `{S1}`
+- [x] **Slice 1: Server delete policy** (Q1) — `efb0f931`
   - If Q1 = (a): in `writes/milkRecords.ts` `remove()`, replace `adminOnly` with `assertAllowed(ctx, { permission: PERMISSION })` + `assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to delete this record')`. In `routes/milkRecords.ts`, swap `requireAdmin` on `DELETE /:id` for `authorize('can_record_milk')`.
   - If Q1 = (b): no server change; skip to Slice 2 and note it here.
   - **Also (user, 2026-12-16, 20F follow-up):** a **sample-number-only** update may be made by anyone with `can_record_milk` on any milking of the farm (a worker labelling bottles for someone else's milking got 403). In `update()`: when the patch holds only `sample_number`, skip `assertOwnerOrAdmin`; litres/discard stay owner or admin. REST `PUT` and sync push both go through it. Check the client (store/MilkEntryCard) doesn't block the sample box on others' records.
@@ -78,7 +78,7 @@ Agreed with the user (2026-12-16):
   - Verify: `npm test -- --testPathPatterns="milkRecords|sync"`
   - Commit: `feat(20G-S1): milk record owner or admin may delete`
 
-- [ ] **Slice 2: Store `removeRecord`** (D3)
+- [x] **Slice 2: Store `removeRecord`** (D3) — `{S2}`
   - `stores/milkRecords.ts`: new `removeRecord(cowId)` for the recording screen, plus `deleteById(id)` for history (or one function with both forms).
     - A debounce is waiting for this cow → clear the timer and `pendingData` first.
     - The record isn't in `savedIds` (never sent, only a draft) → just drop `records[cowId]`; no write.
@@ -141,6 +141,7 @@ Agreed with the user (2026-12-16):
 - **D-1 (plan check, Slice 1):** `server/tests/syncPersistence.test.ts` had a parity test pinning the old rule ("worker can't delete own milk record"). Flipped to the new rule; file added to **Owns** (milk case only).
 - **D-2 (plan check, Slice 1):** "sample-only" = the patch's keys are exactly `sample_number` (raw patch, before validation). Litres sent alongside a sample number (even unchanged) still need owner or admin. The client already sends only dirty fields on update, so a sample edit on someone else's record is a sample-only patch. Client doesn't block the sample box on others' records (checked).
 - **D-3 (plan check, Slice 4):** a record saved offline and still queued is cached by the store without `recorded_by` (the create payload has none), so `canDelete` would hide the bin from its own recorder. `MilkHistoryView.getUnsyncedLocal` fills `recorded_by` from the queue entry's `userId` when the row lacks it.
+- **D-5 (Slice 2):** `removeRecord` always runs on the cow's `persistChains` step and checks `savedIds` there (not up front): a create still in flight isn't in `savedIds` yet. `_write` no longer puts a record back on screen when the card no longer shows that id (the box was cleared while its create was in flight). After a clear the sample-number draft gets a **new** id: the server refuses a create that reuses a deleted id (`DELETED`). New sync status `'removed'` (shown by the card in Slice 3). `deleteById(record)` takes `{ id, animal_id }` so it can wait on that cow's chain; a 404 counts as deleted.
 - **D-4 (plan check, Slice 1):** the route still imported `requireAdmin` only for DELETE; the import is removed with it.
 
 ## Handoff log
