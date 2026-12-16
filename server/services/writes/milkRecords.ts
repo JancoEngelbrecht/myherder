@@ -45,8 +45,9 @@ export const createSchema = Joi.object({
   milk_discarded: Joi.boolean().truthy(1).falsy(0).default(false),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
-  // Lab bottle number for this milking (free text; '' and blanks are stored as NULL)
-  sample_number: Joi.string().trim().max(20).allow('', null),
+  // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
+  // shows and the lab sheet prints); '' and blanks are stored as NULL
+  sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
   // When the phone captured the value (not stored). Offline records sync later,
   // and withdrawal must be judged at capture time, not at sync time.
   captured_at: Joi.string().isoDate().allow(null),
@@ -57,8 +58,9 @@ export const updateSchema = Joi.object({
   milk_discarded: Joi.boolean().truthy(1).falsy(0),
   discard_reason: Joi.string().max(255).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
-  // Lab bottle number for this milking (free text; '' and blanks are stored as NULL)
-  sample_number: Joi.string().trim().max(20).allow('', null),
+  // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
+  // shows and the lab sheet prints); '' and blanks are stored as NULL
+  sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
 })
 
 const toIso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))

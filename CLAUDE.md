@@ -111,7 +111,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/milk-records/recorders` — distinct users who recorded milk on the farm; returns `[{ id, full_name }]`
 - `GET /api/milk-records/summary?date=YYYY-MM-DD` — session totals for a date
 - `GET /api/milk-records/:id` — single record with joins
-- `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate). Optional `sample_number` (lab bottle no., free text max 20, trimmed, blank → NULL; migration 045); never unique-checked: the recording screen warns when two cows in one session share one, and a sample number is only saved with litres
+- `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate). Optional `sample_number` (lab bottle no., free text max 20, trimmed, stored in capitals, blank → NULL; migration 045); never unique-checked: the recording screen warns when two cows in one session share one, and a sample number is only saved with litres
 - `PUT /api/milk-records/:id` — update litres/discard/`sample_number` (patch: only the fields sent); owner or admin only
 - `DELETE /api/milk-records/:id` — admin only
 - `GET /api/treatments?animal_id=X` — with medication/user names joined; `GET /api/treatments/withdrawal` — latest per cow on withdrawal; POST auto-calculates `withdrawal_end_milk`/`withdrawal_end_meat`

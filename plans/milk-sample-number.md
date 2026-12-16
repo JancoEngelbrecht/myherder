@@ -60,7 +60,7 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 - **D1 Per cow, per session.** `sample_number` lives on `milk_records` (each record = one cow's milking).
 - **D2 Always shown, optional.** Every entry card has the field; empty is fine. No "test day" switch.
-- **D3 Free text, max 20 chars**, trimmed; `''` stored as `NULL`. Letters, digits, dashes, leading zeros all allowed. Text keyboard (`inputmode="text"`), not numeric.
+- **D3 Free text, max 20 chars**, trimmed, **stored in capitals** (user, 2026-12-16, after the browser check); `''` stored as `NULL`. Letters, digits, dashes, leading zeros all allowed. Text keyboard (`inputmode="text"`), not numeric.
 - **D4 Duplicates warn, never block.** Two cows with the same sample number in one session (same date + session, case-insensitive, trimmed) → a warning on both cards. Saves still go through; the server doesn't check (no 409, so offline saves can't fail on sync).
 - **D5 A separate lab report: "Milk Samples" / "Melkmonsters"** (user, 2026-12-16; replaces the earlier "second table in Milk Production" idea). It is sent to the lab, so it stays minimal. `GET /api/reports/milk-samples?from&to&format` (admin, like every report), built with the existing `generateReport()` (one table, no shared-code change). Columns: **Date, Session, Tag #, Litres, Sample No.** (no name, time or recorder). Sorted date ↑, session (morning → afternoon → evening), sample no. ↑ (the order the lab's bottles are likely in). Summary row: sample count + total litres. Milk Production stays exactly as it is.
 - **D6 Sample number needs litres to save.** A record can't exist without litres, and saving `0` would add fake zero milkings to the averages. If the sample number is typed first, the card keeps it locally and shows a hint ("Enter litres to save"); it saves with the litres.
@@ -130,11 +130,12 @@ Farm-team request (Dec 2026): on milk recording (test) days each cow's milk samp
 
 ## Progress log
 
-| Date       | Who   | What                                                           |
-| ---------- | ----- | -------------------------------------------------------------- |
-| 2026-12-16 | main  | Plan written from user discussion                              |
-| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)               |
-| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW |
+| Date       | Who   | What                                                                        |
+| ---------- | ----- | --------------------------------------------------------------------------- |
+| 2026-12-16 | main  | Plan written from user discussion                                           |
+| 2026-12-16 | main  | Report changed to a separate lab report (D5, D9)                            |
+| 2026-12-16 | build | Plan check, Slices 1–5 built, release checks green → IN REVIEW              |
+| 2026-12-16 | build | Browser check at card width; sample numbers stored in capitals (`fix(20F)`) |
 
 ## Deviations
 
@@ -151,6 +152,7 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 - **Pre-commit hook rebuilds `client/dist`** and adds it to each commit (project hook, not a slice change).
 - **Slice 4:** the view's `saveContext(cowId)` now carries the cow's withdrawal state (`discarded`/`discardReason`) for sample saves as well as litres saves. A create can come from a sample edit after a failed litres save, and must not go out as not-discarded. The sample row sits under the tag/litres row (full width, wraps on 360px), and the duplicate warning colours the box orange.
 - **Slice 5:** the report tests read the xlsx back with ExcelJS to check rows, sort and summary (the existing report tests only check headers). The dev check used a copy of `dev.sqlite3` in the scratchpad, so the real dev DB is unchanged. The report's dates come out as `YYYY-MM-DD`, like every other report (shared server `formatDate`).
+- **Capitals (after the browser check, user-approved):** the box showed capitals (CSS) but stored what was typed, so `a-12` would print in lowercase on the lab sheet. The server's Joi now adds `.uppercase()` and the store's `normaliseSample` uppercases too, so what is saved matches the screen. Rows saved before this keep their case (there are none in prod: the feature isn't deployed).
 - **Left as is:** `MilkHistoryView.getUnsyncedLocal()` doesn't apply `search` at all (that was already so; outside D8's scope).
 
 ## Handoff log

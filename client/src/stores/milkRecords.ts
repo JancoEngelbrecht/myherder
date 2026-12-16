@@ -39,9 +39,9 @@ interface PendingSave {
   sampleDirty: boolean
 }
 
-/** Trimmed, max 20 chars (the server's limit); blank → null. */
+/** Trimmed, in capitals, max 20 chars (same as the server stores it); blank → null. */
 function normaliseSample(value: string | null | undefined): string | null {
-  const trimmed = (value ?? '').trim().slice(0, SAMPLE_MAX)
+  const trimmed = (value ?? '').trim().toUpperCase().slice(0, SAMPLE_MAX)
   return trimmed || null
 }
 

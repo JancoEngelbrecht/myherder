@@ -458,6 +458,14 @@ describe('milk record sample_number', () => {
     expect(row.sample_number).toBe('A-0042')
   })
 
+  it('stores the sample number in capitals', async () => {
+    const animalId = await createAnimal()
+    const res = await postRecord(animalId, { sample_number: 'a-12b' })
+    expect(res.status).toBe(201)
+    const row = await db('milk_records').where({ id: res.body.id }).first()
+    expect(row.sample_number).toBe('A-12B')
+  })
+
   it('stores an empty sample number as null', async () => {
     const animalId = await createAnimal()
     const res = await postRecord(animalId, { sample_number: '' })
@@ -478,10 +486,10 @@ describe('milk record sample_number', () => {
     const res = await request(app)
       .put(`/api/milk-records/${id}`)
       .set('Authorization', adminToken())
-      .send({ sample_number: '007' })
+      .send({ sample_number: 'lab007' })
     expect(res.status).toBe(200)
     const row = await db('milk_records').where({ id }).first()
-    expect(row.sample_number).toBe('007')
+    expect(row.sample_number).toBe('LAB007')
     expect(Number(row.litres)).toBe(9.5)
   })
 

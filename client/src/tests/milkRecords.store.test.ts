@@ -421,7 +421,7 @@ describe('useMilkRecordsStore', () => {
       expect(api.post).toHaveBeenCalledTimes(1)
       expect(api.post).toHaveBeenCalledWith(
         '/milk-records',
-        expect.objectContaining({ litres: 12, sample_number: 'a-1' })
+        expect.objectContaining({ litres: 12, sample_number: 'A-1' })
       )
       expect(api.put).not.toHaveBeenCalled()
     })
@@ -442,6 +442,19 @@ describe('useMilkRecordsStore', () => {
         '/milk-records',
         expect.objectContaining({ litres: 9, sample_number: 'B7' })
       )
+    })
+
+    it('saves the sample number in capitals, like the screen shows it', async () => {
+      api.get.mockResolvedValue({ data: [RECORD] })
+      api.put.mockResolvedValue({ data: { ...RECORD, sample_number: 'X-9B' } })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { sampleNumber: 'x-9b' }, ctx)
+      expect(store.getRecord('cow-1').sample_number).toBe('X-9B')
+      await vi.runAllTimersAsync()
+
+      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: 'X-9B' })
     })
 
     it('sample alone on a new record → kept on screen, no write', async () => {
