@@ -492,8 +492,8 @@ async function load() {
   error.value = ''
   try {
     animal.value = await animalsStore.fetchOne(route.params.id as string)
-    // Ensure animals list is loaded for offspring computation
-    if (animalsStore.animals.length === 0) {
+    // Offspring need the whole herd — the Animals list leaves only one page in the store
+    if (!animalsStore.fullHerd) {
       await animalsStore.fetchAll()
     }
   } catch {

@@ -295,6 +295,33 @@ describe('animalsStore.fetchAll — integration', () => {
     // IndexedDB should be empty — filtered fetches don't cache
     expect(await db.animals.count()).toBe(0)
   })
+
+  it('fullHerd is true after a full fetch, false after a paged one', async () => {
+    const store = useAnimalsStore()
+    api.get.mockResolvedValue({ data: [{ id: 'a1' }], headers: { 'x-total-count': '50' } })
+    await store.fetchAll({ page: 1, limit: 20 })
+    expect(store.fullHerd).toBe(false)
+
+    api.get.mockResolvedValue({ data: [{ id: 'a1' }, { id: 'a2' }] })
+    await store.fetchAll()
+    expect(store.fullHerd).toBe(true)
+  })
+
+  it('a slow full fetch does not overwrite a newer paged fetch', async () => {
+    const store = useAnimalsStore()
+    let resolveFull
+    api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+    const full = store.fetchAll()
+
+    api.get.mockResolvedValueOnce({ data: [{ id: 'page-1' }], headers: { 'x-total-count': '50' } })
+    await store.fetchAll({ page: 1, limit: 20 })
+
+    resolveFull({ data: [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }] })
+    await full
+
+    expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
+    expect(store.fullHerd).toBe(false)
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

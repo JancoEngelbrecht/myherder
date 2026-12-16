@@ -216,6 +216,24 @@ describe('AnimalDetailView', () => {
     vi.spyOn(breedTypesStore, 'fetchAll').mockResolvedValue([MOCK_BREED_TYPE])
   })
 
+  it('loads the whole herd for offspring when the store holds only one page', async () => {
+    animalsStore.animals = [{ id: 'other' }]
+    animalsStore.fullHerd = false
+    const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue(undefined)
+    mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(fetchAll).toHaveBeenCalledWith()
+  })
+
+  it('does not reload the herd when the store already holds all of it', async () => {
+    animalsStore.animals = [{ id: 'other' }]
+    animalsStore.fullHerd = true
+    const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue(undefined)
+    mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(fetchAll).not.toHaveBeenCalled()
+  })
+
   it('shows loading spinner initially', async () => {
     animalsStore.fetchOne = vi.fn(() => new Promise(() => {}))
     const wrapper = mount(AnimalDetailView, { global: { stubs } })

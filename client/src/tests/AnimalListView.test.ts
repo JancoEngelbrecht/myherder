@@ -119,6 +119,26 @@ describe('AnimalListView', () => {
     expect(animalsStore.fetchAll).toHaveBeenCalled()
   })
 
+  it('Ready to breed loads every matching animal, without paging', async () => {
+    setAdmin()
+    const animalsStore = useAnimalsStore()
+    const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+    animalsStore.animals = MOCK_ANIMALS
+    animalsStore.total = 3
+
+    const wrapper = mount(AnimalListView, { global: { stubs } })
+    await flushPromises()
+    expect(fetchAll.mock.calls.at(-1)[0]).toMatchObject({ page: 1, limit: 20 })
+
+    await wrapper.find('.advanced-toggle').trigger('click')
+    await wrapper.find('.chip-accent').trigger('click')
+    await flushPromises()
+
+    const params = fetchAll.mock.calls.at(-1)[0]
+    expect(params).not.toHaveProperty('page')
+    expect(params).not.toHaveProperty('limit')
+  })
+
   it('renders animal cards for each animal', async () => {
     setAdmin()
     const animalsStore = useAnimalsStore()

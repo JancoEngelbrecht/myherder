@@ -45,30 +45,46 @@ export const useAnimalsStore = defineStore('animals', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  // True when `animals` holds the whole herd; false after a filtered/paged fetch
+  // (the Animals list keeps only one page here). Views that need every animal
+  // (offspring, herd counts) load the herd when this is false.
+  const fullHerd = ref(false)
+  // Only the latest fetchAll applies: a slow full-herd load must not overwrite a newer page
+  let fetchSeq = 0
+
   async function fetchAll(params: Record<string, any> = {}) {
+    const seq = ++fetchSeq
+    const isFull = Object.keys(params).length === 0
     loading.value = true
     error.value = null
     try {
-      if (Object.keys(params).length > 0) {
+      if (!isFull) {
         // Filtered/paginated fetch — don't mirror to IndexedDB
         const response = await api.get('/animals', { params })
+        if (seq !== fetchSeq) return
         animals.value = response.data
         total.value = parseInt(response.headers['x-total-count'], 10) || 0
+        fullHerd.value = false
       } else {
         // Full fetch — mirror to IndexedDB
         const { data } = await api.get('/animals')
         await db.animals.bulkPut(data)
+        if (seq !== fetchSeq) return
         animals.value = data
+        fullHerd.value = true
       }
     } catch (err) {
+      if (seq !== fetchSeq) return
       if (isOfflineError(err)) {
         const local = await db.animals.toArray()
+        if (seq !== fetchSeq) return
         animals.value = local
+        fullHerd.value = true
       } else {
         error.value = extractApiError(err)
       }
     } finally {
-      loading.value = false
+      if (seq === fetchSeq) loading.value = false
     }
   }
 
@@ -155,6 +171,7 @@ export const useAnimalsStore = defineStore('animals', () => {
   return {
     animals,
     total,
+    fullHerd,
     loading,
     error,
     fetchAll,

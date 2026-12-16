@@ -245,6 +245,7 @@
 
       <!-- Pagination -->
       <PaginationBar
+        v-if="!readyToBreed"
         :total="animalsStore.total"
         :page="page"
         :limit="limit"
@@ -266,7 +267,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAnimalsStore, computeIsReadyToBreed } from '../stores/animals'
@@ -408,7 +409,11 @@ const hasActiveFilters = computed(
 )
 
 function loadAnimals() {
-  const params: Record<string, unknown> = { page: page.value, limit: limit.value }
+  // Ready to breed is worked out here, not on the server: load every animal matching
+  // the other filters (no paging), or the filter would only see one page
+  const params: Record<string, unknown> = readyToBreed.value
+    ? {}
+    : { page: page.value, limit: limit.value }
   if (searchQuery.value) params.search = searchQuery.value
   if (activeFilter.value === MILKING_FILTER) params.in_milk = 1
   else if (activeFilter.value) params.status = activeFilter.value
@@ -453,6 +458,11 @@ function setPregnantFilter(value) {
   page.value = 1
   loadAnimals()
 }
+
+watch(readyToBreed, () => {
+  page.value = 1
+  loadAnimals()
+})
 
 function onAdvancedChange() {
   page.value = 1
