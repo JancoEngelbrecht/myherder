@@ -80,9 +80,8 @@ import { useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
-import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useAnimalsStore, computeIsReadyToBreed } from '../stores/animals'
 import { useBreedTypesStore } from '../stores/breedTypes'
-import { useSpeciesStore } from '../stores/species'
 import { resolveError } from '../utils/apiError'
 
 const { t } = useI18n()
@@ -90,7 +89,6 @@ const router = useRouter()
 const breedingStore = useBreedingEventsStore()
 const animalsStore = useAnimalsStore()
 const breedTypesStore = useBreedTypesStore()
-const speciesStore = useSpeciesStore()
 
 function goTo(path) {
   router.push(path)
@@ -101,15 +99,17 @@ const pregnantCount = computed(
   () => animalsStore.animals.filter((c) => c.sex !== 'male' && c.status === 'pregnant').length
 )
 
-// Ready to breed: heifers, cows and ewes that are not pregnant, sold or dead (calves/lambs excluded).
-const BREEDABLE_PHASES = new Set(['heifer', 'cow', 'ewe'])
+// Ready to breed: the Animals list's rule — heifers old enough to breed, cows past
+// the waiting period after calving; not pregnant, sold or dead
 const openCount = computed(
   () =>
-    animalsStore.animals.filter((c) => {
-      if (c.sex === 'male' || ['pregnant', 'sold', 'dead'].includes(c.status)) return false
-      const bt = c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null
-      return BREEDABLE_PHASES.has(computeLifePhase(c, bt, speciesStore.lifePhasesFor(c)))
-    }).length
+    animalsStore.animals.filter((c) =>
+      computeIsReadyToBreed(
+        c,
+        c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
+        c.last_calving_date ?? null
+      )
+    ).length
 )
 
 const dueSoonCount = computed(() => breedingStore.upcoming.calvings.length)

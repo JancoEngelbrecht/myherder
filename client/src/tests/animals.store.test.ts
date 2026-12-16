@@ -494,6 +494,11 @@ describe('computeLifePhase', () => {
 })
 
 describe('computeIsReadyToBreed', () => {
+  it('sold or dead animals are never ready to breed', () => {
+    expect(computeIsReadyToBreed({ sex: 'female', status: 'sold', dob: '2018-01-01' })).toBe(false)
+    expect(computeIsReadyToBreed({ sex: 'female', status: 'dead', dob: '2018-01-01' })).toBe(false)
+  })
+
   it('returns false for males', () => {
     expect(computeIsReadyToBreed({ sex: 'male', dob: '2020-01-01' })).toBe(false)
   })

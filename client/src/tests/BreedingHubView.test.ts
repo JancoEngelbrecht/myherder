@@ -116,25 +116,39 @@ describe('BreedingHubView', () => {
     animalsStore.animals = [
       { id: '1', sex: 'female', status: 'pregnant' },
       { id: '2', sex: 'female', status: 'pregnant' },
-      { id: '3', sex: 'female', status: 'active' },
-      { id: '4', sex: 'male', status: 'active' },
+      { id: '3', sex: 'female', status: 'active', dob: '2020-01-01' },
+      { id: '4', sex: 'male', status: 'active', dob: '2020-01-01' },
     ]
     const wrapper = createWrapper()
     await flushPromises()
 
     const nums = wrapper.findAll('.stat-num')
     expect(nums[0].text()).toBe('2') // pregnant
-    expect(nums[1].text()).toBe('1') // open (female, non-pregnant, non-sold, non-dead — male excluded)
+    expect(nums[1].text()).toBe('1') // ready to breed (adult female, not pregnant — male excluded)
   })
 
-  it('ready-to-breed count leaves out calves', async () => {
+  it('ready-to-breed uses the Animals list rule: old enough, or past the wait after calving', async () => {
     breedingStore.loading = false
-    const twoMonthsAgo = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+    const daysAgo = (d) => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10)
     animalsStore.animals = [
-      { id: '1', sex: 'female', status: 'active', life_phase_override: 'cow' },
-      { id: '2', sex: 'female', status: 'active', life_phase_override: 'heifer' },
-      { id: '3', sex: 'female', status: 'active', life_phase_override: 'calf' },
-      { id: '4', sex: 'female', status: 'active', dob: twoMonthsAgo },
+      { id: '1', sex: 'female', status: 'active', dob: daysAgo(700) }, // heifer, old enough
+      { id: '2', sex: 'female', status: 'active', dob: daysAgo(60) }, // calf
+      {
+        id: '3',
+        sex: 'female',
+        status: 'active',
+        dob: daysAgo(1500),
+        last_calving_date: daysAgo(10),
+      }, // just calved
+      {
+        id: '4',
+        sex: 'female',
+        status: 'active',
+        dob: daysAgo(1500),
+        last_calving_date: daysAgo(90),
+      }, // past the wait
+      { id: '5', sex: 'female', status: 'sold', dob: daysAgo(1500) },
+      { id: '6', sex: 'female', status: 'dead', dob: daysAgo(1500) },
     ]
     const wrapper = createWrapper()
     await flushPromises()

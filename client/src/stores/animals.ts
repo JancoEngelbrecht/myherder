@@ -12,7 +12,7 @@ export { computeLifePhase } from '../utils/lifePhase'
 
 /**
  * Compute whether an animal is ready to breed.
- * Male → false. Pregnant → false. Based on age (heifer) or days since last calving (cow).
+ * Male, pregnant, sold or dead → false. Based on age (heifer) or days since last calving (cow).
  */
 export function computeIsReadyToBreed(
   animal: any,
@@ -20,7 +20,7 @@ export function computeIsReadyToBreed(
   lastCalvingDate: string | null = null
 ): boolean {
   if (animal.sex === 'male') return false
-  if (animal.status === 'pregnant') return false
+  if (['pregnant', 'sold', 'dead'].includes(animal.status)) return false
   if (!animal.dob) return false
 
   const heiferMin = breedType?.heifer_min_months ?? 15
