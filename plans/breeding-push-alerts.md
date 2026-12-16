@@ -252,3 +252,10 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
 - Commit(s): see git log (`fix(20D): only real send-time changes...`, `fix(20D): logout release...`).
 - Tests: see the final report in the coordinator's message.
 - Next: production install as in the earlier entries.
+
+### 2026-12-16 — deployed (main session)
+
+- Merged to main (`6fe6d73c`), CI fix for an unhandled load error in `AlertMuteToggles` (`8c130e8d`), deploy run green; live bundle checked.
+- Prod: migration 044 ran; `web-push` installed; VAPID keys generated on the server and added to the CloudLinux Node selector env (`cloudlinux-selector set --env-vars`, existing vars kept; the nodevenv `node` wrapper injects them, so cron sees them too); `VAPID_SUBJECT=https://myherder.co.za`; app restarted (`pkill lsnode`).
+- Cron installed (temp file → `crontab file`): `*/15 * * * * . …/activate && cd … && NODE_ENV=production node dist/cron/breedingAlerts.js >> /home/myherder/logs/breeding-alerts.log 2>&1`. Verified it runs on its own (briefly every minute, then back to */15).
+- Left: real-phone "Send test" by the user; Help topic (en + af) still to write.
