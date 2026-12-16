@@ -181,3 +181,26 @@ describe('GET /api/breeding-events/upcoming — alerts clear when replaced', () 
     ])
   })
 })
+
+describe('GET /api/breeding-events/upcoming — the farm’s saved windows', () => {
+  const { saveSettings, defaultSettings } = require('../services/breedingAlertSettings')
+  afterEach(() => db('breeding_alert_settings').del())
+
+  it('uses the days_ahead the admin saved, like the phone alerts', async () => {
+    const animalId = await createAnimal()
+    const insem = await addEvent(animalId, 'ai_insemination', at(-25), {
+      expected_next_heat: dateIn(5),
+    })
+    // Default window (7 days): the heat 5 days ahead is listed
+    expect(alertsFor(await upcoming(), animalId)).toEqual([`heats:${insem}`])
+
+    const settings = defaultSettings()
+    settings.types.heat.days_ahead = 3
+    await saveSettings(db, DEFAULT_FARM_ID, settings)
+    expect(alertsFor(await upcoming(), animalId)).toEqual([])
+
+    settings.types.heat.days_ahead = 5
+    await saveSettings(db, DEFAULT_FARM_ID, settings)
+    expect(alertsFor(await upcoming(), animalId)).toEqual([`heats:${insem}`])
+  })
+})

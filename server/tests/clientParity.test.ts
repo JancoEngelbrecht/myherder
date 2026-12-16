@@ -256,3 +256,31 @@ describe('treatment batch cost split: client copy matches server', () => {
     expect(clientSplit(total, n)).toEqual(serverSplit(total, n))
   })
 })
+
+// ── Farm-local date (Phase 20D): the offline alert lists use the same "today" ──
+describe('farm date: client copy matches server', () => {
+  const { farmClock, addDays: serverAddDays } = require('../helpers/farmTime')
+  const { farmDate, addDays: clientAddDays } = require('../../client/src/utils/farmTime')
+
+  it.each([
+    '2026-12-15T21:59:59Z', // 23:59:59 SAST, still the 15th
+    '2026-12-15T22:00:00Z', // 00:00 SAST, the 16th
+    '2026-12-15T22:30:00Z',
+    '2026-12-16T04:00:00Z',
+    '2026-12-31T22:00:00Z', // new year in SAST
+    '2028-02-28T22:00:00Z', // leap day
+  ])('%s', (iso) => {
+    const at = new Date(iso)
+    expect(farmDate(at)).toBe(farmClock(at).date)
+    expect(farmDate(at.getTime())).toBe(farmClock(at).date)
+  })
+
+  it.each([
+    ['2026-12-31', 1],
+    ['2026-03-01', -1],
+    ['2028-02-28', 2],
+    ['2026-12-16', 30],
+  ])('addDays %s %i', (date, n) => {
+    expect(clientAddDays(date, n)).toBe(serverAddDays(date, n))
+  })
+})

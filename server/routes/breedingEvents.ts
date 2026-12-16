@@ -14,7 +14,13 @@ const {
 } = require('../helpers/breedingSchemas')
 
 const tenantScope = require('../middleware/tenantScope')
-const { getDueByType, loadMuted, flagMuted } = require('../services/breedingDueService')
+const {
+  getDueByType,
+  loadMuted,
+  flagMuted,
+  ALERT_TYPES,
+} = require('../services/breedingDueService')
+const { getSettings } = require('../services/breedingAlertSettings')
 const { farmClock } = require('../helpers/farmTime')
 
 const router = express.Router()
@@ -54,7 +60,12 @@ const parseJsonFields = breedingWrites.parseRow
 // - An alert clears once a later event replaces it (whereNotReplaced)
 router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) => {
   try {
-    const due = await getDueByType(db, req.farmId, { today: farmClock().date })
+    // The farm's own windows (settings), so the list and the phone alerts agree
+    const settings = await getSettings(db, req.farmId)
+    const daysAhead = Object.fromEntries(
+      ALERT_TYPES.map((type) => [type, settings.types[type].days_ahead])
+    )
+    const due = await getDueByType(db, req.farmId, { today: farmClock().date, daysAhead })
     res.json(flagMuted(due, await loadMuted(db, req.farmId)))
   } catch (err) {
     next(err)

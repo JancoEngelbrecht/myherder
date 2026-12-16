@@ -14,6 +14,8 @@ import {
   PREGNANCY_END_EVENTS,
 } from '../config/breedingEventTypes'
 import { useBreedingAlertsStore } from './breedingAlerts'
+import { computeLifePhase } from '../utils/lifePhase'
+import { farmDate, addDays } from '../utils/farmTime'
 
 const FINAL_STATUSES = ['sold', 'dead']
 
@@ -81,7 +83,7 @@ function flagMuted(result: Record<string, any[]>, mutes: any[]) {
 function deriveHeifersReady(
   events: any[],
   animals: any[],
-  now: number,
+  today: string,
   { breedTypes = [], speciesCodeFor }: DeriveOptions
 ) {
   const served = new Set(
@@ -90,7 +92,7 @@ function deriveHeifersReady(
       .map((e) => e.animal_id)
   )
   const breedById = new Map(breedTypes.map((b) => [b.id, b]))
-  const horizon = now + HEIFER_READY_DAYS * DAY_MS
+  const horizon = Date.parse(`${addDays(today, HEIFER_READY_DAYS)}T00:00:00Z`)
   const items: any[] = []
   for (const a of animals) {
     if (a.deleted_at || a.sex !== 'female' || !a.dob || served.has(a.id)) continue
@@ -98,9 +100,13 @@ function deriveHeifersReady(
     if (a.life_phase_override && a.life_phase_override !== 'heifer') continue
     const code = (a.species_id && speciesCodeFor ? speciesCodeFor(a) : null) ?? 'cattle'
     if (code !== 'cattle') continue
-    const breedingAge = breedById.get(a.breed_type_id)?.heifer_min_months ?? BREEDING_AGE_DEFAULT
+    const breed = breedById.get(a.breed_type_id)
+    const breedingAge = breed?.heifer_min_months ?? BREEDING_AGE_DEFAULT
     const readyMs = Date.parse(String(a.dob).slice(0, 10)) + breedingAge * AVG_MONTH_MS
     if (readyMs > horizon) continue
+    // Same phase rule as the server and the animal screens: only calves and heifers
+    const phase = computeLifePhase(a, breed ?? null)
+    if (phase !== 'calf' && phase !== 'heifer') continue
     items.push({
       id: a.id,
       animal_id: a.id,
@@ -127,8 +133,9 @@ export function deriveUpcoming(
   now = Date.now(),
   options: DeriveOptions = {}
 ) {
-  const day = (offset: number) => new Date(now + offset * DAY_MS).toISOString().slice(0, 10)
-  const today = day(0)
+  // The farm's date (Africa/Johannesburg), as the server's /upcoming and the phone alerts use
+  const today = farmDate(now)
+  const day = (offset: number) => addDays(today, offset)
   const animalById = new Map(animals.filter((a) => !a.deleted_at).map((a) => [a.id, a]))
   const byAnimal: Record<string, any[]> = {}
   for (const e of events) (byAnimal[e.animal_id] ??= []).push(e)
@@ -153,7 +160,7 @@ export function deriveUpcoming(
     pregChecks: [],
     dryOffs: [],
     needsAttention: [],
-    heifersReady: deriveHeifersReady(events, animals, now, options),
+    heifersReady: deriveHeifersReady(events, animals, today, options),
   } as {
     heats: any[]
     calvings: any[]

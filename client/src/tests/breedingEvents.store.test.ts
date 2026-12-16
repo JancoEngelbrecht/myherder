@@ -361,6 +361,52 @@ describe('useBreedingEventsStore', () => {
     })
   })
 
+  describe('offline lists use the farm date (South Africa), not the UTC date', () => {
+    // 22:30Z on the 15th is 00:30 on the 16th for the farm
+    const NIGHT = Date.parse('2026-12-15T22:30:00.000Z')
+    const events = [
+      {
+        id: 'h16',
+        animal_id: 'a',
+        event_type: 'ai_insemination',
+        event_date: '2026-11-25T08:00:00.000Z',
+        expected_next_heat: '2026-12-16',
+      },
+      {
+        id: 'h15',
+        animal_id: 'b',
+        event_type: 'ai_insemination',
+        event_date: '2026-11-25T08:00:00.000Z',
+        expected_next_heat: '2026-12-15',
+      },
+    ]
+    const animals = [
+      { id: 'a', tag_number: 'A', status: 'active', sex: 'female' },
+      { id: 'b', tag_number: 'B', status: 'active', sex: 'female' },
+    ]
+
+    it('a heat due on the farm date is today; the day before is overdue', () => {
+      const result = deriveUpcoming(events, animals, NIGHT)
+      expect(result.heats.map((h) => h.id)).toEqual(['h16'])
+      expect(result.needsAttention.map((h) => h.id)).toEqual(['h15'])
+    })
+
+    it('heifers ready: the window starts from the farm date', () => {
+      // breeding age 15 months from dob 2025-09-16 = ~2026-12-16: ready within 30 days
+      const heifer = {
+        id: 'f',
+        tag_number: 'F',
+        status: 'active',
+        sex: 'female',
+        dob: '2025-09-17',
+      }
+      const result = deriveUpcoming([], [heifer], NIGHT)
+      expect(result.heifersReady.map((h) => h.animal_id)).toEqual(['f'])
+      const overrideCow = { ...heifer, id: 'g', life_phase_override: 'cow' }
+      expect(deriveUpcoming([], [overrideCow], NIGHT).heifersReady).toEqual([])
+    })
+  })
+
   describe('offline muted flags', () => {
     const NOW = Date.parse('2026-12-15T10:00:00.000Z')
     const dateIn = (n: number) => new Date(NOW + n * 86400000).toISOString().slice(0, 10)

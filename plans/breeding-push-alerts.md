@@ -203,6 +203,8 @@ Mark slices `[x]` only when their **Verify** step passes, and add the commit has
   - Cron exits non-zero (and says why) when the VAPID variables are missing, unless `--dry-run`.
   - Notification tap on an open window: the worker focuses it and posts `{ type: 'NAVIGATE', url }` instead of `win.navigate()` (which reloaded the page). `composables/usePushNavigation.ts` (mounted in `App.vue`) does `router.push` unless the current route has `meta.form`; then nothing moves and a toast with an Open button appears (the worker chooses when). Only in-app paths are accepted. A closed app still opens through `clients.openWindow`.
   - `pushsubscriptionchange`: the app records who turned alerts on in `syncMeta.pushOwner` (set on enable and on each app-open refresh, removed on disable); the worker re-registers only when it finds a stored login of that same user, otherwise it skips (the app re-sends on next open). It no longer takes the first session it finds.
+  - `/upcoming` reads the farm's saved `days_ahead` per type (as the sender does), so the in-app list and phone alerts agree online. The offline mirror (`deriveUpcoming`) still uses the default windows (the saved ones are not cached on the phone); the two differ only for a farm that changed a window, and only while offline.
+  - Offline mirror: `deriveUpcoming`/`deriveHeifersReady` use the farm date (`client/src/utils/farmTime.ts`, parity-tested against `server/helpers/farmTime.ts`) instead of the UTC date, and `deriveHeifersReady` applies the same life-phase check (`computeLifePhase`) as the server.
 
 ## Handoff log
 
