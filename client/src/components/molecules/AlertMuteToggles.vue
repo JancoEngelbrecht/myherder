@@ -36,7 +36,10 @@ const alertsStore = useBreedingAlertsStore()
 const toast = useToast()
 const busy = ref<string | null>(null)
 
-onMounted(() => alertsStore.load())
+// A failed read of the cached mutes just shows every switch on; never an unhandled error
+onMounted(() => {
+  alertsStore.load().catch((e) => console.warn('[alerts] could not load mutes', e))
+})
 
 // Switch on = alerts on. Switching off mutes; switching on again unmutes.
 async function toggle(type: string) {

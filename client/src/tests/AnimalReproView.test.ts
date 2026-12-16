@@ -72,6 +72,7 @@ vi.mock('../db/indexedDB', () => ({
       }),
     },
     breedTypes: { bulkPut: vi.fn(), put: vi.fn(), toArray: vi.fn().mockResolvedValue([]) },
+    breedingAlertMutes: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn(), delete: vi.fn() },
     auth: { get: vi.fn().mockResolvedValue(null), put: vi.fn(), delete: vi.fn() },
     syncQueue: {
       where: vi.fn().mockReturnValue({
