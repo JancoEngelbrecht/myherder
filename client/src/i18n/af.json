@@ -1148,6 +1148,8 @@
       "disable": "Skakel waarskuwings af",
       "test": "Stuur 'n toetswaarskuwing",
       "enabled": "Waarskuwings is aan vir hierdie foon.",
+      "alertWaiting": "'n Nuwe teelwaarskuwing wag. Maak eers klaar waarmee jy besig is, maak dit dan oop.",
+      "alertOpen": "Maak oop",
       "disabled": "Waarskuwings is af vir hierdie foon.",
       "testSent": "Toetswaarskuwing gestuur. Dit behoort binne 'n minuut op hierdie foon te wys.",
       "testFailed": "Die toetswaarskuwing kon nie afgelewer word nie. Probeer weer, of skakel waarskuwings af en weer aan.",

@@ -1149,6 +1149,8 @@
       "test": "Send a test alert",
       "enabled": "Alerts are on for this phone.",
       "disabled": "Alerts are off for this phone.",
+      "alertWaiting": "A new breeding alert is waiting. Finish what you are doing, then open it.",
+      "alertOpen": "Open",
       "testSent": "Test alert sent. It should show on this phone within a minute.",
       "testFailed": "The test alert could not be delivered. Try again, or turn alerts off and on.",
       "needsConnection": "Connect to the internet to change this.",

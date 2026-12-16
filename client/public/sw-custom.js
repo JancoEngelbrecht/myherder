@@ -291,7 +291,9 @@ async function openAlertPage(url) {
   for (const win of windows) {
     if ('focus' in win) {
       await win.focus()
-      if ('navigate' in win) await win.navigate(url).catch(() => {})
+      // Never win.navigate(): that reloads the page and would wipe a form being
+      // typed. The app decides (src/composables/usePushNavigation.ts).
+      win.postMessage({ type: 'NAVIGATE', url })
       return
     }
   }
@@ -307,18 +309,50 @@ self.addEventListener('pushsubscriptionchange', (event) => {
 async function resubscribePush(oldSubscription) {
   const options = oldSubscription?.options
   if (!options?.applicationServerKey) return
+  // Only the user who turned alerts on here may get the new subscription, and
+  // only when that user's login can be found. Otherwise skip: the app registers
+  // the new subscription the next time its owner opens it.
+  const session = await findOwnerSession()
+  if (!session) return
   const subscription = await self.registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: options.applicationServerKey,
   })
-  const session = await findSession(null)
-  if (!session) return
   const json = subscription.toJSON()
   await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
     body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
   })
+}
+
+// The login of the user who turned alerts on for this phone: the app records that
+// user in syncMeta ('pushOwner') of the same farm database as the login.
+async function findOwnerSession() {
+  let infos = []
+  try {
+    infos = (await indexedDB.databases?.()) || []
+  } catch {
+    return null
+  }
+  for (const info of infos) {
+    if (!info.name?.startsWith('myherder_db')) continue
+    let db
+    try {
+      db = await idbOpen(info.name)
+      if (!db.objectStoreNames.contains('auth') || !db.objectStoreNames.contains('syncMeta'))
+        continue
+      const tx = db.transaction(['auth', 'syncMeta'], 'readonly')
+      const session = await idbGet(tx.objectStore('auth'), 'session')
+      const owner = await idbGet(tx.objectStore('syncMeta'), 'pushOwner')
+      if (session?.token && owner?.value && session.user?.id === owner.value) return session
+    } catch {
+      // Try the next database
+    } finally {
+      db?.close()
+    }
+  }
+  return null
 }
 
 // ── IDB helpers (Promise wrappers) ───────────────────────────────

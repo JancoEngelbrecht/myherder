@@ -64,9 +64,11 @@ import UpdateBanner from './components/molecules/UpdateBanner.vue'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
 import { refreshPushSubscription } from './composables/usePushNotifications'
+import { usePushNavigation } from './composables/usePushNavigation'
 
 const { t } = useI18n()
 const router = useRouter()
+usePushNavigation()
 const authStore = useAuthStore()
 const syncStore = useSyncStore()
 

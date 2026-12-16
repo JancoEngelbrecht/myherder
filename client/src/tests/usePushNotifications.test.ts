@@ -5,7 +5,17 @@ vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
+vi.mock('../db/indexedDB', () => ({
+  default: {
+    syncMeta: {
+      put: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}))
+
 import api from '../services/api'
+import db from '../db/indexedDB'
 import { useAuthStore } from '../stores/auth'
 import {
   getPushSupport,
@@ -104,6 +114,8 @@ describe('usePushNotifications', () => {
     })
     expect(push.subscribed.value).toBe(true)
     expect(localStorage.getItem('myherder_push_user')).toBe('user-1')
+    // the service worker re-registers a replaced subscription only for this user
+    expect((db as any).syncMeta.put).toHaveBeenCalledWith({ key: 'pushOwner', value: 'user-1' })
   })
 
   it('enable stops when the user refuses the permission', async () => {
@@ -125,6 +137,7 @@ describe('usePushNotifications', () => {
     })
     expect(subscription.unsubscribe).toHaveBeenCalled()
     expect(localStorage.getItem('myherder_push_user')).toBeNull()
+    expect((db as any).syncMeta.delete).toHaveBeenCalledWith('pushOwner')
   })
 
   it('refresh reports subscribed only for the user who enabled it', async () => {

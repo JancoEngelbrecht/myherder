@@ -34,7 +34,10 @@ async function dispatch(listener: Listener, event: Record<string, unknown>) {
 }
 
 /** A fake IndexedDB holding one stored login, as the worker reads it. */
-function fakeIdb(names: string[] = []) {
+function fakeIdb(
+  names: string[] = [],
+  { user = 'u1', owner = 'u1' }: { user?: string; owner?: string | null } = {}
+) {
   const request = (result: unknown) => {
     const r: any = { result }
     setTimeout(() => r.onsuccess?.(), 0)
@@ -42,7 +45,18 @@ function fakeIdb(names: string[] = []) {
   }
   const db = {
     objectStoreNames: { contains: () => true },
-    transaction: () => ({ objectStore: () => ({ get: () => request({ token: 'jwt-token' }) }) }),
+    transaction: () => ({
+      objectStore: () => ({
+        get: (key: string) =>
+          request(
+            key === 'pushOwner'
+              ? owner
+                ? { key, value: owner }
+                : undefined
+              : { token: 'jwt-token', user: { id: user } }
+          ),
+      }),
+    }),
     close: vi.fn(),
   }
   return {
@@ -139,10 +153,11 @@ describe('service worker notification click', () => {
     )
   })
 
-  it('focuses and navigates an open window instead of opening another', async () => {
+  it('focuses an open window and asks the app to go there (never reloads it)', async () => {
     const win = {
       focus: vi.fn().mockResolvedValue(undefined),
       navigate: vi.fn().mockResolvedValue(undefined),
+      postMessage: vi.fn(),
     }
     const worker = loadWorker({
       clients: { matchAll: vi.fn().mockResolvedValue([win]), openWindow: vi.fn(), claim: vi.fn() },
@@ -151,7 +166,11 @@ describe('service worker notification click', () => {
       notification: { close: vi.fn(), data: { url: '/breed/notifications?type=heat' } },
     })
     expect(win.focus).toHaveBeenCalled()
-    expect(win.navigate).toHaveBeenCalledWith('/breed/notifications?type=heat')
+    expect(win.navigate).not.toHaveBeenCalled()
+    expect(win.postMessage).toHaveBeenCalledWith({
+      type: 'NAVIGATE',
+      url: '/breed/notifications?type=heat',
+    })
     expect(worker.scope.clients.openWindow).not.toHaveBeenCalled()
   })
 })
@@ -181,5 +200,34 @@ describe('service worker subscription change', () => {
         }),
       })
     )
+  })
+
+  async function change(idb: unknown) {
+    const subscribe = vi.fn().mockResolvedValue({
+      toJSON: () => ({ endpoint: 'https://push.example/new', keys: { p256dh: 'p', auth: 'a' } }),
+    })
+    const fetch = vi.fn().mockResolvedValue({ ok: true })
+    const worker = loadWorker({
+      fetch,
+      registration: { showNotification: vi.fn(), pushManager: { subscribe } },
+      indexedDB: idb,
+    })
+    await dispatch(worker.listeners.pushsubscriptionchange, {
+      oldSubscription: { options: { applicationServerKey: new Uint8Array([1]) } },
+    })
+    return { subscribe, fetch }
+  }
+
+  it('skips when the stored login is not the user who turned alerts on', async () => {
+    const { subscribe, fetch } = await change(
+      fakeIdb(['myherder_db_farm-1'], { user: 'u2', owner: 'u1' })
+    )
+    expect(subscribe).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('skips when nobody is recorded as the owner', async () => {
+    const { fetch } = await change(fakeIdb(['myherder_db_farm-1'], { owner: null }))
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

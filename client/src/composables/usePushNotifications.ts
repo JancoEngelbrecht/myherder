@@ -4,6 +4,7 @@
 import { ref } from 'vue'
 import api from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import db from '../db/indexedDB'
 
 export type PushSupport = 'ok' | 'no-push-api' | 'ios-needs-home-screen' | 'blocked'
 
@@ -53,6 +54,11 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription()
 }
 
+/** The service worker re-registers a replaced subscription only for this user. */
+function rememberOwner(userId: string) {
+  return db.syncMeta.put({ key: 'pushOwner', value: userId })
+}
+
 function registerWithServer(subscription: PushSubscription) {
   const json = subscription.toJSON()
   return api.post('/push/subscribe', { endpoint: json.endpoint, keys: json.keys })
@@ -67,7 +73,10 @@ export async function refreshPushSubscription(userId: string): Promise<void> {
   if (localStorage.getItem(OWNER_KEY) !== userId) return
   if (getPushSupport() !== 'ok' || Notification.permission !== 'granted') return
   const subscription = await currentSubscription()
-  if (subscription) await registerWithServer(subscription)
+  if (subscription) {
+    await registerWithServer(subscription)
+    await rememberOwner(userId).catch(() => {})
+  }
 }
 
 export function usePushNotifications() {
@@ -107,6 +116,7 @@ export function usePushNotifications() {
         }))
       await registerWithServer(subscription)
       localStorage.setItem(OWNER_KEY, String(authStore.user?.id))
+      await rememberOwner(String(authStore.user?.id)).catch(() => {})
       subscribed.value = true
       return true
     } finally {
@@ -124,6 +134,7 @@ export function usePushNotifications() {
         await subscription.unsubscribe()
       }
       localStorage.removeItem(OWNER_KEY)
+      await db.syncMeta.delete('pushOwner').catch(() => {})
       subscribed.value = false
     } finally {
       loading.value = false
