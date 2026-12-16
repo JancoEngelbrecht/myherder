@@ -169,3 +169,8 @@ Agreed with the user (2026-12-16):
   - Known edge, left as is: clearing the box while a create is in flight that then gets a 409 (another phone recorded the cow) leaves the other phone's record in place and the card empty until reload. It isn't ours to delete.
   - Server: sample-only = patch keys exactly `['sample_number']` (D-2).
 - **Deviations:** D-1 … D-7 above.
+
+### 2026-12-16 — review + ship (same session as the build)
+
+- Independent review (auditor agent, fresh context): **no blockers**. 4 nits: (1) clear after a 409 shows "removed" while the other worker's record stays: correct, comment added; (2) an offline delete later rejected by the server leaves Dexie early: accepted (bin hidden for non-owners, record returns on next pull, shown in SyncPanel); (3) `fetchSession` could read the server before a running delete landed: **fixed**, it now awaits `persistChains` (+ test); (4) pre-existing: queue delete-fold drops another worker's create on a shared phone: left as is, not made worse by 20G.
+- Merged to `main` from a worktree (the main tree had another session's uncommitted client edits; the pre-commit `client/dist` build must not pick them up).

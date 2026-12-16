@@ -805,6 +805,30 @@ describe('useMilkRecordsStore', () => {
     })
   })
 
+  it('a session reload waits for a delete still running (record does not come back)', async () => {
+    api.get.mockResolvedValue({ data: [RECORD] })
+    const store = useMilkRecordsStore()
+    await store.fetchSession('2026-02-22', 'morning')
+    let finishDelete: () => void = () => {}
+    api.delete.mockImplementation(
+      () => new Promise((resolve) => (finishDelete = () => resolve({ data: {} })))
+    )
+    const removing = store.removeRecord('cow-1')
+    await vi.advanceTimersByTimeAsync(0)
+
+    api.get.mockClear()
+    const reloading = store.fetchSession('2026-02-22', 'morning')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.get).not.toHaveBeenCalled()
+
+    api.get.mockResolvedValue({ data: [] })
+    finishDelete()
+    await removing
+    await reloading
+    expect(api.get).toHaveBeenCalled()
+    expect(store.getRecord('cow-1')).toBeNull()
+  })
+
   describe('deleteById', () => {
     it('deletes a history record and drops it from the screen map', async () => {
       const db = (await import('../db/indexedDB')).default

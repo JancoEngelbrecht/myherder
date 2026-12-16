@@ -107,6 +107,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // second guard will match and correctly update records for the old context
     // (which we're about to clear anyway).
     await flushPending()
+    // A delete (or save) still running must land before the server is read, or a
+    // record just removed would come back from the server for a moment
+    await Promise.all(Object.values(persistChains))
     // A newer call started while this one was flushing saves — it owns the screen now
     if (!isLatest()) return
 
@@ -440,7 +443,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       isCurrent() && records[cowId]?.id === draft?.id && records[cowId]?.litres == null
 
     const run = _chain(cowId, async () => {
-      // Never reached the server or the queue (only a draft, or its create failed)
+      // Never reached the server or the queue (only a draft, or its create failed).
+      // After a 409 the create never existed either: the other worker's record stays.
       if (!savedIds.has(rec.id)) {
         if (untouched()) syncStatus[cowId] = 'removed'
         return
