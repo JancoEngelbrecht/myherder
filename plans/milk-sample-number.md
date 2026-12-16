@@ -169,3 +169,15 @@ Fresh-eyes check 2026-12-16 (build session), against `main` @ `a9e031f0`. No des
 - **Not done (release checklist):** rebuild/push/deploy, telling the farm team. The pre-commit hook already rebuilt `client/dist` in each commit.
 - **Not checked:** the 360px card layout in a real browser (no browser tools used). Unit tests cover behaviour only.
 - **Untouched:** other sessions' uncommitted files (`.husky/pre-push`, `PLAN.md`, `plans/breeding-push-alerts.md`, `plans/melk-calving-phase.md`). The PLAN.md status board still says 20F NOT STARTED; the orchestrator updates it.
+
+### 2026-12-16 — code review → fixes
+
+- **`/code-review` of `phase-20f` vs `main`:** 10 findings. Fixed in `fix(20F): review findings`:
+  - **In-flight save sent old values (important):** when a write finished while a newer edit was waiting, `_write` put the server copy in `records[cowId]`, and the next keystroke built its pending save from it, so a dirty sample (or litres) went out with the old value. Now `autoSave` takes the not-yet-sent fields from the pending save, and `_write` lays the waiting edits over the server copy (status stays `saving`). Regression test in `milkRecords.store.test.ts`.
+  - **Duplicate warning** counts only cows on the screen (`qualifyingCows`), so it never points at a cow that isn't listed.
+  - **Lab report sort** uses `CHAR_LENGTH` on MySQL (`LENGTH` there counts bytes); SQLite keeps `LENGTH`.
+- **Checks:** `npm test` 1043/1043, client 1150/1150, lint, typecheck, `reports` + `milkRecords` on MariaDB 11.4 (TZ=UTC).
+- **Open, user decision (not changed):**
+  - A sample typed before any litres is a screen-only draft: switching date/session or leaving the screen drops it (the plan's "no record without litres" rule). Options: warn before leaving, or keep drafts per session.
+  - A sample-only edit of a milking recorded by someone else gets 403 (PUT is owner-or-admin, as documented). If another worker labels bottles, sample-only edits would need to be allowed for anyone with `can_record_milk`.
+- **Pre-existing, left as is:** after a 409 on create the record keeps its client id, so later edits (now sample edits too) keep failing with 409; clearing the litres box saves 0 L; queued-update fallback copies `createData` (`session_time` = now) into IndexedDB when the cached row is gone.

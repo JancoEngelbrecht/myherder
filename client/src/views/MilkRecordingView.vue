@@ -216,12 +216,13 @@ function sampleKey(record: any): string {
   return (record?.sample_number ?? '').trim().toUpperCase()
 }
 
-/** Sample numbers used by two or more cows in this session (warn, never block). */
+/** Sample numbers used by two or more listed cows in this session (warn, never block).
+ * Only cows on this screen count: a match with a cow no longer in milk can't be found. */
 const duplicateSamples = computed(() => {
   const seen = new Set<string>()
   const dupes = new Set<string>()
-  for (const record of Object.values(milkStore.records)) {
-    const key = sampleKey(record)
+  for (const cow of qualifyingCows.value) {
+    const key = sampleKey(milkStore.getRecord(cow.id))
     if (!key) continue
     if (seen.has(key)) dupes.add(key)
     else seen.add(key)

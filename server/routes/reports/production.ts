@@ -194,6 +194,12 @@ const milkSamplesColumns = [
   { header: 'Sample No.', key: 'sample_number', width: 1.2 },
 ]
 
+/** SQL function for a string's length in characters (SQLite's LENGTH already counts characters). */
+function charLength(): string {
+  const client = String(db.client.config.client)
+  return client.includes('mysql') ? 'CHAR_LENGTH' : 'LENGTH'
+}
+
 async function getMilkSamplesData(from, to, farmId) {
   const records = await db('milk_records as mr')
     .join('animals as c', 'mr.animal_id', 'c.id')
@@ -204,12 +210,13 @@ async function getMilkSamplesData(from, to, farmId) {
     .where('mr.recording_date', '<=', to)
     .select('mr.recording_date', 'mr.session', 'mr.litres', 'mr.sample_number', 'c.tag_number')
     // The order the lab's bottles are likely in: date, milking, then sample number
-    // by length first so "9" comes before "10" (same in SQLite and MySQL)
+    // by length first so "9" comes before "10". Characters, not bytes: MySQL's LENGTH
+    // counts bytes, so a non-ASCII sample would sort differently than on SQLite
     .orderBy('mr.recording_date', 'asc')
     .orderByRaw(
       "CASE mr.session WHEN 'morning' THEN 1 WHEN 'afternoon' THEN 2 WHEN 'evening' THEN 3 ELSE 4 END"
     )
-    .orderByRaw('LENGTH(mr.sample_number)')
+    .orderByRaw(`${charLength()}(mr.sample_number)`)
     .orderBy('mr.sample_number', 'asc')
 
   let totalLitres = 0

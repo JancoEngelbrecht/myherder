@@ -45,6 +45,17 @@ function normaliseSample(value: string | null | undefined): string | null {
   return trimmed || null
 }
 
+/** A saved record with the not-yet-sent fields of a pending save laid over it. */
+function withPending(saved: Record<string, any>, p: PendingSave): Record<string, any> {
+  return {
+    ...saved,
+    ...(p.litresDirty
+      ? { litres: p.litres, milk_discarded: p.discarded, discard_reason: p.discardReason }
+      : {}),
+    ...(p.sampleDirty ? { sample_number: p.sampleNumber } : {}),
+  }
+}
+
 export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Map: animal_id → record (for the currently viewed session/date)
   const records = reactive<Record<string, any>>({})
@@ -187,12 +198,21 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const next: Record<string, any> = records[cowId]
       ? { ...records[cowId] }
       : { id: recordId, animal_id: cowId, session: ctx.session, recording_date: ctx.date }
+    // Fields typed since the last save stay dirty until the debounced write sends them.
+    // Their values come from the pending save, not records[cowId]: an earlier write that
+    // finished meanwhile may have put the server's older copy there.
+    const prev = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
     if (hasLitres) {
       next.litres = fields.litres
       next.milk_discarded = discarded
       next.discard_reason = discardReason
+    } else if (prev?.litresDirty) {
+      next.litres = prev.litres
+      next.milk_discarded = prev.discarded
+      next.discard_reason = prev.discardReason
     }
     if (hasSample) next.sample_number = normaliseSample(fields.sampleNumber)
+    else if (prev?.sampleDirty) next.sample_number = prev.sampleNumber
     records[cowId] = next
 
     // A sample number alone can't make a record: it needs litres (saving 0 would add a
@@ -203,8 +223,6 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     }
     syncStatus[cowId] = 'saving'
 
-    // Fields typed since the last save stay dirty until the debounced write sends them
-    const prev = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
     // Keep pendingData up-to-date with the latest values so flushPending can
     // fire an immediate write if the user navigates away before the debounce fires.
     const pending: PendingSave = {
@@ -213,8 +231,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       date: ctx.date,
       sessionTime: ctx.sessionTime ?? null,
       litres: next.litres,
-      discarded: hasLitres ? discarded : (prev?.discarded ?? discarded),
-      discardReason: hasLitres ? discardReason : (prev?.discardReason ?? discardReason),
+      discarded: next.milk_discarded ?? discarded,
+      discardReason: next.discard_reason ?? null,
       sampleNumber: next.sample_number ?? null,
       litresDirty: hasLitres || !!prev?.litresDirty,
       sampleDirty: hasSample || !!prev?.sampleDirty,
@@ -305,8 +323,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       const saved = queued ? { ...(cached || createData), ...body } : result
       await db.milkRecords.put(saved)
       if (isCurrent()) {
-        records[cowId] = saved
-        syncStatus[cowId] = 'saved'
+        // Edits typed while this write was in flight are still waiting: keep them on screen
+        const waiting = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
+        records[cowId] = waiting ? withPending(saved, waiting) : saved
+        syncStatus[cowId] = waiting ? 'saving' : 'saved'
       } else {
         syncStatus[cowId] = 'idle'
       }

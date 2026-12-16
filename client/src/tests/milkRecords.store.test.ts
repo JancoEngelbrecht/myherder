@@ -530,6 +530,34 @@ describe('useMilkRecordsStore', () => {
       )
     })
 
+    it('a write finishing mid-edit never sends its older values back', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      let finishCreate: (v: any) => void = () => {}
+      api.post.mockImplementation(
+        (_url, body) => new Promise((resolve) => (finishCreate = () => resolve({ data: body })))
+      )
+      api.put.mockImplementation(async (_url, body) => ({ data: { ...RECORD, ...body } }))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      store.autoSave('cow-1', { litres: 12 }, ctx)
+      await vi.advanceTimersByTimeAsync(1500) // create sent, still waiting on the network
+      store.autoSave('cow-1', { sampleNumber: 'A7' }, ctx)
+      finishCreate(undefined) // server copy has no sample number yet
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.getRecord('cow-1').sample_number).toBe('A7')
+      expect(store.getStatus('cow-1')).toBe('saving')
+
+      store.autoSave('cow-1', { litres: 12.5 }, ctx)
+      await vi.runAllTimersAsync()
+
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(api.put).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ litres: 12.5, sample_number: 'A7' })
+      )
+    })
+
     it('offline → the queued create carries the sample number', async () => {
       const { enqueue, isOfflineError } = await import('../services/syncManager')
       const db = (await import('../db/indexedDB')).default
