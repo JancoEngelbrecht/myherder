@@ -1,1 +1,15 @@
+# client/dist is rebuilt at commit time from the files on disk, uncommitted
+# edits included. Refuse to push while client/ has uncommitted changes, so the
+# deployed build never holds code that is not in a commit.
+DIRTY=$(git status --porcelain -- client ':(exclude)client/dist')
+if [ -n "$DIRTY" ]; then
+  echo ""
+  echo "Push stopped: client/ has changes that are not committed:"
+  echo "$DIRTY"
+  echo ""
+  echo "client/dist may contain them. Commit them (the build is redone then),"
+  echo "or 'git stash -u', make a new commit that touches client/src, and push."
+  exit 1
+fi
+
 npm test --silent && (cd client && npm run test:run)
