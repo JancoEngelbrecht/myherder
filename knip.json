@@ -6,7 +6,8 @@
       "project": ["server/**/*.js", "!server/tests/**"]
     },
     "client": {
-      "project": ["src/**/*.{js,vue}"]
+      "project": ["src/**/*.{js,vue}"],
+      "ignoreDependencies": ["@fontsource/dm-sans", "@fontsource/jetbrains-mono"]
     }
   },
   "ignore": ["server/config/env.js"],
