@@ -1106,6 +1106,16 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
+### Phase 23: Offline Herd List Keeps Deleted Animals — PLANNED
+
+**Goal:** Found testing Angora milk recording (2026-12-17): a full herd load (`GET /api/animals`) only adds animals to the phone, so animals deleted elsewhere stay in the offline list and milk entered on them fails with "Animal not found". Fix the herd cache, refresh the milk screen after a sync, show a calm offline notice, make failed sync items say which cow and what to do, and make Clear Failed remove what it leaves behind. Client only.
+
+> Sub-plan: [plans/offline-stale-herd-fix.md](plans/offline-stale-herd-fix.md)
+
+**Deliverable:** A phone never offers a deleted animal for recording after any online herd load or pull; a stuck entry names the cow and can be cleared without leftovers.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |
