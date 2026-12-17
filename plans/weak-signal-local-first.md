@@ -92,7 +92,7 @@ Reproduced on the production build with a headless browser (script below):
 | Slice | What                                                                                        | Depends on            | Can run alongside                              | Status                                         |
 | ----- | ------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- | ---------------------------------------------- |
 | 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17) |
-| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | IN PROGRESS (claude session, 2026-12-17)       |
+| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE (61a24342, branch phase-26-weak-signal)   |
 | 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | TODO                                           |
 | 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                           |
 | 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                           |
@@ -115,13 +115,21 @@ Reproduced on the production build with a headless browser (script below):
 
 **Owns:** `scripts/weak-signal-check.cjs` (new), `package.json` script `test:weak-signal`, `client/src/services/syncManager.ts` (connectivity section, `isOfflineError`, pull/push timeouts), `client/src/stores/sync.ts`, `client/src/components/atoms/SyncIndicator.vue`, `client/src/components/molecules/SyncPanel.vue` (weak line), `client/src/services/offlineWrite.ts`, `client/src/services/offlineCrud.ts`, `client/src/stores/auth.ts` (login order only), i18n `sync.weakSignal*` (en + af), tests `client/src/tests/connection.test.ts`, `offlineWrite` and `auth` store tests.
 
-- [ ] `scripts/weak-signal-check.cjs` (Playwright, already a devDependency): starts the real server on a copied, migrated dev DB, logs in, lets the SW install and the first sync finish, then makes every `/api/*` request hang (`page.route`, never fulfilled) and measures. Prints a pass/fail table. Base it on the session's scratchpad scripts (`offline-test.cjs`, `app-smoke.cjs`).
-- [ ] `connection` ref, `isOnline` computed, `WEAK_HOLD_MS`, two-probe recovery, `syncNow` always tries
-- [ ] No auto `sync()` while not online; pull/push 60 s timeout
-- [ ] Indicator + SyncPanel weak state (en/af)
-- [ ] Saves: queue at once when not online; 8 s write timeout when online
-- [ ] Login: offline login first when not online
-- [ ] Tests: timeout → weak; one probe ok → still weak; two → online; `offline` event → offline; manual sync tries while weak; weak → save queued without an API call; online timeout → queued with the same id; login while weak uses the cached session without a request
+- [x] `scripts/weak-signal-check.cjs` (Playwright, already a devDependency): starts the real server on a copied, migrated dev DB, logs in, lets the SW install and the first sync finish, then makes every `/api/*` request hang (`page.route`, never fulfilled) and measures. Prints a pass/fail table. Base it on the session's scratchpad scripts (`offline-test.cjs`, `app-smoke.cjs`).
+- [x] `connection` ref, `isOnline` computed, `WEAK_HOLD_MS`, two-probe recovery, `syncNow` always tries
+- [x] No auto `sync()` while not online; pull/push 60 s timeout
+- [x] Indicator + SyncPanel weak state (en/af)
+- [x] Saves: queue at once when not online; 8 s write timeout when online
+- [x] Login: offline login first when not online
+- [x] Tests: timeout → weak; one probe ok → still weak; two → online; `offline` event → offline; manual sync tries while weak; weak → save queued without an API call; online timeout → queued with the same id; login while weak uses the cached session without a request
+
+**Notes (built 2026-12-17):**
+
+- The check builds a fresh migrated + seeded database instead of copying `dev.sqlite3` (the dev DB had drifted: `breeding_alert_mutes` missing although migration 044 is recorded, so every full pull answered 500). `WEAK_SIGNAL_DB=<file>` still tests a migrated copy of a given database. It picks a free port (a leftover dev server held 3099) and runs the server as one process.
+- The 8 s write limit is enforced inside `writeThrough*` (the request is given up even when the store's `request` callback ignores the `{ timeout }` it is passed). Only `offlineCrud` forwards the config to axios; the store callbacks (animals, milk, treatments, health, breeding) still let axios run to 15 s in the background. Forward `config` there when 26.2/26.3 touch those stores (`breedingEvents.ts` dismiss calls wait for Phase 25).
+- Every request without an answer marks the connection weak (response interceptor registered by `syncManager.init`), so screens still reading server-first (until 26.2/26.3) also flip it.
+- Weak-signal check, before → after: first save after the signal drops 15.2 s → 8.0 s; every later save 15.2 s → 0.36 s; header showed "Syncing..." → "Weak signal (1 on this phone)"; queue reached the server 7 s → 118 s after the signal came back (by design: 2 min weak hold, then two probes).
+- Offline login still doesn't check the password/PIN (as before); it is now limited to the user who owns the saved session.
 
 **Verify (observable):** `npm run test:weak-signal` with `/api` hanging: a milk save shows saved-on-phone in < 1 s; the header shows weak signal; after `/api` is released, the queue empties within 2.5 min. Plus `cd client && npm run test:run && npm run typecheck`, `npm run lint`.
 
@@ -187,3 +195,4 @@ Verdict: PASS WITH CHANGES; changes applied above.
 - 2026-12-17: 26.0 committed in its own worktree from origin/main (85c49b80); full backend + client tests, lint, knip, both typechecks and the weak-signal browser test pass. Edits removed from the shared tree.
 - 2026-12-17: 26.0 checked against the real server (CSP, login, 8 main screens, offline reload: no blocked files, fonts from own server), pushed to main as 85c49b80 and deployed; live index hash matches, font served as font/woff2. Merging later work only conflicts in client/dist (rebuild).
 - 2026-12-17: Plan audited against 1e81948c; open questions answered (2 min weak hold + Sync now always tries; header indicator only; weak counts as offline). Slices re-cut so 26.1 ships instant saves + the weak-signal check script.
+- 2026-12-17: 26.1 built in worktree `../myherder.worktrees/phase-26` (branch `phase-26-weak-signal`, from origin/main a9a16f42), commit 61a24342: connection state, saves queued at once when not online, 8 s write / 60 s sync timeouts, offline login first, weak indicator (en/af), `npm run test:weak-signal` (8/8 pass). Client 1351 tests, backend 1195, lint, both typechecks, build pass; knip unchanged. Not merged or pushed; /code-review next.

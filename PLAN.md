@@ -1146,7 +1146,6 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |
