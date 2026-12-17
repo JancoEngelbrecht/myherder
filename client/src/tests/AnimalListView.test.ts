@@ -264,6 +264,52 @@ describe('AnimalListView', () => {
     expect(params).not.toHaveProperty('exclude_status')
   })
 
+  // Phase 24: a farmer searching a tag is looking for one animal, dead or not
+  describe('a search finds dead animals too', () => {
+    async function mountAndSearch(term: string) {
+      setAdmin()
+      const animalsStore = useAnimalsStore()
+      const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+      const wrapper = mount(AnimalListView, { global: { stubs } })
+      await flushPromises()
+      return {
+        wrapper,
+        fetchAll,
+        search: async (t = term) => {
+          wrapper.findComponent(stubs.SearchInput as any).vm.$emit('update:modelValue', t)
+          await flushPromises()
+        },
+      }
+    }
+
+    it('All with a search sends no status filter', async () => {
+      const { fetchAll, search } = await mountAndSearch('1513')
+      expect(fetchAll.mock.calls.at(-1)[0].exclude_status).toBe('dead')
+      await search()
+      const params = fetchAll.mock.calls.at(-1)[0]
+      expect(params.search).toBe('1513')
+      expect(params).not.toHaveProperty('exclude_status')
+      expect(params).not.toHaveProperty('status')
+    })
+
+    it('clearing the search hides dead animals again', async () => {
+      const { fetchAll, search } = await mountAndSearch('1513')
+      await search()
+      await search('')
+      expect(fetchAll.mock.calls.at(-1)[0].exclude_status).toBe('dead')
+    })
+
+    it('a status chip with a search keeps that status only', async () => {
+      const { wrapper, fetchAll, search } = await mountAndSearch('15')
+      const chips = wrapper.findAll('.filter-chips-wrap')[0].findAll('.chip')
+      await chips.find((c) => c.text() === 'animals.filterActive').trigger('click')
+      await search()
+      const params = fetchAll.mock.calls.at(-1)[0]
+      expect(params.status).toBe('active')
+      expect(params).not.toHaveProperty('exclude_status')
+    })
+  })
+
   it('offline, says which filters need a connection (no red error)', async () => {
     setAdmin()
     const animalsStore = useAnimalsStore()
