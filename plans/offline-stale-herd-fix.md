@@ -1,6 +1,6 @@
 # Fix: Offline Herd List Keeps Deleted Animals (Phase 23)
 
-> Status: PLANNED — not started
+> Status: BUILT (slices 1–8 done 2026-12-17) — awaiting independent review (slice 9)
 > Base: main `7ec40c9`
 > Scope: client only (sync manager, animals store, milk recording screen, sync panel, i18n). No migration, no new endpoint, no server change.
 
@@ -72,17 +72,17 @@ Default flow (project build process): a fresh session checks this plan against t
 
 ## Progress Board
 
-| Slice | Title                                      | Depends on | Can run alongside | Status                                       |
-| ----- | ------------------------------------------ | ---------- | ----------------- | -------------------------------------------- |
-| 1     | Herd load replaces the phone's herd        | —          | 3                 | IN PROGRESS (main session, 2026-12-17 16:10) |
-| 2     | Milk screen refreshes cows after a sync    | 1          | 3                 | TODO                                         |
-| 3     | Calm offline notice on the milk screen     | —          | 1, 2              | TODO                                         |
-| 4     | Failed items say which cow and what to do  | 2          | —                 | TODO                                         |
-| 5     | Clear Failed leaves nothing behind         | 4          | —                 | TODO                                         |
-| 6     | Failed entries not also counted as pending | 5          | —                 | TODO                                         |
-| 7     | Milk History offline shows the cow         | 6          | —                 | TODO                                         |
-| 8     | Docs + verification gate + offline repro   | 1–7        | —                 | TODO                                         |
-| 9     | Independent `/code-review` + ship          | 8          | —                 | TODO                                         |
+| Slice | Title                                      | Depends on | Can run alongside | Status         |
+| ----- | ------------------------------------------ | ---------- | ----------------- | -------------- |
+| 1     | Herd load replaces the phone's herd        | —          | 3                 | DONE (c8473eb) |
+| 2     | Milk screen refreshes cows after a sync    | 1          | 3                 | DONE (ddf7dc1) |
+| 3     | Calm offline notice on the milk screen     | —          | 1, 2              | DONE (a873e81) |
+| 4     | Failed items say which cow and what to do  | 2          | —                 | DONE (b5a9543) |
+| 5     | Clear Failed leaves nothing behind         | 4          | —                 | DONE (068f236) |
+| 6     | Failed entries not also counted as pending | 5          | —                 | DONE (9f28116) |
+| 7     | Milk History offline shows the cow         | 6          | —                 | DONE (6e59fb6) |
+| 8     | Docs + verification gate + offline repro   | 1–7        | —                 | DONE (see log) |
+| 9     | Independent `/code-review` + ship          | 8          | —                 | TODO           |
 
 ## Progress Log
 
@@ -90,6 +90,14 @@ Default flow (project build process): a fresh session checks this plan against t
 
 - 2026-12-17 — investigation session — plan written from production evidence (see Why)
 - 2026-12-17 — investigation session — added fix 7 (offline Milk History cards had no tag; the 4 offline records themselves synced fine: 2036, 2102, 2204, 1703)
+- 2026-12-17 — main session — 1 — c8473eb: `replaceFromServer` + `fetchAll` reconcile; 6 tests. Overlapping full loads still write before the seq check (as before); an older list cannot remove animals saved after its snapshot. Missed at first: the MilkRecordingView test stand-in lacked `replaceFromServer` (fixed in slice 2's commit)
+- 2026-12-17 — main session — 2 — ddf7dc1: `animalsVersion` (rows, tombstones or reconcile removals); milk screen watch. `fetchAll` sets no state the milk screen shows, so no spinner flash
+- 2026-12-17 — main session — 3 — a873e81: `offlineLocal` + calm notice; reconnect reloads. Outside Owns: moved `.offline-note` from MilkHistoryView's scoped CSS to `style.css` (reuse instead of a copy)
+- 2026-12-17 — main session — 4 — b5a9543: queue `label` + `lastCode`, SyncPanel row + NOT_FOUND hint. Deviation: labels are filled AFTER queueing (`fillLabels`), not before — reading record tables first waited on pull-chunk transactions and broke the "change queued mid-pull is not overwritten" guard test
+- 2026-12-17 — main session — 5 — 068f236: Clear Failed deletes failed creates' rows (one transaction). Deviation: sets `syncMeta.forceFullPull` (cleared after a full pull) instead of deleting `lastPullTimestamp`, which `init()` reads, so the panel would say "Never synced" after a reload. `tableFor`/`requestFullPull` exported
+- 2026-12-17 — main session — 6 — 9f28116: `activePendingCount`, failed-only status `sync.failedCount`; header badge unchanged
+- 2026-12-17 — main session — 7 — 6e59fb6: `withDisplayFields` (one herd read; "Unknown cow" shown in the tag slot)
+- 2026-12-17 — main session — 8 — gate: frontend 96/96 files, typecheck 0, lint clean, knip no new hits; `format:check` flags only another session's plan files (`plans/breeding-push-alerts.md`, `plans/herd-search-dead-duplicate-tags.md`). Local `web-push` was missing (blocked the dev server): `npm install`, lockfile unchanged. Playwright replay on a throwaway DB, 14/14: ghost + deleted animal leave the phone herd/list; calm offline note, no red banner; offline history shows tags; deleted-while-offline cow leaves the open milk screen after sync; failed row "Milk Records · C005" + entry + hint; status "1 failed", no pending section; other cow's 9 L reached the server; Clear Failed removes the row and empties the queue; history has no ghost card. Phase 22 old-date read-only path covered by its unchanged unit tests. Servers stopped, DB deleted. PLAN.md not committed here (another session's uncommitted Phase 24 entry is in it)
 
 ---
 
@@ -99,16 +107,16 @@ Default flow (project build process): a fresh session checks this plan against t
 
 **Change:**
 
-- [ ] **Test first** (real IndexedDB, pattern from `syncManager.test.js`): put animals A, B, C in `db.animals`; mock `GET /animals` → `[A, B]`; call `animalsStore.fetchAll()`; expect C gone, A and B present. Watch it fail (C stays) before changing code.
-- [ ] Test: C has an unsent queue entry (e.g. queued update) → C stays.
-- [ ] Test: C's `updated_at` is at/after the snapshot (saved on this phone during the fetch) → C stays.
-- [ ] Test: an unsent local edit of A is **not** overwritten by the server copy of A (queue-safe write).
-- [ ] Test: a filtered call (`fetchAll({ status: 'active' })`) never removes anything from IndexedDB (unchanged behaviour).
-- [ ] Test: offline fallback unchanged (`fetchAll()` offline returns `db.animals` rows).
-- [ ] `syncManager.ts`: add and export `replaceFromServer(tableName, rows, snapshotAt)` = `await reconcileTable(tableName, rows, snapshotAt)` then `await cacheServerRows(tableName, rows)`. Short doc comment: complete lists only.
-- [ ] `stores/animals.ts` `fetchAll()` full branch: take `const snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()` **before** `api.get('/animals')`; replace `db.animals.bulkPut(data)` with `await replaceFromServer('animals', data, snapshotAt)`. `SNAPSHOT_MARGIN_MS = 5 * 60_000` with a comment: the response has no server time, so the phone clock is used; the margin covers clock drift, and a row wrongly kept or removed is corrected by the next pull.
-- [ ] Keep the `seq !== fetchSeq` guard **after** the IndexedDB write as today (the write must finish even if a newer call started, so a later call cannot be overwritten by an earlier one: check this ordering holds with two overlapping calls and say so in the log).
-- [ ] If the IndexedDB write throws, the screen must still show the server list (today a `bulkPut` error falls into `catch` and, not being offline, shows an error and no cows). Wrap the cache step: `await replaceFromServer(...).catch((e) => console.warn('[animals] offline cache failed', e))`, same as the milk store does.
+- [x] **Test first** (real IndexedDB, pattern from `syncManager.test.js`): put animals A, B, C in `db.animals`; mock `GET /animals` → `[A, B]`; call `animalsStore.fetchAll()`; expect C gone, A and B present. Watch it fail (C stays) before changing code.
+- [x] Test: C has an unsent queue entry (e.g. queued update) → C stays.
+- [x] Test: C's `updated_at` is at/after the snapshot (saved on this phone during the fetch) → C stays.
+- [x] Test: an unsent local edit of A is **not** overwritten by the server copy of A (queue-safe write).
+- [x] Test: a filtered call (`fetchAll({ status: 'active' })`) never removes anything from IndexedDB (unchanged behaviour).
+- [x] Test: offline fallback unchanged (`fetchAll()` offline returns `db.animals` rows).
+- [x] `syncManager.ts`: add and export `replaceFromServer(tableName, rows, snapshotAt)` = `await reconcileTable(tableName, rows, snapshotAt)` then `await cacheServerRows(tableName, rows)`. Short doc comment: complete lists only.
+- [x] `stores/animals.ts` `fetchAll()` full branch: take `const snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()` **before** `api.get('/animals')`; replace `db.animals.bulkPut(data)` with `await replaceFromServer('animals', data, snapshotAt)`. `SNAPSHOT_MARGIN_MS = 5 * 60_000` with a comment: the response has no server time, so the phone clock is used; the margin covers clock drift, and a row wrongly kept or removed is corrected by the next pull.
+- [x] Keep the `seq !== fetchSeq` guard **after** the IndexedDB write as today (the write must finish even if a newer call started, so a later call cannot be overwritten by an earlier one: check this ordering holds with two overlapping calls and say so in the log).
+- [x] If the IndexedDB write throws, the screen must still show the server list (today a `bulkPut` error falls into `catch` and, not being offline, shows an error and no cows). Wrap the cache step: `await replaceFromServer(...).catch((e) => console.warn('[animals] offline cache failed', e))`, same as the milk store does.
 
 **Notes:** `reconcileTable`'s `updated_at` guard treats a missing/invalid `updated_at` as stale (removed). REST animal rows always carry `updated_at`; confirm in the test fixture.
 
@@ -128,11 +136,11 @@ cd client && npx vitest run src/tests/syncManager.test.js src/tests/animals.stor
 
 **Change:**
 
-- [ ] `syncManager.ts`: `const animalsVersion = ref(0)`, exported. In `pullChanges()`, bump it **once per pull**, after the pull is fully written (just before `lastPullTimestamp` is saved), when any of these is true for the `animals` table: `data.animals.length > 0`; a tombstone for `animals` was applied; `reconcileTable` removed at least one animal. (`reconcileTable` currently returns nothing: make it return the number of rows it removed; `replaceFromServer` ignores it.)
-- [ ] Test (syncManager): incremental pull with one animal row → version +1; pull with only milk rows → version unchanged; pull with an animal tombstone → +1; full pull that reconciles an animal away → +1.
-- [ ] `MilkRecordingView.vue`: `watch(animalsVersion, () => animalsStore.fetchAll())`. Component-level (torn down on unmount), like the existing `isOnline` watch. It must not touch `milkStore` (no session reload, no flush), so typed but unsaved litres are not disturbed.
-- [ ] Test (view): bump `animalsVersion` → `animalsStore.fetchAll` called once; unmount, bump again → not called.
-- [ ] Check while building: `fetchAll()` does not set any loading state the milk screen shows (the screen uses `milkStore.loading`), so the list must not flash a spinner. Note the result in the log.
+- [x] `syncManager.ts`: `const animalsVersion = ref(0)`, exported. In `pullChanges()`, bump it **once per pull**, after the pull is fully written (just before `lastPullTimestamp` is saved), when any of these is true for the `animals` table: `data.animals.length > 0`; a tombstone for `animals` was applied; `reconcileTable` removed at least one animal. (`reconcileTable` currently returns nothing: make it return the number of rows it removed; `replaceFromServer` ignores it.)
+- [x] Test (syncManager): incremental pull with one animal row → version +1; pull with only milk rows → version unchanged; pull with an animal tombstone → +1; full pull that reconciles an animal away → +1.
+- [x] `MilkRecordingView.vue`: `watch(animalsVersion, () => animalsStore.fetchAll())`. Component-level (torn down on unmount), like the existing `isOnline` watch. It must not touch `milkStore` (no session reload, no flush), so typed but unsaved litres are not disturbed.
+- [x] Test (view): bump `animalsVersion` → `animalsStore.fetchAll` called once; unmount, bump again → not called.
+- [x] Check while building: `fetchAll()` does not set any loading state the milk screen shows (the screen uses `milkStore.loading`), so the list must not flash a spinner. Note the result in the log.
 
 **Notes:** Why not refresh after a 404 on save as well: after slice 1 + this slice, the list is only stale between "back online" and "first pull done" (seconds), and a stuck entry is now explained by slice 4. Keep it simple unless the review asks for it.
 
@@ -161,13 +169,13 @@ cd client && npx vitest run src/tests/syncManager.test.js src/tests/MilkRecordin
 
 **Change:**
 
-- [ ] **Test first** (store): offline error inside the window → `error` is `null`, new `offlineLocal` ref is `true`, local rows loaded. Non-offline error → `error` set, `offlineLocal` false. Old date offline → Phase 22 behaviour unchanged (`offlineUnavailable` + `errors.milkOfflineTooOld`).
-- [ ] `stores/milkRecords.ts`: add `offlineLocal = ref(false)`, reset at the start of `fetchSession` with the other flags; in the catch's "inside window" branch, `isOfflineError(err)` → `offlineLocal.value = true` (no `error`), else `error.value = extractApiError(err)` as today. Export it.
-- [ ] `MilkRecordingView.vue`: when `milkStore.offlineLocal && !milkStore.loading`, show a neutral notice (reuse an existing global style: check `style.css` for an info/notice banner class before adding scoped CSS; no red). Extend the reconnect watch: `if (online && (milkStore.offlineUnavailable || milkStore.offlineLocal)) loadRecords()`.
-- [ ] i18n, both files, key `milkRecording.offlineNotice`:
+- [x] **Test first** (store): offline error inside the window → `error` is `null`, new `offlineLocal` ref is `true`, local rows loaded. Non-offline error → `error` set, `offlineLocal` false. Old date offline → Phase 22 behaviour unchanged (`offlineUnavailable` + `errors.milkOfflineTooOld`).
+- [x] `stores/milkRecords.ts`: add `offlineLocal = ref(false)`, reset at the start of `fetchSession` with the other flags; in the catch's "inside window" branch, `isOfflineError(err)` → `offlineLocal.value = true` (no `error`), else `error.value = extractApiError(err)` as today. Export it.
+- [x] `MilkRecordingView.vue`: when `milkStore.offlineLocal && !milkStore.loading`, show a neutral notice (reuse an existing global style: check `style.css` for an info/notice banner class before adding scoped CSS; no red). Extend the reconnect watch: `if (online && (milkStore.offlineUnavailable || milkStore.offlineLocal)) loadRecords()`.
+- [x] i18n, both files, key `milkRecording.offlineNotice`:
   - en: `"Offline: showing the records saved on this phone. They will sync when you are back online."`
   - af: `"Vanlyn: wys die rekords wat op hierdie foon gestoor is. Hulle sal sinkroniseer sodra jy weer aanlyn is."`
-- [ ] Test (view): notice shown and no `.fetch-error-banner` when `offlineLocal`; `isOnline` → true triggers one reload.
+- [x] Test (view): notice shown and no `.fetch-error-banner` when `offlineLocal`; `isOnline` → true triggers one reload.
 
 **Verify:**
 
@@ -185,16 +193,16 @@ cd client && npx vitest run src/tests/milkRecords.store.test.js src/tests/MilkRe
 
 **Change:**
 
-- [ ] **Test first** (syncManager, real IndexedDB): animal `{ id: A, tag_number: '1627' }` in `db.animals`; `enqueue('milkRecords', 'create', id, { animal_id: A, litres: 7 })` → queue entry `label === '1627'`. Then delete A from `db.animals`, push returns `{ status: 'error', code: 'NOT_FOUND', retryable: false, error: 'Animal not found' }` → entry `attempts === 5`, `lastCode === 'NOT_FOUND'`, `label` still `'1627'`.
-- [ ] Test: update entry whose payload has no `animal_id` → label found through the local row (`db.milkRecords.get(id).animal_id`). Animal entity (`entityType: 'animals'`) → label = `data.tag_number ?? row.tag_number`. No animal found → `label: null`, no error.
-- [ ] Test: an update folded into a queued create keeps the create's label. `enqueueMany` with 3 items sets each label using one `bulkGet` (not 3 reads).
-- [ ] `syncManager.ts`: helper `labelsFor(entityType, items: {id, data}[]): Promise<Map<id, string|null>>`, run in `enqueue()`/`enqueueMany()` **before** the `syncQueue` transaction (it cannot read other tables inside it). Errors → empty map (labels are only for display, never block queueing). Pass the label into `queueOne()` via its options; store `label` on `add`; on a fold, set `label` only if the target has none.
-- [ ] `applyResult()` error branch: also store `lastCode: result.code ?? null`. `retryFailed()` / `clearInFlight()` leave `label` alone.
-- [ ] `SyncPanel.vue` failed row: `<entity> · <label>` (label in `.mono`, only when set), then `entrySummary(item)` (the same helper the conflict rows use, so the farmer sees e.g. `7 · afternoon · 2026-12-17`), then the error. When `item.lastCode === 'NOT_FOUND'`, show the hint `sync.failedNotFoundHint` under the row instead of the bare server text. Reuse the existing `.conflict-info` / `.conflict-entry` styles rather than adding new ones.
-- [ ] i18n, both files:
+- [x] **Test first** (syncManager, real IndexedDB): animal `{ id: A, tag_number: '1627' }` in `db.animals`; `enqueue('milkRecords', 'create', id, { animal_id: A, litres: 7 })` → queue entry `label === '1627'`. Then delete A from `db.animals`, push returns `{ status: 'error', code: 'NOT_FOUND', retryable: false, error: 'Animal not found' }` → entry `attempts === 5`, `lastCode === 'NOT_FOUND'`, `label` still `'1627'`.
+- [x] Test: update entry whose payload has no `animal_id` → label found through the local row (`db.milkRecords.get(id).animal_id`). Animal entity (`entityType: 'animals'`) → label = `data.tag_number ?? row.tag_number`. No animal found → `label: null`, no error.
+- [x] Test: an update folded into a queued create keeps the create's label. `enqueueMany` with 3 items sets each label using one `bulkGet` (not 3 reads).
+- [x] `syncManager.ts`: helper `labelsFor(entityType, items: {id, data}[]): Promise<Map<id, string|null>>`, run in `enqueue()`/`enqueueMany()` **before** the `syncQueue` transaction (it cannot read other tables inside it). Errors → empty map (labels are only for display, never block queueing). Pass the label into `queueOne()` via its options; store `label` on `add`; on a fold, set `label` only if the target has none.
+- [x] `applyResult()` error branch: also store `lastCode: result.code ?? null`. `retryFailed()` / `clearInFlight()` leave `label` alone.
+- [x] `SyncPanel.vue` failed row: `<entity> · <label>` (label in `.mono`, only when set), then `entrySummary(item)` (the same helper the conflict rows use, so the farmer sees e.g. `7 · afternoon · 2026-12-17`), then the error. When `item.lastCode === 'NOT_FOUND'`, show the hint `sync.failedNotFoundHint` under the row instead of the bare server text. Reuse the existing `.conflict-info` / `.conflict-entry` styles rather than adding new ones.
+- [x] i18n, both files:
   - `sync.failedNotFoundHint` en: `"This cow no longer exists on the server (it was deleted or merged). Delete this entry and record it again for the right cow."`
   - af: `"Hierdie koei bestaan nie meer op die bediener nie (dit is uitgevee of saamgevoeg). Vee hierdie inskrywing uit en teken dit weer aan vir die regte koei."`
-- [ ] Test (SyncPanel): failed entry with label + `NOT_FOUND` renders the tag, the entered values and the hint; entry without label/code renders as today.
+- [x] Test (SyncPanel): failed entry with label + `NOT_FOUND` renders the tag, the entered values and the hint; entry without label/code renders as today.
 
 **Notes:** Entries already on phones (like Janco's 7 L) have no `label`: they show as today plus the entered values. Acceptable: there is one such entry and it is being cleared by hand.
 
@@ -222,12 +230,12 @@ cd client && npx vitest run src/tests/syncManager.test.js src/tests/SyncPanel.te
 
 **Change:**
 
-- [ ] **Test first** (real IndexedDB): failed create of milk record M (local row present) → after `clearFailed()`, M not in `db.milkRecords`, no queue entry.
-- [ ] Test: failed update → `syncMeta.lastPullTimestamp` removed, so the next `pullChanges()` sends `full=1` (assert the request params).
-- [ ] Test: only-create failures do **not** force a full pull (avoid a 10k-row pull when not needed).
-- [ ] Test: a non-failed queue entry for another record is untouched.
-- [ ] `stores/sync.ts` `clearFailed()`: in one `db.transaction('rw', db.syncQueue, <tables of the failed creates>, …)` delete the failed queue entries and the local rows of failed **creates** (table via the existing `tableFor(entityType)`; export it from `syncManager` if it isn't). If any failed entry is an update or delete, `db.syncMeta.delete('lastPullTimestamp')` after the transaction. Then `sync()` as today, and refresh counts.
-- [ ] Update `sync.clearFailedConfirm` (both files) so it says the entries are removed from this phone:
+- [x] **Test first** (real IndexedDB): failed create of milk record M (local row present) → after `clearFailed()`, M not in `db.milkRecords`, no queue entry.
+- [x] Test: failed update → `syncMeta.lastPullTimestamp` removed, so the next `pullChanges()` sends `full=1` (assert the request params).
+- [x] Test: only-create failures do **not** force a full pull (avoid a 10k-row pull when not needed).
+- [x] Test: a non-failed queue entry for another record is untouched.
+- [x] `stores/sync.ts` `clearFailed()`: in one `db.transaction('rw', db.syncQueue, <tables of the failed creates>, …)` delete the failed queue entries and the local rows of failed **creates** (table via the existing `tableFor(entityType)`; export it from `syncManager` if it isn't). If any failed entry is an update or delete, `db.syncMeta.delete('lastPullTimestamp')` after the transaction. Then `sync()` as today, and refresh counts.
+- [x] Update `sync.clearFailedConfirm` (both files) so it says the entries are removed from this phone:
   - en: `"Discard {count} change(s) that could not be saved? They will be removed from this phone. This cannot be undone."`
   - af: `"Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Hulle word van hierdie foon verwyder. Dit kan nie ontdoen word nie."`
 
@@ -249,11 +257,11 @@ cd client && npx vitest run src/tests/sync.store.test.js src/tests/syncManager.t
 
 **Behaviour:** one stuck entry reads as "1 failed", not "Pending (1)" plus a failed list.
 
-- [ ] **Test first** (SyncPanel): queue holds 1 failed + 0 other entries → status text `sync.failedCount` (`"1 failed"`), no "Pending items" section; 1 failed + 2 pending → `Pending (2)`, pending section shows 2, failed section shows 1.
-- [ ] `stores/sync.ts`: `getPendingByType()` skips entries with `attempts >= MAX_ATTEMPTS` (import the constant; export it from `syncManager` if needed). Add computed `activePendingCount = pendingCount - failedItems.length`.
-- [ ] `SyncPanel.vue` `statusText`: use `activePendingCount` for the pending/offline-pending counts; when it is 0 and there are failed items, show `sync.failedCount`. The "Pending items" section shows only when `activePendingCount > 0`.
-- [ ] **Do not change** `pendingCount` or the header `SyncIndicator` badge: the badge keeps counting failed entries so a stuck entry is still noticed from every screen.
-- [ ] i18n `sync.failedCount`: en `"{count} failed"`, af `"{count} misluk"`.
+- [x] **Test first** (SyncPanel): queue holds 1 failed + 0 other entries → status text `sync.failedCount` (`"1 failed"`), no "Pending items" section; 1 failed + 2 pending → `Pending (2)`, pending section shows 2, failed section shows 1.
+- [x] `stores/sync.ts`: `getPendingByType()` skips entries with `attempts >= MAX_ATTEMPTS` (import the constant; export it from `syncManager` if needed). Add computed `activePendingCount = pendingCount - failedItems.length`.
+- [x] `SyncPanel.vue` `statusText`: use `activePendingCount` for the pending/offline-pending counts; when it is 0 and there are failed items, show `sync.failedCount`. The "Pending items" section shows only when `activePendingCount > 0`.
+- [x] **Do not change** `pendingCount` or the header `SyncIndicator` badge: the badge keeps counting failed entries so a stuck entry is still noticed from every screen.
+- [x] i18n `sync.failedCount`: en `"{count} failed"`, af `"{count} misluk"`.
 
 **Verify:**
 
@@ -275,13 +283,13 @@ cd client && npx vitest run src/tests/sync.store.test.js src/tests/SyncPanel.tes
 
 **Change:**
 
-- [ ] **Test first** (view, mocked db like the existing `MilkHistoryView.test.ts`): offline, `db.milkRecords` holds a row `{ animal_id: A }` with no `tag_number`; `db.animals` has `{ id: A, tag_number: '2036', name: '20036' }` → the card shows `2036` and `20036`. Watch it fail first.
-- [ ] Test: offline search for `2036` finds that row.
-- [ ] Test: online, an unsent record merged by `getUnsyncedLocal()` shows its tag too.
-- [ ] Test: the row's animal is not in `db.animals` (deleted/merged) → the card shows `milkHistory.unknownAnimal` instead of a blank title.
-- [ ] Test: recorder name: a row whose `recorded_by` is the logged-in user shows that user's `full_name` (from the auth store); a queued create with no `recorded_by` uses the queue entry's `userName` (already read in `getUnsyncedLocal`); otherwise no "Recorded by" line (as today).
-- [ ] `MilkHistoryView.vue`: one helper `withDisplayFields(rows)` that, for rows missing `tag_number`, reads their animals with **one** `db.animals.bulkGet(uniqueAnimalIds)` and fills `tag_number` / `animal_name` (`animal.name`), and fills `recorded_by_name` as above. Never overwrite fields the server already sent. Call it in `getLocalRecords()` **before** the search filter, and on the rows `getUnsyncedLocal()` returns. Display only: never write the filled fields back to IndexedDB (a pulled row would then look different from the server's).
-- [ ] i18n `milkHistory.unknownAnimal`: en `"Unknown cow"`, af `"Onbekende koei"`.
+- [x] **Test first** (view, mocked db like the existing `MilkHistoryView.test.ts`): offline, `db.milkRecords` holds a row `{ animal_id: A }` with no `tag_number`; `db.animals` has `{ id: A, tag_number: '2036', name: '20036' }` → the card shows `2036` and `20036`. Watch it fail first.
+- [x] Test: offline search for `2036` finds that row.
+- [x] Test: online, an unsent record merged by `getUnsyncedLocal()` shows its tag too.
+- [x] Test: the row's animal is not in `db.animals` (deleted/merged) → the card shows `milkHistory.unknownAnimal` instead of a blank title.
+- [x] Test: recorder name: a row whose `recorded_by` is the logged-in user shows that user's `full_name` (from the auth store); a queued create with no `recorded_by` uses the queue entry's `userName` (already read in `getUnsyncedLocal`); otherwise no "Recorded by" line (as today).
+- [x] `MilkHistoryView.vue`: one helper `withDisplayFields(rows)` that, for rows missing `tag_number`, reads their animals with **one** `db.animals.bulkGet(uniqueAnimalIds)` and fills `tag_number` / `animal_name` (`animal.name`), and fills `recorded_by_name` as above. Never overwrite fields the server already sent. Call it in `getLocalRecords()` **before** the search filter, and on the rows `getUnsyncedLocal()` returns. Display only: never write the filled fields back to IndexedDB (a pulled row would then look different from the server's).
+- [x] i18n `milkHistory.unknownAnimal`: en `"Unknown cow"`, af `"Onbekende koei"`.
 
 **Notes:** Rows only, no store change. If the reviewer prefers the helper in a shared util (the recording screen does not need it today), move it to `client/src/utils/`, which is then added to Owns.
 
@@ -299,15 +307,15 @@ cd client && npx vitest run src/tests/MilkHistoryView.test.ts && npm run typeche
 
 **Owns:** `CLAUDE.md`, `PLAN.md` (Phase 23 entry only), this plan file
 
-- [ ] `CLAUDE.md` **Offline/PWA** paragraph (also: Milk History fills tag/name/recorder from local data for rows kept on the phone): a full `GET /api/animals` (no params) replaces the phone's herd via `replaceFromServer` (removes animals the server no longer has, except rows with unsent changes); `animalsVersion` refreshes the milk screen's cow list; failed queue entries carry `label` (tag) + `lastCode`; Clear Failed deletes unsent creates locally and forces a full pull when updates/deletes were dropped.
-- [ ] Full gate:
+- [x] `CLAUDE.md` **Offline/PWA** paragraph (also: Milk History fills tag/name/recorder from local data for rows kept on the phone): a full `GET /api/animals` (no params) replaces the phone's herd via `replaceFromServer` (removes animals the server no longer has, except rows with unsent changes); `animalsVersion` refreshes the milk screen's cow list; failed queue entries carry `label` (tag) + `lastCode`; Clear Failed deletes unsent creates locally and forces a full pull when updates/deletes were dropped.
+- [x] Full gate:
 
 ```bash
 cd client && npm run test:run && npm run typecheck && cd .. && npm run lint && npm run format:check && npm run knip
 ```
 
-- [ ] **Offline repro on a throwaway DB** (local only, never production data): seed a farm, load the milk screen online, soft-delete 2 animals on the server (`DELETE /api/animals/:id`), reload the milk screen online → the 2 are gone from IndexedDB and the list. Then: go offline with the screen open, delete one more on the server, record litres for it offline, go online → the list refreshes after the first pull; the failed entry shows its tag and the not-found hint; Clear Failed removes it and its row from Milk History; status reads "synced". Offline Milk History shows every record's tag, including ones just recorded offline. Offline notice is neutral; old-date offline session is still read-only with the red banner (Phase 22). Record results in the log.
-- [ ] Rebuild `client/dist` before pushing (pre-commit hook does it; check `git status` shows dist updated).
+- [x] **Offline repro on a throwaway DB** (local only, never production data): seed a farm, load the milk screen online, soft-delete 2 animals on the server (`DELETE /api/animals/:id`), reload the milk screen online → the 2 are gone from IndexedDB and the list. Then: go offline with the screen open, delete one more on the server, record litres for it offline, go online → the list refreshes after the first pull; the failed entry shows its tag and the not-found hint; Clear Failed removes it and its row from Milk History; status reads "synced". Offline Milk History shows every record's tag, including ones just recorded offline. Offline notice is neutral; old-date offline session is still read-only with the red banner (Phase 22). Record results in the log.
+- [x] Rebuild `client/dist` before pushing (pre-commit hook does it; check `git status` shows dist updated).
 
 **Commit:** `docs: offline herd reconcile and failed-item cleanup (Phase 23)`
 
