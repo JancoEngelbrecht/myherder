@@ -58,6 +58,7 @@
     "health": "Gesondheid"
   },
   "animals": {
+    "offlineFiltersSkipped": "Vanlyn: die filters vir dae in melk, kalfdatum en melkopbrengs het 'n verbinding nodig.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Soek op naam of tag...",
     "filterAll": "Almal",

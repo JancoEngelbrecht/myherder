@@ -299,6 +299,43 @@ describe('animalsStore.fetchAll — integration', () => {
     expect(store.animals.map((a) => a.id)).toEqual(['a2'])
   })
 
+  // Phase 24: offline the herd list applies the same filters as the server
+  it('offline: search, paging and total work like the server', async () => {
+    await db.animals.bulkPut([
+      { id: 'a1', tag_number: '1513', status: 'active', sex: 'female' },
+      { id: 'a2', tag_number: '1313', status: 'dead', sex: 'female' },
+      { id: 'a3', tag_number: '2013', name: 'Bessie', status: 'active', sex: 'female' },
+      { id: 'a4', tag_number: '2222', status: 'active', sex: 'female' },
+    ])
+    _onLine = false
+    api.get.mockRejectedValue(new Error('Network Error'))
+    const store = useAnimalsStore()
+
+    await store.fetchAll({ search: '13', page: 1, limit: 20, exclude_status: 'dead' })
+    expect(store.animals.map((a) => a.id)).toEqual(['a1', 'a3'])
+    expect(store.total).toBe(2)
+    expect(store.fullHerd).toBe(false)
+
+    await store.fetchAll({ search: '13', page: 2, limit: 1 })
+    expect(store.animals.map((a) => a.id)).toEqual(['a1'])
+    expect(store.total).toBe(3)
+  })
+
+  it('offline: filters it cannot apply are reported, cleared by an online load', async () => {
+    await db.animals.put({ id: 'a1', tag_number: '1', status: 'active' })
+    _onLine = false
+    api.get.mockRejectedValue(new Error('Network Error'))
+    const store = useAnimalsStore()
+
+    await store.fetchAll({ page: 1, limit: 20, dim_min: 10 })
+    expect(store.offlineSkippedFilters).toEqual(['dim_min'])
+
+    _onLine = true
+    api.get.mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } })
+    await store.fetchAll({ page: 1, limit: 20, dim_min: 10 })
+    expect(store.offlineSkippedFilters).toEqual([])
+  })
+
   it('filtered fetch does not mirror to IndexedDB', async () => {
     api.get.mockResolvedValue({
       data: [{ id: 'animal-1', name: 'Filtered' }],

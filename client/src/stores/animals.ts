@@ -6,6 +6,10 @@ import db from '../db/indexedDB'
 import { isOfflineError, replaceFromServer } from '../services/syncManager'
 import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
+import { filterAnimals } from '../utils/animalListFilter'
+import { computeLifePhase } from '../utils/lifePhase'
+import { useBreedTypesStore } from './breedTypes'
+import { useSpeciesStore } from './species'
 
 // computeLifePhase lives in utils/lifePhase.ts (shared with the server parity test)
 export { computeLifePhase } from '../utils/lifePhase'
@@ -59,6 +63,9 @@ export const useAnimalsStore = defineStore('animals', () => {
   const fullHerd = ref(false)
   // Only the latest fetchAll applies: a slow full-herd load must not overwrite a newer page
   let fetchSeq = 0
+  // Filters the last offline load could not apply (they need the server), for the
+  // herd list to mention; [] after any online load
+  const offlineSkippedFilters = ref<string[]>([])
 
   async function fetchAll(params: Record<string, any> = {}) {
     const seq = ++fetchSeq
@@ -73,6 +80,7 @@ export const useAnimalsStore = defineStore('animals', () => {
         animals.value = response.data
         total.value = parseInt(response.headers['x-total-count'], 10) || 0
         fullHerd.value = false
+        offlineSkippedFilters.value = []
       } else {
         // Full fetch — the whole herd, so the phone's copy is replaced by it: animals
         // deleted or merged elsewhere must not stay in the offline list
@@ -85,17 +93,34 @@ export const useAnimalsStore = defineStore('animals', () => {
         if (seq !== fetchSeq) return
         animals.value = data
         fullHerd.value = true
+        offlineSkippedFilters.value = []
       }
     } catch (err) {
       if (seq !== fetchSeq) return
       if (isOfflineError(err)) {
-        let local = await db.animals.toArray()
+        const local = await db.animals.toArray()
         if (seq !== fetchSeq) return
-        // Same status rules as the server, so "All" hides dead animals offline too
-        if (params.status) local = local.filter((a) => a.status === params.status)
-        if (params.exclude_status) local = local.filter((a) => a.status !== params.exclude_status)
-        animals.value = local
-        fullHerd.value = !params.status && !params.exclude_status
+        // The same filters, sort and paging as the server, so the herd list (search
+        // included) works offline as it does online
+        const breedTypes = useBreedTypesStore()
+        const species = useSpeciesStore()
+        const {
+          rows,
+          total: count,
+          skipped,
+        } = filterAnimals(local, params, {
+          lifePhaseOf: (a) =>
+            computeLifePhase(
+              a,
+              a.breed_type_id ? breedTypes.getById(a.breed_type_id) : null,
+              species.lifePhasesFor(a)
+            ),
+          breedCodeOf: (id) => breedTypes.getById(id)?.code ?? null,
+        })
+        animals.value = rows
+        total.value = count
+        fullHerd.value = isFull
+        offlineSkippedFilters.value = skipped
       } else {
         error.value = extractApiError(err)
       }
@@ -190,6 +215,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     fullHerd,
     loading,
     error,
+    offlineSkippedFilters,
     fetchAll,
     fetchOne,
     create,

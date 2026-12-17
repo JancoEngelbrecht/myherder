@@ -58,6 +58,7 @@
     "health": "Health"
   },
   "animals": {
+    "offlineFiltersSkipped": "Offline: the days in milk, calving date and yield filters need a connection.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Search by name or tag...",
     "filterAll": "All",

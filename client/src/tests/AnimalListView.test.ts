@@ -264,6 +264,20 @@ describe('AnimalListView', () => {
     expect(params).not.toHaveProperty('exclude_status')
   })
 
+  it('offline, says which filters need a connection (no red error)', async () => {
+    setAdmin()
+    const animalsStore = useAnimalsStore()
+    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+    animalsStore.offlineSkippedFilters = ['dim_min']
+    animalsStore.loading = false
+    const wrapper = mount(AnimalListView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.offline-note').text()).toBe('animals.offlineFiltersSkipped')
+    expect(wrapper.find('.error-state').exists()).toBe(false)
+    animalsStore.offlineSkippedFilters = []
+  })
+
   it('hides the Melk chip when the farm does not record milk', async () => {
     setAdmin()
     const { useFeatureFlagsStore } = await import('../stores/featureFlags')

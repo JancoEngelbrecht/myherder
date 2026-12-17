@@ -203,6 +203,15 @@
         </div>
       </div>
 
+      <!-- Offline: these filters need the server's figures, so they were left out -->
+      <p
+        v-if="animalsStore.offlineSkippedFilters.length && !animalsStore.loading"
+        class="offline-note"
+        role="status"
+      >
+        {{ t('animals.offlineFiltersSkipped') }}
+      </p>
+
       <!-- Loading -->
       <div v-if="animalsStore.loading" class="center-spinner">
         <div class="spinner" />
