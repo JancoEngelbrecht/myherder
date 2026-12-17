@@ -246,6 +246,37 @@ describe('POST /api/sync/push', () => {
     })
   })
 
+  it('a create with a taken tag is a permanent error TAG_TAKEN, never a conflict', async () => {
+    const tag = `ST-${randomUUID().slice(0, 6)}`
+    await db('animals').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      tag_number: tag,
+      sex: 'female',
+      status: 'dead',
+    })
+
+    const res = await request(app)
+      .post('/api/sync/push')
+      .set('Authorization', adminToken())
+      .send({
+        deviceId: randomUUID(),
+        changes: [
+          {
+            entityType: 'animals',
+            action: 'create',
+            id: randomUUID(),
+            data: { tag_number: tag, sex: 'female', status: 'active' },
+          },
+        ],
+      })
+
+    expect(res.status).toBe(200)
+    const [result] = res.body.results
+    expect(result).toMatchObject({ status: 'error', code: 'TAG_TAKEN', retryable: false })
+    expect(result.serverData).toBeUndefined()
+  })
+
   it('accepts legacy entityType "cows" for backward compatibility', async () => {
     // Sync push with the old entity type 'cows' must still work for 1 release cycle
     const newId = randomUUID()
@@ -315,7 +346,8 @@ describe('POST /api/sync/push', () => {
     const result = res.body.results[0]
     expect(result.status).toBe('error')
     // Must not leak column names or SQL details
-    expect(result.error).toBe('A record with that value already exists')
+    expect(result.error).toBe('Tag number already in use')
+    expect(result.code).toBe('TAG_TAKEN')
     expect(result.retryable).toBe(false)
     expect(result.error).not.toMatch(/UNIQUE/i)
     expect(result.error).not.toMatch(/tag_number/i)

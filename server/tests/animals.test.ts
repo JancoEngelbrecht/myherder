@@ -2,7 +2,13 @@ const { randomUUID } = require('crypto')
 const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
-const { seedUsers, DEFAULT_FARM_ID } = require('./helpers/setup')
+const {
+  seedUsers,
+  DEFAULT_FARM_ID,
+  seedFarm,
+  seedFarmUser,
+  tokenForFarm,
+} = require('./helpers/setup')
 const { adminToken, workerToken } = require('./helpers/tokens')
 
 beforeAll(async () => {
@@ -978,5 +984,86 @@ describe('GET /api/animals?in_milk — SQL matches isInMilk()', () => {
       .get('/api/animals?in_milk=yes')
       .set('Authorization', adminToken())
     expect(res.status).toBe(400)
+  })
+})
+
+// ─── Phase 24: a taken tag names the animal that holds it ────────────────────
+
+describe('taken tag → 409 TAG_TAKEN with the animal holding it', () => {
+  const post = (body, token = adminToken()) =>
+    request(app).post('/api/animals').set('Authorization', token).send(body)
+
+  it('an active animal holds the tag', async () => {
+    const tag = `TT-${randomUUID().slice(0, 6)}`
+    const id = await createAnimal({ tag_number: tag, name: 'Holder' })
+
+    const res = await post({ tag_number: tag })
+
+    expect(res.status).toBe(409)
+    expect(res.body).toMatchObject({
+      code: 'TAG_TAKEN',
+      existing: { id, tag_number: tag, name: 'Holder', status: 'active' },
+    })
+  })
+
+  it('a dead animal holds the tag (status in the answer)', async () => {
+    const tag = `TD-${randomUUID().slice(0, 6)}`
+    const id = await createAnimal({ tag_number: tag, status: 'dead' })
+
+    const res = await post({ tag_number: tag })
+
+    expect(res.status).toBe(409)
+    expect(res.body.existing).toMatchObject({ id, status: 'dead' })
+  })
+
+  it('a tag differing only in letter case is taken too', async () => {
+    const tag = `tc-${randomUUID().slice(0, 6)}`
+    await createAnimal({ tag_number: tag })
+
+    const res = await post({ tag_number: tag.toUpperCase() })
+
+    expect(res.status).toBe(409)
+    expect(res.body.code).toBe('TAG_TAKEN')
+  })
+
+  it('renaming to a taken tag is refused; keeping its own tag is fine', async () => {
+    const taken = `TR-${randomUUID().slice(0, 6)}`
+    const holder = await createAnimal({ tag_number: taken })
+    const own = `TO-${randomUUID().slice(0, 6)}`
+    const id = await createAnimal({ tag_number: own })
+
+    const clash = await request(app)
+      .put(`/api/animals/${id}`)
+      .set('Authorization', adminToken())
+      .send({ tag_number: taken })
+    expect(clash.status).toBe(409)
+    expect(clash.body).toMatchObject({ code: 'TAG_TAKEN', existing: { id: holder } })
+
+    const same = await request(app)
+      .put(`/api/animals/${id}`)
+      .set('Authorization', adminToken())
+      .send({ tag_number: own, name: 'Renamed' })
+    expect(same.status).toBe(200)
+  })
+
+  it('a deleted animal frees its tag', async () => {
+    const tag = `TF-${randomUUID().slice(0, 6)}`
+    const id = await createAnimal({ tag_number: tag })
+    await request(app).delete(`/api/animals/${id}`).set('Authorization', adminToken())
+
+    const res = await post({ tag_number: tag })
+
+    expect(res.status).toBe(201)
+  })
+
+  it("another farm never sees this farm's animal (same tag is free there)", async () => {
+    const tag = `TX-${randomUUID().slice(0, 6)}`
+    await createAnimal({ tag_number: tag })
+    const farmB = await seedFarm(db, `TT${randomUUID().slice(0, 4)}`)
+    const userB = await seedFarmUser(db, farmB, { username: `b-${randomUUID().slice(0, 6)}` })
+
+    const res = await post({ tag_number: tag }, tokenForFarm(farmB, userB))
+
+    expect(res.status).toBe(201)
   })
 })

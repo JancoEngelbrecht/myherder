@@ -17,7 +17,6 @@ export const readPermission: string | null = null // reference data for every us
 const PERMISSION = 'can_manage_animals'
 const AUDIT_TYPE = 'animal'
 const LIFE_PHASES = ['calf', 'heifer', 'cow', 'young_bull', 'bull', 'lamb', 'ewe', 'ram']
-const DUPLICATE_TAG = 'A record with that value already exists'
 
 export const animalSchema = Joi.object({
   id: Joi.string().uuid(),
@@ -82,14 +81,27 @@ async function resolveSpeciesId(ctx: WriteContext, breedTypeId?: string | null) 
   return farmSpecies?.species_id ?? null
 }
 
+/**
+ * A tag belongs to one live animal per farm (dead and sold included). The answer
+ * names that animal so the app can link to it. Case is ignored, as MySQL's
+ * collation does in production. No `data` on purpose: sync push would turn a
+ * 409 with data into a conflict and swap the farmer's new animal for this one.
+ */
 async function assertTagFree(ctx: WriteContext, tag: string, exceptId?: string) {
   const q = ctx
     .trx(table)
     .where('farm_id', ctx.farmId)
-    .where('tag_number', tag)
+    .whereRaw('LOWER(tag_number) = ?', [String(tag).toLowerCase()])
     .whereNull('deleted_at')
+    .select('id', 'tag_number', 'name', 'status')
   if (exceptId) q.whereNot('id', exceptId)
-  if (await q.first()) throw new DomainError(409, DUPLICATE_TAG)
+  const existing = await q.first()
+  if (existing) {
+    throw new DomainError(409, 'Tag number already in use', {
+      code: 'TAG_TAKEN',
+      body: { code: 'TAG_TAKEN', existing },
+    })
+  }
 }
 
 /** sire/dam must be animals of this farm (deleted parents allowed for history). */

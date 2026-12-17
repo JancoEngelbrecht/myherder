@@ -74,6 +74,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 - `GET /api/animals` returns a **plain array**, not `{ cows: [] }`
 - `GET /api/animals/:id` returns animal with `sire_name`/`dam_name` strings + `breed_type_name`/`breed_type_code` via left-joins
 - `POST /api/animals/batch` — body `{ defaults: { sex, status, breed_type_id?, life_phase_override? }, tags: [...] }` (`life_phase_override: 'cow'` adds an existing herd as cows); max 500 per batch; rejects duplicates within batch (400) or existing in farm (409); requires `can_manage_animals`
+- **Taken tag (Phase 24):** create/update with a tag held by any non-deleted animal of the farm (dead/sold included, letter case ignored) → 409 `{ error, code: 'TAG_TAKEN', existing: { id, tag_number, name, status } }`; sync push returns it as a permanent `error` with `code: 'TAG_TAKEN'` (never a conflict, so the farmer's new animal is not swapped for the existing one)
 - `POST /api/animals/batch-delete` — body `{ ids: [uuid] }`; max 500; admin only; soft-delete; all-or-nothing
 - Animal date field is `dob`, not `date_of_birth`
 - `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }` — `milking_count` = animals in milk (see Life phase below); `heifer_count` = live females in the heifer phase (age-based or set by hand); cattle only, so 0 on sheep farms (ewes are `ewe` from lamb age), and `replacement_rate` with it
