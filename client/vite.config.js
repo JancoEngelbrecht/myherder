@@ -15,16 +15,9 @@ export default defineConfig(({ mode }) => ({
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
         // Import custom SW code for Background Sync
         importScripts: ['sw-custom.js'],
-        runtimeCaching: [
-          {
-            urlPattern: /^\/api\//,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache',
-              networkTimeoutSeconds: 10,
-            },
-          },
-        ],
+        // No runtime caching of /api: offline data lives in IndexedDB (Dexie),
+        // farm-scoped. A URL-keyed SW cache would mix farms/logins and serve
+        // stale answers as fresh.
       },
     }),
     mode === 'analyze' &&
