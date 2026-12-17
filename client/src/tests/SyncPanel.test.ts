@@ -141,6 +141,30 @@ describe('SyncPanel', () => {
     syncManager.failedItems.value = []
   })
 
+  it('another 404 (e.g. a milk record deleted elsewhere) shows its own error, not the cow hint', async () => {
+    const syncManager = await import('../services/syncManager')
+    syncManager.failedItems.value = [
+      {
+        autoId: 3,
+        entityType: 'milkRecords',
+        label: '2036',
+        data: { litres: 10 },
+        lastError: 'Milk record not found',
+        lastCode: 'NOT_FOUND',
+      },
+    ]
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    const row = wrapper.find('.failed-row')
+    expect(row.text()).toContain('Milk record not found')
+    expect(row.text()).not.toContain('sync.failedNotFoundHint')
+    syncManager.failedItems.value = []
+  })
+
   it('a failed entry without label or code shows the server error as before', async () => {
     const syncManager = await import('../services/syncManager')
     syncManager.failedItems.value = [

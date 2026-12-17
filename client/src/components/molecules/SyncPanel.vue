@@ -54,14 +54,12 @@
                   <span v-if="entrySummary(item)" class="conflict-entry">
                     {{ t('sync.yourEntry') }}: <span class="mono">{{ entrySummary(item) }}</span>
                   </span>
-                  <!-- The cow (or item) is gone on the server: retrying cannot help -->
-                  <span v-if="item.lastCode === 'NOT_FOUND'" class="failed-hint">
+                  <!-- The cow is gone on the server: retrying cannot help -->
+                  <span v-if="isAnimalGone(item)" class="failed-hint">
                     {{ t('sync.failedNotFoundHint') }}
                   </span>
                 </div>
-                <span v-if="item.lastCode !== 'NOT_FOUND'" class="failed-error">{{
-                  item.lastError
-                }}</span>
+                <span v-if="!isAnimalGone(item)" class="failed-error">{{ item.lastError }}</span>
               </div>
               <p v-if="syncStore.failedItems.length > 5" class="more-text">
                 +{{ syncStore.failedItems.length - 5 }} {{ t('sync.more') }}
@@ -224,6 +222,12 @@ function entrySummary(item) {
     .slice(0, 4)
     .map(([, value]) => (typeof value === 'object' ? JSON.stringify(value) : String(value)))
     .join(' · ')
+}
+
+// The server's 404 code also covers other missing things (a milk record deleted on
+// another phone, a medication): only "Animal not found" means the cow is gone
+function isAnimalGone(item) {
+  return item.lastCode === 'NOT_FOUND' && item.lastError === 'Animal not found'
 }
 
 function formatTime(iso) {

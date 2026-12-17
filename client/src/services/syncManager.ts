@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { v4 as uuidv4 } from 'uuid'
 import db, { ensureDeviceId, openDb } from '../db/indexedDB'
 import api from './api'
 
@@ -586,14 +587,17 @@ const FORCE_FULL_PULL_KEY = 'forceFullPull'
  * asked for offline. (lastPullTimestamp stays: clearing it would read as "never synced".)
  */
 async function requestFullPull() {
-  await db.syncMeta.put({ key: FORCE_FULL_PULL_KEY, value: true })
+  // A fresh token each time, so a full pull clears only the request it served
+  await db.syncMeta.put({ key: FORCE_FULL_PULL_KEY, value: uuidv4() })
 }
 
 async function pullChanges(fullPull = false) {
   try {
     // windowed: this build prunes by the reported window (older builds get full history)
     const params: Record<string, unknown> = { windowed: 1 }
-    if (fullPull || (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value) {
+    // The request this pull serves: one made while it runs is kept for the next pull
+    const fullRequest = (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value ?? null
+    if (fullPull || fullRequest) {
       params.full = 1
     } else {
       const meta = await db.syncMeta.get('lastPullTimestamp')
@@ -658,7 +662,12 @@ async function pullChanges(fullPull = false) {
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
-    if (isFull) await db.syncMeta.delete(FORCE_FULL_PULL_KEY)
+    if (isFull && fullRequest) {
+      await db.transaction('rw', db.syncMeta, async () => {
+        const current = (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value
+        if (current === fullRequest) await db.syncMeta.delete(FORCE_FULL_PULL_KEY)
+      })
+    }
     lastSyncTime.value = syncedAt
     if (animalsChanged) animalsVersion.value++
   } catch (err) {

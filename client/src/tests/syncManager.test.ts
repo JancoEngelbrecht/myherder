@@ -53,6 +53,7 @@ import {
   cacheServerRows,
   offlineWindowFrom,
   animalsVersion,
+  requestFullPull,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -1617,5 +1618,29 @@ describe('syncManager — queue entry labels and rejection codes', () => {
     const labels = Object.fromEntries((await db.syncQueue.toArray()).map((e) => [e.id, e.label]))
     expect(labels).toEqual({ t1: 'T1', t2: 'T2', t3: 'T1' })
     spy.mockRestore()
+  })
+})
+
+// Phase 23 review: a full pull clears only the request it served
+describe('syncManager — requested full pull', () => {
+  it('a request made while a full pull runs survives it, so the next pull is full again', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    await requestFullPull()
+    api.get.mockImplementationOnce(async () => {
+      // Clear Failed asks again while this full pull is in flight
+      await requestFullPull()
+      return { data: { syncedAt: '2026-01-02T00:00:00Z' } }
+    })
+    await pullChanges()
+    expect(api.get.mock.calls.at(-1)[1].params.full).toBe(1)
+
+    api.get.mockResolvedValueOnce({ data: { syncedAt: '2026-01-03T00:00:00Z' } })
+    await pullChanges()
+    expect(api.get.mock.calls.at(-1)[1].params.full).toBe(1)
+
+    // That one served the latest request: back to incremental
+    api.get.mockResolvedValueOnce({ data: { syncedAt: '2026-01-04T00:00:00Z' } })
+    await pullChanges()
+    expect(api.get.mock.calls.at(-1)[1].params.full).toBeUndefined()
   })
 })
