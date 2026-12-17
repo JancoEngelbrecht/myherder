@@ -110,7 +110,7 @@ import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
 import { deriveSession } from '../utils/milkSession'
 import { formatDate } from '../utils/format'
-import { isOnline } from '../services/syncManager'
+import { isOnline, animalsVersion } from '../services/syncManager'
 
 const { t } = useI18n()
 
@@ -292,6 +292,10 @@ watch([selectedDate, selectedSession], loadRecords)
 watch(isOnline, (online) => {
   if (online && milkStore.offlineUnavailable) loadRecords()
 })
+
+// A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the
+// cow list so no one records milk on an animal that is gone. Entries are untouched.
+watch(animalsVersion, () => animalsStore.fetchAll())
 </script>
 
 <style scoped>

@@ -8,6 +8,9 @@ const isOnline = ref(navigator.onLine)
 const pendingCount = ref(0)
 const isSyncing = ref(false)
 const lastSyncTime = ref(null)
+// Goes up after a pull that changed animals, so screens holding the herd reload it
+// (a pull runs every 30 s; most change nothing, and those must not cause reloads)
+const animalsVersion = ref(0)
 const failedItems = ref([])
 /** Offline changes the server kept its own version for (someone else edited the record). */
 const conflicts = ref([])
@@ -532,16 +535,24 @@ async function pullChanges(fullPull = false) {
     }
     await db.syncMeta.put({ key: 'pullWindows', value: nextWindows })
 
+    let animalsChanged = false
     for (const tableName of PULL_TABLES) {
       const records = data[tableName]
       // Entities the user may not read are omitted entirely — leave those tables alone
       if (!Array.isArray(records)) continue
       const window: PullWindow | undefined = data.windows?.[tableName]
       if (window) await pruneOutsideWindow(tableName, window)
+      let removed = 0
       if (isFull) {
-        await reconcileTable(tableName, records, data.syncedAt || new Date().toISOString(), window)
+        removed = await reconcileTable(
+          tableName,
+          records,
+          data.syncedAt || new Date().toISOString(),
+          window
+        )
       }
       await inChunks(records, (chunk) => putChunk(tableName, chunk))
+      if (tableName === 'animals' && (records.length > 0 || removed > 0)) animalsChanged = true
     }
 
     // Deletions made elsewhere since the last pull, per table and in chunks
@@ -557,11 +568,13 @@ async function pullChanges(fullPull = false) {
       // propagate, so lastPullTimestamp is not advanced past unapplied deletions.
       if (!localTables.has(tableName)) continue
       await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
+      if (tableName === 'animals') animalsChanged = true
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
     lastSyncTime.value = syncedAt
+    if (animalsChanged) animalsVersion.value++
   } catch (err) {
     if (isOfflineError(err)) {
       isOnline.value = false
@@ -721,6 +734,7 @@ export {
   pendingCount,
   isSyncing,
   lastSyncTime,
+  animalsVersion,
   failedItems,
   conflicts,
   waitingItems,

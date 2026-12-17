@@ -16,6 +16,7 @@ vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
   return {
     isOnline: ref(true),
+    animalsVersion: ref(0),
     pendingCount: ref(0),
     isSyncing: ref(false),
     lastSyncTime: ref(null),
@@ -35,6 +36,7 @@ vi.mock('../services/syncManager', () => {
     enqueue: vi.fn(),
     dequeueByEntityId: vi.fn(),
     cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    replaceFromServer: vi.fn().mockResolvedValue(undefined),
     offlineWindowFrom: vi.fn().mockResolvedValue(null),
   }
 })
@@ -64,6 +66,7 @@ import MilkRecordingView from '../views/MilkRecordingView.vue'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
+import { animalsVersion } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -107,6 +110,22 @@ beforeEach(() => {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 describe('MilkRecordingView', () => {
+  it('reloads the cow list when a sync changed animals, and stops after unmount', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    const herdLoads = () => api.get.mock.calls.filter(([url]) => url === '/animals').length
+    const before = herdLoads()
+
+    animalsVersion.value++
+    await flushPromises()
+    expect(herdLoads()).toBe(before + 1)
+
+    wrapper.unmount()
+    animalsVersion.value++
+    await flushPromises()
+    expect(herdLoads()).toBe(before + 1)
+  })
+
   it('always shows the time picker (even for today)', async () => {
     const wrapper = createWrapper()
     await flushPromises()

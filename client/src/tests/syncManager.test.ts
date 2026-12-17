@@ -52,6 +52,7 @@ import {
   PULL_CHUNK_SIZE,
   cacheServerRows,
   offlineWindowFrom,
+  animalsVersion,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -1493,5 +1494,55 @@ describe('syncManager — create refused as DELETED', () => {
 
     const [entry] = await db.syncQueue.toArray()
     expect(entry.attempts).toBe(MAX_ATTEMPTS)
+  })
+})
+
+// Phase 23: screens holding the herd (milk recording) reload it only when a pull
+// actually changed animals — not on every 30-second pull
+describe('syncManager — animalsVersion', () => {
+  const OLD = '2026-01-01T00:00:00.000Z'
+  const SYNCED = '2026-06-01T12:00:00.000Z'
+
+  beforeEach(async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: OLD })
+  })
+
+  it('goes up after a pull that brought animal rows', async () => {
+    const before = animalsVersion.value
+    api.get.mockResolvedValue({ data: { animals: [{ id: 'a1' }], syncedAt: SYNCED } })
+    await pullChanges()
+    expect(animalsVersion.value).toBe(before + 1)
+  })
+
+  it('stays put after a pull without animal changes', async () => {
+    const before = animalsVersion.value
+    api.get.mockResolvedValue({
+      data: {
+        animals: [],
+        milkRecords: [{ id: 'm1', recording_date: '2026-06-01' }],
+        syncedAt: SYNCED,
+      },
+    })
+    await pullChanges()
+    expect(animalsVersion.value).toBe(before)
+  })
+
+  it('goes up after a pull that deleted an animal', async () => {
+    await db.animals.put({ id: 'a1' })
+    const before = animalsVersion.value
+    api.get.mockResolvedValue({
+      data: { animals: [], deleted: [{ entityType: 'animals', id: 'a1' }], syncedAt: SYNCED },
+    })
+    await pullChanges()
+    expect(animalsVersion.value).toBe(before + 1)
+  })
+
+  it('goes up once after a full pull that removed an animal the server no longer has', async () => {
+    await db.animals.put({ id: 'gone', updated_at: OLD })
+    const before = animalsVersion.value
+    api.get.mockResolvedValue({ data: { animals: [], syncedAt: SYNCED } })
+    await pullChanges(true)
+    expect(animalsVersion.value).toBe(before + 1)
+    expect(await db.animals.get('gone')).toBeUndefined()
   })
 })
