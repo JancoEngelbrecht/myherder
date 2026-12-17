@@ -1,6 +1,6 @@
 # Fix: Offline Herd List Keeps Deleted Animals (Phase 23)
 
-> Status: BUILT (slices 1–8 done 2026-12-17) — awaiting independent review (slice 9)
+> Status: COMPLETE — reviewed, pushed and deployed 2026-12-17 (`2f1ee9d`)
 > Base: main `7ec40c9`
 > Scope: client only (sync manager, animals store, milk recording screen, sync panel, i18n). No migration, no new endpoint, no server change.
 
@@ -99,6 +99,7 @@ Default flow (project build process): a fresh session checks this plan against t
 - 2026-12-17 — main session — 7 — 6e59fb6: `withDisplayFields` (one herd read; "Unknown cow" shown in the tag slot)
 - 2026-12-17 — main session — 8 — gate: frontend 96/96 files, typecheck 0, lint clean, knip no new hits; `format:check` flags only another session's plan files (`plans/breeding-push-alerts.md`, `plans/herd-search-dead-duplicate-tags.md`). Local `web-push` was missing (blocked the dev server): `npm install`, lockfile unchanged. Playwright replay on a throwaway DB, 14/14: ghost + deleted animal leave the phone herd/list; calm offline note, no red banner; offline history shows tags; deleted-while-offline cow leaves the open milk screen after sync; failed row "Milk Records · C005" + entry + hint; status "1 failed", no pending section; other cow's 9 L reached the server; Clear Failed removes the row and empties the queue; history has no ghost card. Phase 22 old-date read-only path covered by its unchanged unit tests. Servers stopped, DB deleted. PLAN.md not committed here (another session's uncommitted Phase 24 entry is in it)
 - 2026-12-17 — main session — 9 — review round 1 (auditor, separate context): nothing blocking, no data-loss path (1 important, 3 nits, 1 pre-existing). Fixed: the cow hint showed for every NOT_FOUND (also "Milk record not found", missing medication) and hid the real error — now only for "Animal not found", other 404s show their message; the full-pull request is a token cleared only by the pull that served it (a request made during a full pull is kept). Accepted (nits): a row pushed in the milliseconds between the herd read and its reconcile can drop until the next pull restores it; other workers' names stay blank offline in Milk History (as before). Left (pre-existing): Clear Failed also clears another worker's failed entries on a shared phone; the confirm text says "removed from this phone"
+- 2026-12-17 — main session — 9 — pushed 7ec40c9..2f1ee9d to main; deploy run green; live site serves the new build (index-BNkbe7_5.js), no new server errors
 
 ---
 
