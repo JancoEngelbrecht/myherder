@@ -150,7 +150,7 @@ describe('SyncPanel', () => {
         entityType: 'animals',
         action: 'create',
         label: '1514',
-        data: { id: 'local-1', tag_number: '1514' },
+        data: { id: 'local-1', tag_number: '1514', sex: 'female', is_external: false },
         lastError: 'Tag number already in use',
         lastCode: 'TAG_TAKEN',
       },
@@ -166,6 +166,8 @@ describe('SyncPanel', () => {
     expect(row.text()).toContain('sync.failedTagTakenHint')
     expect(row.text()).not.toContain('sync.failedNotFoundHint')
     expect(row.text()).not.toContain('Tag number already in use')
+    expect(row.text()).toContain('1514 · female')
+    expect(row.text()).not.toContain('false')
     syncManager.failedItems.value = []
   })
 

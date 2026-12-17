@@ -217,11 +217,17 @@ function conflictReason(item) {
 // The values the farmer entered (ids and timestamps left out), so they can re-enter them
 const HIDDEN_FIELD = /(^id$|_id$|_at$|^recorded_by$|^administered_by$|^reported_by$)/
 function entrySummary(item) {
-  return Object.entries(item.data || {})
-    .filter(([key, value]) => !HIDDEN_FIELD.test(key) && value !== null && value !== '')
-    .slice(0, 4)
-    .map(([, value]) => (typeof value === 'object' ? JSON.stringify(value) : String(value)))
-    .join(' · ')
+  return (
+    Object.entries(item.data || {})
+      // A bare true/false means nothing without its field name: leave yes/no fields out
+      .filter(
+        ([key, value]) =>
+          !HIDDEN_FIELD.test(key) && value !== null && value !== '' && typeof value !== 'boolean'
+      )
+      .slice(0, 4)
+      .map(([, value]) => (typeof value === 'object' ? JSON.stringify(value) : String(value)))
+      .join(' · ')
+  )
 }
 
 /** The hint for a failure the farmer must solve by hand, null for other failures. */
