@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { queueDeletes, writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
-import { WRITE_TIMEOUT_MS, connection, hasPending, isOfflineError } from '../services/syncManager'
+import { WRITE_TIMEOUT_MS, connection, isOfflineError } from '../services/syncManager'
 import { splitCost } from '../utils/splitCost'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
@@ -269,7 +269,13 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     for (const t of treatments.value) if (t.batch_id === batchId) known.add(t.id)
     const ids = [...known]
     const unsent = new Set<string>()
-    for (const id of ids) if (await hasPending('treatments', id)) unsent.add(id)
+    for (const id of ids) {
+      const entries = await db.syncQueue.where({ entityType: 'treatments', id }).toArray()
+      if (!entries.length) continue
+      unsent.add(id)
+      // A push that got no answer (or was cut off) may have saved it on the server
+      if (entries.some((e: any) => e.sent || e.pushingSince)) maybeOnServer.add(id)
+    }
     const serverIds = ids.filter((id) => !unsent.has(id) || maybeOnServer.has(id))
 
     const backup = treatments.value.filter((t) => t.batch_id === batchId)

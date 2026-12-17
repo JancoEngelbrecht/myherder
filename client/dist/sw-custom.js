@@ -78,14 +78,13 @@ async function pushWith(db) {
   // neither merges new edits into these entries nor pushes them twice.
   const markTx = db.transaction('syncQueue', 'readwrite')
   const queue = markTx.objectStore('syncQueue')
-  const batch = (await idbGetAll(queue))
-    // Only the logged-in worker's own entries (others wait for their login)
-    .filter(
-      (e) =>
-        e.attempts < MAX_ATTEMPTS && !isInFlight(e) && (!e.userId || e.userId === session.user?.id)
-    )
-    .sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0))
-    .slice(0, MAX_BATCH)
+  const batch = inOrderBatch(
+    (await idbGetAll(queue))
+      // Only the logged-in worker's own entries (others wait for their login)
+      .filter((e) => e.attempts < MAX_ATTEMPTS && (!e.userId || e.userId === session.user?.id))
+      // Queue order = the order they were saved in (autoId), not the phone clock
+      .sort((x, y) => x.autoId - y.autoId)
+  )
   if (!batch.length) return
   const stamp = new Date().toISOString()
   for (const e of batch) queue.put({ ...e, pushingSince: stamp })
@@ -93,6 +92,7 @@ async function pushWith(db) {
 
   let results = null
   let failure = null
+  let noAnswer = false
   try {
     const resp = await fetch('/api/sync/push', {
       method: 'POST',
@@ -116,7 +116,9 @@ async function pushWith(db) {
     // expired), 429 (rate limit) and 5xx leave them queued untouched
     else if (isBatchFault(resp.status)) failure = `Push failed (${resp.status})`
   } catch {
-    // Network error — entries stay queued unchanged for the next sync
+    // No answer: the server may have applied them. They stay queued, marked sent,
+    // so later edits are never folded into them
+    noAnswer = true
   }
 
   const tables = [...new Set(batch.map((e) => tableFor(e.entityType)))].filter((t) =>
@@ -135,7 +137,8 @@ async function pushWith(db) {
     const result = results?.[i]
     if (!result) {
       // No answer for this entry: release it; count a rejected push as an attempt
-      store.put(failure ? { ...base, attempts: entry.attempts + 1, lastError: failure } : base)
+      if (failure) store.put({ ...base, attempts: entry.attempts + 1, lastError: failure })
+      else store.put(noAnswer ? { ...base, sent: true } : base)
       continue
     }
     const tableName = tableFor(entry.entityType)
@@ -176,6 +179,23 @@ async function pushWith(db) {
     }
   }
   await idbDone(tx)
+}
+
+/**
+ * Mirrors inOrderBatch() in syncManager.ts: queue order, one change per record (stop
+ * before a record's second change: it goes after the answer, on the server's
+ * version), and stop at an entry another push is sending (nothing overtakes it).
+ */
+function inOrderBatch(entries) {
+  const seen = new Set()
+  const batch = []
+  for (const entry of entries) {
+    const key = `${entry.entityType}:${entry.id}`
+    if (isInFlight(entry) || seen.has(key) || batch.length === MAX_BATCH) break
+    seen.add(key)
+    batch.push(entry)
+  }
+  return batch
 }
 
 function isBatchFault(status) {

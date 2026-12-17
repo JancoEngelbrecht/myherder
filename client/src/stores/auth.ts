@@ -373,6 +373,10 @@ export const useAuthStore = defineStore('auth', () => {
     const { data } = await api.post(`/auth/switch-farm/${farmId}`)
     await setSession(data)
     localStorage.setItem('last_farm_id', farmId)
+    // Offline login checks the farm code against this: keep it the current farm's
+    const code = myFarms.value.find((f: any) => f.id === farmId)?.code
+    if (code) localStorage.setItem('farm_code', code)
+    else localStorage.removeItem('farm_code')
   }
 
   async function enterFarm(farmId: string, { force = false } = {}) {

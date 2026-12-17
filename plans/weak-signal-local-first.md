@@ -138,7 +138,8 @@ Reproduced on the production build with a headless browser (script below):
 - Logout, exit farm and switch farm don't push when not online (they waited up to 60 s).
 - Slow reports and exports (`noConnectionCheck: true`) never mark the link weak.
 - The weak hold survives a reload (`localStorage.weak_since`); no hold timer, probe or sync runs after logout.
-- Offline login also checks the farm code.
+- Offline login also checks the farm code (kept current on switch farm).
+- Second Opus review (SHIP WITH NOTES, no regression) → also fixed: the service worker push follows the same order rules and marks unanswered entries `sent`; an entry cut off mid-push (reload) is never folded into; a refused change holds back only its own record (was: the whole queue for ~2.5 min); queue order by `autoId` not the phone clock; group-treatment undo treats `sent` creates as maybe on the server. Left for 26.2: after round 1 applies a sent create, the phone may briefly show the server's older value until the queued correction is sent (nothing lost).
 - `npm run test:weak-signal` now runs six scenarios (main, offline, reload, syncnow, late, flapping), lets held requests die instead of answering them (so only the queue can deliver), cleans up on failure, and checks the server ends with exactly one milking per cow with the litres typed last.
 
 **Verify (observable):** `npm run test:weak-signal` with `/api` hanging: a milk save shows saved-on-phone in < 1 s; the header shows weak signal; after `/api` is released, the queue empties within 2.5 min. Plus `cd client && npm run test:run && npm run typecheck`, `npm run lint`.

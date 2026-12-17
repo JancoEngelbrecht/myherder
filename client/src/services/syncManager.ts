@@ -211,9 +211,11 @@ async function fillLabels(
 /** Queue one change inside the caller's syncQueue transaction (see enqueue). */
 async function queueOne(user, entityType, action, id, data, options: QueueOptions = {}) {
   const payload = plain(data) || {}
-  // Only changes the server has surely not seen may be merged or dropped
+  // Only changes the server has surely not seen may be merged or dropped: not one
+  // being sent, not one whose push was cut off (a reload mid-push), not one sent
+  // without an answer
   const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
-    (e) => !isInFlight(e) && (!e.sent || (action === 'delete' && options.dropSent))
+    (e) => !e.pushingSince && (!e.sent || (action === 'delete' && options.dropSent))
   )
   const pendingCreate = open.find((e) => e.action === 'create')
   const pendingUpdate = open.find((e) => e.action === 'update')
@@ -436,7 +438,8 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
   // whose data is already on its way to the server.
   const me = (await currentUser())?.id
   const { batch, cut } = await db.transaction('rw', db.syncQueue, async () => {
-    const eligible = (await db.syncQueue.orderBy('createdAt').toArray())
+    // Queue order = the order they were saved in (autoId), not the phone clock
+    const eligible = (await db.syncQueue.toArray())
       // Failed entries wait for the farmer; other workers' entries are sent when
       // they log in again
       .filter((e) => e.attempts < MAX_ATTEMPTS && isOwnEntry(e, me))
@@ -519,25 +522,27 @@ async function clearInFlight(autoIds?: number[]) {
 }
 
 /**
- * The next push, in queue order: stops at the second change of a record, at an
- * entry this sync already sent (it was refused: the farmer sees it, the rest goes
- * next sync), or at the server limit. `cut`: entries were left for another round.
- * An entry another push (the service worker) is sending is skipped, and so are the
- * later changes of its record.
+ * The next push, in queue order: stops at the second change of a record or at the
+ * server limit (`cut`: entries were left for another round). It also stops at an
+ * entry another push (the service worker) is sending: nothing may overtake it, and
+ * the next sync goes on from there. A change this sync already sent and the server
+ * refused stays for the farmer to see; the rest of its record waits behind it while
+ * other records go on (a refused change is not on the server, so nothing can clash
+ * with it).
  */
 function inOrderBatch(entries, tried: Set<number>) {
-  const seen = new Set<string>()
+  const inBatch = new Set<string>()
+  const refused = new Set<string>()
   const batch = []
   for (const entry of entries) {
     const key = `${entry.entityType}:${entry.id}`
-    if (isInFlight(entry)) {
-      seen.add(key)
+    if (isInFlight(entry)) return { batch, cut: false }
+    if (refused.has(key) || tried.has(entry.autoId)) {
+      refused.add(key)
       continue
     }
-    if (seen.has(key) || tried.has(entry.autoId) || batch.length === PUSH_LIMIT) {
-      return { batch, cut: true }
-    }
-    seen.add(key)
+    if (inBatch.has(key) || batch.length === PUSH_LIMIT) return { batch, cut: true }
+    inBatch.add(key)
     batch.push(entry)
   }
   return { batch, cut: false }

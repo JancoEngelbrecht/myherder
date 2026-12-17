@@ -146,6 +146,23 @@ describe('treat a group — offline', () => {
     expect(api.delete).not.toHaveBeenCalled()
   })
 
+  it('undo after a sync push got no answer: the server may have the rows, so it is asked to delete them', async () => {
+    const ids = await seedHerd(3)
+    api.post.mockRejectedValue(NETWORK_ERROR)
+    const store = useTreatmentsStore()
+    const { batchId } = await store.createBatch(baseInput(ids))
+    // The sync push went out but no answer came back: entries now marked sent
+    await pushChanges().catch(() => {})
+    expect((await getPending()).every((q: any) => q.sent)).toBe(true)
+    connection.value = 'online'
+    api.delete.mockResolvedValue({ data: { count: 3 } })
+
+    await store.removeBatch(batchId)
+
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`, WRITE_CONFIG)
+    expect(await getPending()).toHaveLength(0)
+  })
+
   it('150 animals sync in one go as two pushes (100 + 50) and the queue empties', async () => {
     const ids = await seedHerd(150)
     api.post.mockRejectedValue(NETWORK_ERROR)

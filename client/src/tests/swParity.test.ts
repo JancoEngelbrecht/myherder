@@ -22,3 +22,52 @@ describe('service worker constants match syncManager', () => {
     expect(swConstant('IN_FLIGHT_STALE_MS')).toBe(IN_FLIGHT_STALE_MS)
   })
 })
+
+describe('service worker push order matches syncManager', () => {
+  /** The SW's own inOrderBatch (with its isInFlight and constants), run here. */
+  function swInOrderBatch(entries: any[]) {
+    const pick = (name: string) => {
+      const match =
+        sw.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`)) ||
+        sw.match(new RegExp(`const ${name} = [\\s\\S]*?\\n\\n`))
+      if (!match) throw new Error(`${name} not found in sw-custom.js`)
+      return match[0]
+    }
+    const consts = ['MAX_BATCH', 'IN_FLIGHT_STALE_MS']
+      .map((n) => `const ${n} = ${swConstant(n)}`)
+      .join('\n')
+    return Function(
+      `${consts}\n${pick('isInFlight')}\n${pick('inOrderBatch')}\nreturn inOrderBatch`
+    )()(entries)
+  }
+  const entry = (autoId: number, id: string, action = 'create', extra = {}) => ({
+    autoId,
+    id,
+    entityType: 'milkRecords',
+    action,
+    ...extra,
+  })
+
+  it('stops before the second change of a record (it goes after the answer)', () => {
+    const batch = swInOrderBatch([
+      entry(1, 'a', 'create', { sent: true }),
+      entry(2, 'a', 'delete'),
+      entry(3, 'b'),
+    ])
+    expect(batch.map((e: any) => e.autoId)).toEqual([1])
+  })
+
+  it('stops at an entry another push is sending: nothing overtakes it', () => {
+    const now = new Date().toISOString()
+    const batch = swInOrderBatch([
+      entry(1, 'b'),
+      entry(2, 'a', 'create', { pushingSince: now }),
+      entry(3, 'c'),
+    ])
+    expect(batch.map((e: any) => e.autoId)).toEqual([1])
+  })
+
+  it('marks entries sent when its push gets no answer', () => {
+    expect(sw).toMatch(/noAnswer \? \{ \.\.\.base, sent: true \}/)
+  })
+})

@@ -436,6 +436,23 @@ describe('useAuthStore', () => {
     })
   })
 
+  describe('switch farm', () => {
+    it('keeps the stored farm code the current farm, for offline login', async () => {
+      localStorage.setItem('farm_code', 'OLD')
+      vi.mocked(getPending).mockResolvedValue([])
+      const store = useAuthStore()
+      store.myFarms = [{ id: 'farm-2', name: 'Two', code: 'NEW' }]
+      api.post.mockReset()
+      api.post.mockResolvedValue({
+        data: { token: 'tok', user: { role: 'admin', farm_id: 'farm-2' } },
+      })
+
+      await store.switchFarm('farm-2')
+
+      expect(localStorage.getItem('farm_code')).toBe('NEW')
+    })
+  })
+
   describe('switch farm on a weak signal', () => {
     it('does not push (it would only wait): the farmer is told what is still waiting', async () => {
       connection.value = 'weak'

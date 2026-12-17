@@ -221,6 +221,21 @@ describe('syncManager — queue operations', () => {
       expect(await db.syncQueue.count()).toBe(0)
     })
 
+    it('never folds into an entry whose push was cut off (reload mid-push)', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
+      const [entry] = await db.syncQueue.toArray()
+      // Marked by a push 3 minutes ago that never finished: no longer "in flight"
+      await db.syncQueue.update(entry.autoId, {
+        pushingSince: new Date(Date.now() - 3 * 60_000).toISOString(),
+      })
+
+      await enqueue('milkRecords', 'update', 'm-1', { litres: 14 })
+
+      const entries = await db.syncQueue.orderBy('autoId').toArray()
+      expect(entries.map((e) => e.action)).toEqual(['create', 'update'])
+      expect(entries[0].data.litres).toBe(12)
+    })
+
     it('an abandoned push leaves its entries marked as sent', async () => {
       await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
       const [entry] = await db.syncQueue.toArray()
@@ -370,6 +385,54 @@ describe('syncManager — pushChanges', () => {
     expect(api.post).toHaveBeenCalledTimes(1)
   })
 
+  it('a refused change holds back only its own record: the rest of the queue goes on', async () => {
+    await enqueue('milkRecords', 'create', 'm-x', { id: 'm-x' }, { sent: true })
+    await enqueue('milkRecords', 'update', 'm-x', { litres: 3 })
+    await enqueue('milkRecords', 'create', 'm-2', { id: 'm-2' })
+    await enqueue('milkRecords', 'create', 'm-3', { id: 'm-3' })
+    api.post.mockImplementation(async (_url, body) => ({
+      data: {
+        results: body.changes.map((c) =>
+          c.id === 'm-x'
+            ? { id: c.id, entityType: c.entityType, status: 'error', error: 'NOT_FOUND' }
+            : { id: c.id, entityType: c.entityType, status: 'applied' }
+        ),
+      },
+    }))
+
+    await pushChanges()
+
+    const rounds = api.post.mock.calls.map((call) => call[1].changes.map((c) => c.id))
+    expect(rounds).toEqual([['m-x'], ['m-2', 'm-3']])
+    const left = (await db.syncQueue.toArray()).map((e) => `${e.action}:${e.id}`)
+    expect(left).toEqual(['create:m-x', 'update:m-x'])
+  })
+
+  it('pushes in the order changes were saved, whatever the phone clock says', async () => {
+    await enqueue('milkRecords', 'create', 'm-a', { id: 'm-a' })
+    await enqueue('milkRecords', 'delete', 'm-a', { id: 'm-a' }) // folds away: never sent
+    await enqueue('milkRecords', 'create', 'm-a', { id: 'm-a' }, { sent: true })
+    await enqueue('milkRecords', 'delete', 'm-a', { id: 'm-a' })
+    // The clock went back between the two saves
+    const [first, second] = await db.syncQueue.orderBy('autoId').toArray()
+    await db.syncQueue.update(second.autoId, { createdAt: '2000-01-01T00:00:00.000Z' })
+    api.post.mockImplementation(async (_url, body) => ({
+      data: {
+        results: body.changes.map((c) => ({
+          id: c.id,
+          entityType: c.entityType,
+          status: 'applied',
+        })),
+      },
+    }))
+
+    await pushChanges()
+
+    expect(first.action).toBe('create')
+    const rounds = api.post.mock.calls.map((call) => call[1].changes.map((c) => c.action))
+    expect(rounds).toEqual([['create'], ['delete']])
+  })
+
   it('a push without an answer marks its entries as sent and keeps them', async () => {
     await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
     api.post.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
@@ -424,10 +487,11 @@ describe('syncManager — pushChanges', () => {
     expect((await db.syncQueue.toArray()).every((e) => !e.pushingSince)).toBe(true)
   })
 
-  it('skips entries another push is sending, but re-sends abandoned ones', async () => {
-    await enqueue('animals', 'create', 'cow-busy', { id: 'cow-busy' })
+  it('re-sends abandoned entries, and stops at one another push is sending (nothing overtakes it)', async () => {
     await enqueue('animals', 'create', 'cow-stale', { id: 'cow-stale' })
-    const [busy, stale] = await db.syncQueue.orderBy('autoId').toArray()
+    await enqueue('animals', 'create', 'cow-busy', { id: 'cow-busy' })
+    await enqueue('animals', 'create', 'cow-after', { id: 'cow-after' })
+    const [stale, busy] = await db.syncQueue.orderBy('autoId').toArray()
     await db.syncQueue.update(busy.autoId, { pushingSince: new Date().toISOString() })
     await db.syncQueue.update(stale.autoId, {
       pushingSince: new Date(Date.now() - 10 * 60_000).toISOString(),
@@ -440,8 +504,9 @@ describe('syncManager — pushChanges', () => {
 
     const sent = api.post.mock.calls[0][1].changes.map((c) => c.id)
     expect(sent).toEqual(['cow-stale'])
-    const remaining = await db.syncQueue.toArray()
-    expect(remaining.map((e) => e.id)).toEqual(['cow-busy'])
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const remaining = await db.syncQueue.orderBy('autoId').toArray()
+    expect(remaining.map((e) => e.id)).toEqual(['cow-busy', 'cow-after'])
     expect(remaining[0].pushingSince).toBeTruthy()
   })
 
