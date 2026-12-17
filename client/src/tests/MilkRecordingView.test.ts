@@ -26,6 +26,8 @@ vi.mock('../services/syncManager', async () => {
     conflicts: ref([]),
     waitingItems: ref([]),
     MAX_ATTEMPTS: 5,
+    WRITE_TIMEOUT_MS: 8000,
+    noteUnreachable: vi.fn(),
     hasPending: vi.fn().mockResolvedValue(false),
     dismissConflict: vi.fn(),
     clearConflicts: vi.fn(),
