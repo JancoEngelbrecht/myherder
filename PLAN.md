@@ -989,28 +989,37 @@ Post-audit fixes organized by priority level.
 
 **Goal:** Act on farm-team feedback (Dec 2026). Four sub-plans, built in order A → B → C → D.
 
-| Sub-phase | Scope                                                                                                                         | Migration | Size |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
-| 20A       | dd/mm/yyyy `DateInput` + add medication inline (the `milk_records.animal_id` index shipped with 19.5 as 042)                  | —         | S    |
-| 20B       | Calving makes a cow (via `life_phase_override`), derived "Melk", KPI fixes (offline status transitions already fixed by 19.5) | —         | M    |
-| 20C       | Bulk treatment by group, cost split, batch undo, offline                                                                      | 043       | L    |
-| 20D       | Breeding push alerts: admin settings, cron sender, per-cow mute (online + offline), new "heifer ready to breed" alert         | 044       | XL   |
+| Sub-phase | Scope                                                                                                                                   | Migration | Size |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| 20A       | dd/mm/yyyy `DateInput` + add medication inline (the `milk_records.animal_id` index shipped with 19.5 as 042)                            | —         | S    |
+| 20B       | Calving makes a cow (via `life_phase_override`), derived "Melk", KPI fixes (offline status transitions already fixed by 19.5)           | —         | M    |
+| 20C       | Bulk treatment by group, cost split, batch undo, offline                                                                                | 043       | L    |
+| 20D       | Breeding push alerts: admin settings, cron sender, per-cow mute (online + offline), new "heifer ready to breed" alert                   | 044       | XL   |
+| 20E       | Breeding fixes for backfilled events: UTC dates, newest-event status, alerts clear, repro dates. **Build before 20D**                   | —         | M    |
+| 20F       | Milk sample number (monster nommer) per cow per session, duplicate warning, separate "Milk Samples" lab report                          | 045       | M    |
+| 20G       | Delete milk records (Milk History bin + ConfirmDialog); clearing the litres box removes the record instead of saving 0 L. **After 20F** | —         | S    |
 
-> Sub-plan: [plans/farmer-quick-wins.md](plans/farmer-quick-wins.md)
-> Sub-plan: [plans/melk-calving-phase.md](plans/melk-calving-phase.md)
-> Sub-plan: [plans/bulk-treatment.md](plans/bulk-treatment.md)
-> Sub-plan: [plans/breeding-push-alerts.md](plans/breeding-push-alerts.md)
+> Sub-plan: [plans/farmer-quick-wins.md](plans/farmer-quick-wins.md) (COMPLETE)
+> Sub-plan: [plans/melk-calving-phase.md](plans/melk-calving-phase.md) (COMPLETE)
+> Sub-plan: [plans/bulk-treatment.md](plans/bulk-treatment.md) (COMPLETE)
+> Sub-plan: [plans/breeding-push-alerts.md](plans/breeding-push-alerts.md) (COMPLETE)
+> Sub-plan: [plans/breeding-backfill-fixes.md](plans/breeding-backfill-fixes.md) (COMPLETE)
+> Sub-plan: [plans/milk-sample-number.md](plans/milk-sample-number.md) (COMPLETE)
+> Sub-plan: [plans/milk-record-delete.md](plans/milk-record-delete.md) (COMPLETE)
 
 #### Phase 20 status board
 
 > Updated **only by the main/orchestrating session**, when it hands out or receives back a sub-plan. Sub-agents update their own sub-plan's Progress block instead, so two agents never edit the same file.
 
-| Sub-plan            | Status                        | Branch      | Agent / session | Last update |
-| ------------------- | ----------------------------- | ----------- | --------------- | ----------- |
-| 20A Quick wins      | BLOCKED (sync fix)            | `phase-20a` | —               | 2026-12-14  |
-| 20B Melk            | BLOCKED (sync fix)            | `phase-20b` | —               | 2026-12-14  |
-| 20C Bulk treatment  | BLOCKED (sync fix, needs 20B) | `phase-20c` | —               | 2026-12-14  |
-| 20D Breeding alerts | BLOCKED (sync fix, needs 20B) | `phase-20d` | —               | 2026-12-14  |
+| Sub-plan              | Status          | Branch      | Agent / session | Last update |
+| --------------------- | --------------- | ----------- | --------------- | ----------- |
+| 20A Quick wins        | DONE (deployed) | `phase-20a` | —               | 2026-12-14  |
+| 20B Melk              | DONE (deployed) | `phase-20b` | —               | 2026-12-15  |
+| 20C Bulk treatment    | DONE (deployed) | `phase-20c` | —               | 2026-12-15  |
+| 20D Breeding alerts   | DONE (deployed) | `phase-20d` | —               | 2026-12-16  |
+| 20E Breeding backfill | DONE (deployed) | `phase-20e` | —               | 2026-12-16  |
+| 20F Milk sample no.   | DONE (deployed) | `phase-20f` | —               | 2026-12-16  |
+| 20G Milk delete       | DONE (deployed) | `phase-20g` | —               | 2026-12-16  |
 
 Statuses: `NOT STARTED` → `IN PROGRESS` → `IN REVIEW` → `DONE`, or `BLOCKED (<reason>)`.
 
@@ -1042,7 +1051,7 @@ Statuses: `NOT STARTED` → `IN PROGRESS` → `IN REVIEW` → `DONE`, or `BLOCKE
 
    Then the orchestrator runs `/code-review` in a separate session before marking it `DONE`.
 
-9. **Plans are local and uncommitted.** Do **not** use `isolation: worktree`: a worktree is created from git HEAD and won't contain these plan files. Work in the main checkout on the `phase-20x` branch. Plan files survive branch switches because they're untracked, but never run `git clean` or `git stash -u`.
+9. **Plans are committed** (since `56e9c71`). Branch `phase-20x` from an up-to-date `main`. The working tree may hold another session's uncommitted work, so `git add` **only the paths your slice owns** (each sub-plan lists them under **Owns**), never `git add -A`. Never run `git clean` or `git stash -u`.
 
 **How to build each sub-plan** (in order 20A → 20B → 20C → 20D):
 
@@ -1053,21 +1062,23 @@ Statuses: `NOT STARTED` → `IN PROGRESS` → `IN REVIEW` → `DONE`, or `BLOCKE
 
 **Prerequisite check: run before starting ANY 20x sub-plan.** Stop and report if any check fails.
 
-The sync hard-delete gap is being fixed in a separate session. Before that fix, `treatments`, `healthIssues`, `milkRecords`, `breedingEvents`, `medications`, `breedTypes` and `issueTypes` used `softDelete: false` in `server/services/syncService.ts`, and `/api/sync/pull` only returned tombstones for soft-deleted tables. So a record hard-deleted on the server (or by another phone) stayed in every other phone's IndexedDB.
+The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merged and deployed 2026-12-14. Confirm that still holds:
 
-1. `git log --oneline -20` shows the sync delete-tombstone fix merged on `main`.
-2. **Behaviour test exists and passes:** a backend test that, for each hard-delete entity above:
-   1. creates a record
-   2. pulls with `since=T0`
-   3. deletes it via its normal DELETE route
-   4. pulls again with `since=<previous syncedAt>`
-   5. asserts `{ entityType, id }` is in `deleted`
+1. `server/services/writes/index.ts` exists and its `SYNC_ENTITIES` lists every synced entity; `server/services/writes/tombstones.ts` exports `recordTombstone`.
+2. `npm test -- --testPathPatterns="sync|syncPersistence|syncEdgeCases|architecture"` passes. Those suites cover tombstones on hard delete, pull returning them, and the single-write-path guard.
+3. A full `npm test` and `cd client && npm run test:run` are green on `main` before branching.
+4. `git status --short`: note any modified tracked files that belong to someone else, and never stage them (rule 9).
 
-   Find it with `grep -rn "tombstone" server/tests` and run it (`npm test -- --testPathPattern=sync`).
+**Conventions every 20x agent must follow (since Phase 19.5 and the PWA update banner):**
 
-3. **The client applies it:** `client/src/services/syncManager.ts` `pullChanges()` removes the ids in `data.deleted` for those entity types (a frontend test covers at least `treatments`).
-4. A full `npm test` and `cd client && npm run test:run` are green on `main` before branching.
-5. `git status --short` shows **no modified tracked source files**. Only untracked plan files and `PLAN.md` may differ. Another session's uncommitted work would otherwise be carried onto the `phase-20x` branch.
+- **Server writes:** every insert/update/delete of a domain table goes through `server/services/writes/<entity>.ts`; routes call it via `withWrite(req, (ctx) => service.x(ctx, …))`. A new synced entity = a new write service + one line in `SYNC_ENTITIES`, which wires REST, `/sync/push` and `/sync/pull`. Add any new domain table to `DOMAIN_TABLES` in `server/tests/architecture.test.ts`.
+- **Hard deletes** call `recordTombstone()` in the same transaction.
+- **Client writes:** stores use `writeThrough` / `writeThroughBatch` (`client/src/services/offlineWrite.ts`) or `offlineCrud` (`services/offlineCrud.ts`). **Never call `enqueue` from a store.** Creates send a client-generated `id` (uuid), so retries are idempotent.
+- **Sync push** sends at most **100 changes per push**; each sync cycle sends one push.
+- **Dexie:** the current schema version is **13** (`client/src/db/indexedDB.ts`); a new table or index = the next version.
+- **Routes where users type data** need `meta: { form: true }`, or the update banner may reload mid-form.
+- **MySQL rehearsal:** run `npm run test:mysql` before marking `IN REVIEW` when a slice adds a migration or raw SQL.
+- **Guided tours are gone** (Phase 21): add no `data-tour` attributes or tour steps.
 
 **Production state (2026-12-14):** all animals, treatments, health issues, breeding events and milk records were wiped on ANGORA, DEMO and SKAAP (users, medications, breed/issue types and settings kept). The team must log out and back in once to clear cached phone data. No data backfills are needed for 20B.
 
@@ -1075,11 +1086,11 @@ The sync hard-delete gap is being fixed in a separate session. Before that fix, 
 
 ---
 
-### Phase 21: Remove Guided Tours — NOT STARTED
+### Phase 21: Remove Guided Tours — COMPLETE
 
 **Goal:** Remove the driver.js walkthroughs and "?" tour button from all 15 screens. Farmers find them in the way. Frontend only. **Build after Phase 19.5 ships, before Phase 20A** (avoids conflicts in shared views).
 
-> Sub-plan: [plans/remove-guided-tours.md](plans/remove-guided-tours.md)
+> Sub-plan: [plans/remove-guided-tours.md](plans/remove-guided-tours.md) (COMPLETE)
 
 **Deliverable:** No tour popups or tour buttons anywhere; `driver.js` uninstalled; no leftover code, text or styling.
 
