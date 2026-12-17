@@ -167,7 +167,7 @@ const selectedTime = ref(roundToQuarter())
 const searchQuery = ref('')
 
 // Derived from selectedTime — a change in the time input that crosses an 11:00
-// or 16:00 boundary automatically triggers the loadRecords watcher below.
+// or 18:00 boundary automatically triggers the loadRecords watcher below.
 const selectedSession = computed(() => deriveSession(selectedTime.value))
 
 const isToday = computed(() => selectedDate.value === today)
