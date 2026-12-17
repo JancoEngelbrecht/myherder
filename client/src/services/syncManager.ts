@@ -487,6 +487,18 @@ async function reconcileTable(
   await inChunks(stale, (chunk) =>
     deleteChunk(tableName, chunk, (row) => Date.parse(row.updated_at) >= snapshotMs)
   )
+  return stale.length
+}
+
+/**
+ * Make a local table match a COMPLETE server list of it (never a filtered or
+ * paged one): rows the server no longer has are removed, the rest cached. Rows
+ * with unsent changes, or saved at/after `snapshotAt`, are left alone.
+ * Used by screens that load a whole table over REST (the herd).
+ */
+async function replaceFromServer(tableName: string, rows: any[], snapshotAt: string) {
+  await reconcileTable(tableName, rows, snapshotAt)
+  await cacheServerRows(tableName, rows)
 }
 
 async function pullChanges(fullPull = false) {
@@ -740,6 +752,7 @@ export {
 
   // Helpers for stores
   cacheServerRows,
+  replaceFromServer,
   offlineWindowFrom,
 
   // Constants (for testing)

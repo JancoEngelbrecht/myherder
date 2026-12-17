@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { isOfflineError } from '../services/syncManager'
+import { isOfflineError, replaceFromServer } from '../services/syncManager'
 import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 
@@ -12,6 +12,11 @@ export { computeLifePhase } from '../utils/lifePhase'
 
 // Phases set by hand (or by a breeding event) that mean "old enough to breed"
 const BREEDING_AGE_PHASES = ['heifer', 'cow', 'ewe']
+
+// The herd response carries no server time, so the phone clock marks when the load
+// started. The margin covers clock drift: an animal saved on this phone in that
+// window is kept, and anything kept or removed wrongly is put right by the next pull.
+const SNAPSHOT_MARGIN_MS = 5 * 60_000
 
 /**
  * Compute whether an animal is ready to breed.
@@ -69,9 +74,14 @@ export const useAnimalsStore = defineStore('animals', () => {
         total.value = parseInt(response.headers['x-total-count'], 10) || 0
         fullHerd.value = false
       } else {
-        // Full fetch — mirror to IndexedDB
+        // Full fetch — the whole herd, so the phone's copy is replaced by it: animals
+        // deleted or merged elsewhere must not stay in the offline list
+        const snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
         const { data } = await api.get('/animals')
-        await db.animals.bulkPut(data)
+        // Best-effort: a caching failure must not hide the herd the server sent
+        await replaceFromServer('animals', data, snapshotAt).catch((e) =>
+          console.warn('[animals] offline cache failed', e)
+        )
         if (seq !== fetchSeq) return
         animals.value = data
         fullHerd.value = true

@@ -324,6 +324,99 @@ describe('animalsStore.fetchAll — integration', () => {
     expect(store.fullHerd).toBe(true)
   })
 
+  // Phase 23: a full herd load is the whole herd, so animals the server no longer
+  // has (deleted or merged elsewhere) must leave the phone too
+  describe('full fetch replaces the cached herd', () => {
+    const OLD = '2026-01-01T00:00:00.000Z'
+
+    it('removes cached animals the server no longer returns', async () => {
+      await db.animals.bulkPut([
+        { id: 'a1', tag_number: '1', updated_at: OLD },
+        { id: 'a2', tag_number: '2', updated_at: OLD },
+        { id: 'gone', tag_number: '3', updated_at: OLD },
+      ])
+      api.get.mockResolvedValue({
+        data: [
+          { id: 'a1', tag_number: '1', updated_at: OLD },
+          { id: 'a2', tag_number: '2', updated_at: OLD },
+        ],
+      })
+
+      await useAnimalsStore().fetchAll()
+
+      expect((await db.animals.toArray()).map((a) => a.id).sort()).toEqual(['a1', 'a2'])
+    })
+
+    it('keeps a missing animal that has unsent changes', async () => {
+      await db.animals.put({ id: 'local', tag_number: 'NEW', updated_at: OLD })
+      await db.syncQueue.add({
+        id: 'local',
+        entityType: 'animals',
+        action: 'create',
+        data: { id: 'local', tag_number: 'NEW' },
+        attempts: 0,
+        createdAt: OLD,
+      })
+      api.get.mockResolvedValue({ data: [] })
+
+      await useAnimalsStore().fetchAll()
+
+      expect(await db.animals.get('local')).toBeTruthy()
+    })
+
+    it('keeps a missing animal saved after the load started', async () => {
+      await db.animals.put({ id: 'fresh', tag_number: 'F', updated_at: new Date().toISOString() })
+      api.get.mockResolvedValue({ data: [] })
+
+      await useAnimalsStore().fetchAll()
+
+      expect(await db.animals.get('fresh')).toBeTruthy()
+    })
+
+    it('does not overwrite an animal with unsent local edits', async () => {
+      await db.animals.put({ id: 'a1', name: 'Local edit', updated_at: OLD })
+      await db.syncQueue.add({
+        id: 'a1',
+        entityType: 'animals',
+        action: 'update',
+        data: { name: 'Local edit' },
+        attempts: 0,
+        createdAt: OLD,
+      })
+      api.get.mockResolvedValue({ data: [{ id: 'a1', name: 'Server', updated_at: OLD }] })
+
+      const store = useAnimalsStore()
+      await store.fetchAll()
+
+      expect((await db.animals.get('a1')).name).toBe('Local edit')
+      // The screen still shows what the server sent
+      expect(store.animals[0].name).toBe('Server')
+    })
+
+    it('a filtered fetch never removes cached animals', async () => {
+      await db.animals.put({ id: 'kept', updated_at: OLD })
+      api.get.mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } })
+
+      await useAnimalsStore().fetchAll({ status: 'active' })
+
+      expect(await db.animals.get('kept')).toBeTruthy()
+    })
+
+    it('a failing cache write still shows the server herd', async () => {
+      const spy = vi.spyOn(db.animals, 'bulkPut').mockRejectedValueOnce(new Error('quota'))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      api.get.mockResolvedValue({ data: [{ id: 'a1', updated_at: OLD }] })
+
+      const store = useAnimalsStore()
+      await store.fetchAll()
+
+      expect(store.animals.map((a) => a.id)).toEqual(['a1'])
+      expect(store.error).toBeNull()
+      spy.mockRestore()
+      warn.mockRestore()
+    })
+  })
+
   it('a slow full fetch does not overwrite a newer paged fetch', async () => {
     const store = useAnimalsStore()
     let resolveFull
