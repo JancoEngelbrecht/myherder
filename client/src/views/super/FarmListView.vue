@@ -94,7 +94,7 @@ const pendingEnterFarmId = ref(null)
 async function handleExport() {
   exporting.value = true
   try {
-    const { data } = await api.get('/farms/export')
+    const { data } = await api.get('/farms/export', { noConnectionCheck: true })
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

@@ -202,6 +202,6 @@ describe('SettingsView', () => {
     await exportBtn.trigger('click')
     await flushPromises()
 
-    expect(mockGet).toHaveBeenCalledWith('/export')
+    expect(mockGet).toHaveBeenCalledWith('/export', { noConnectionCheck: true })
   })
 })

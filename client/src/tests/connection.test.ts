@@ -35,6 +35,7 @@ import {
   checkConnection,
   connection,
   destroyListeners,
+  enqueue,
   init,
   isOnline,
   pullChanges,
@@ -72,6 +73,7 @@ beforeEach(async () => {
   vi.clearAllMocks()
   onLine = true
   connection.value = 'online'
+  localStorage.clear()
   if (!db.isOpen()) await db.open()
   for (const t of db.tables) await t.clear()
 })
@@ -132,11 +134,23 @@ describe('connection state', () => {
     await expect(fail(cancelled)).rejects.toBe(cancelled)
     expect(connection.value).toBe('online')
   })
+
+  it('a slow report or export (noConnectionCheck) never marks it weak', async () => {
+    await init()
+    const fail = responseInterceptors.at(-1)!
+    const slow = Object.assign(new Error('timeout of 15000ms exceeded'), {
+      code: 'ECONNABORTED',
+      config: { noConnectionCheck: true },
+    })
+    await expect(fail(slow)).rejects.toBe(slow)
+    expect(connection.value).toBe('online')
+  })
 })
 
 describe('recovery from weak', () => {
   it('nothing is tried during the 2-minute hold', async () => {
     fakeTimers()
+    await init()
     await goWeak()
     mockGet(() => Promise.resolve({ data: { ok: true } }))
 
@@ -149,6 +163,7 @@ describe('recovery from weak', () => {
 
   it('one good probe is not enough: still weak, hold starts again', async () => {
     fakeTimers()
+    await init()
     await goWeak()
     let n = 0
     mockGet(() => (++n === 1 ? Promise.resolve({ data: { ok: true } }) : Promise.reject(TIMEOUT)))
@@ -162,6 +177,7 @@ describe('recovery from weak', () => {
 
   it('two good probes in a row (4 s each) after the hold: online, then it syncs', async () => {
     fakeTimers()
+    await init()
     await goWeak()
     mockGet(() => Promise.resolve({ data: { ok: true } }))
 
@@ -179,10 +195,67 @@ describe('recovery from weak', () => {
     await goWeak()
     mockGet(() => Promise.reject(TIMEOUT))
 
-    await vi.advanceTimersByTimeAsync(90_000)
+    // Past the hold: the probes run (and fail), but nothing syncs
+    await vi.advanceTimersByTimeAsync(WEAK_HOLD_MS + 90_000)
 
+    expect(healthCalls().length).toBeGreaterThan(0)
     expect(pullCalls()).toHaveLength(0)
     expect(api.post).not.toHaveBeenCalled()
+    expect(connection.value).toBe('weak')
+  })
+
+  it('after logout nothing probes or syncs, not even when the hold ends', async () => {
+    fakeTimers()
+    await init()
+    await goWeak()
+    mockGet(() => Promise.resolve({ data: { ok: true } }))
+    destroyListeners()
+
+    await vi.advanceTimersByTimeAsync(WEAK_HOLD_MS + 60_000)
+    await checkConnection()
+
+    expect(healthCalls()).toHaveLength(0)
+    expect(pullCalls()).toHaveLength(0)
+  })
+})
+
+describe('weak state across a reload', () => {
+  it('going weak is remembered; coming back online forgets it', async () => {
+    await init()
+    await goWeak()
+    expect(Number(localStorage.getItem('weak_since'))).toBeGreaterThan(0)
+
+    api.get.mockResolvedValue(EMPTY_PULL)
+    await sync()
+    expect(connection.value).toBe('online')
+    expect(localStorage.getItem('weak_since')).toBeNull()
+  })
+
+  it('a reload within the hold starts weak; after the hold it starts online', async () => {
+    localStorage.setItem('weak_since', String(Date.now() - 10_000))
+    vi.resetModules()
+    const fresh = await import('../services/syncManager')
+    expect(fresh.connection.value).toBe('weak')
+
+    localStorage.setItem('weak_since', String(Date.now() - WEAK_HOLD_MS - 1000))
+    vi.resetModules()
+    const later = await import('../services/syncManager')
+    expect(later.connection.value).toBe('online')
+  })
+})
+
+describe('a push without an answer', () => {
+  it('skips the pull (it would only wait again) and keeps the change, marked as sent', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
+    api.post.mockRejectedValue(TIMEOUT)
+
+    await sync()
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(pullCalls()).toHaveLength(0)
+    expect(connection.value).toBe('weak')
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry).toMatchObject({ id: 'm-1', sent: true })
   })
 })
 

@@ -71,6 +71,9 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -432,7 +435,7 @@ describe('MilkHistoryView', () => {
     await wrapper.find('.dialog .btn-danger').trigger('click')
     await flushPromises()
 
-    expect(api.delete).toHaveBeenCalledWith('/milk-records/1')
+    expect(api.delete).toHaveBeenCalledWith('/milk-records/1', WRITE_CONFIG)
     expect(wrapper.findAll('.milk-record-card').length).toBe(1)
     expect(wrapper.find('.dialog').exists()).toBe(false)
     expect(toastShow).toHaveBeenCalledWith('milkHistory.deleted', 'success')

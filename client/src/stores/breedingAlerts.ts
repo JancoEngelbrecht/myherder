@@ -32,7 +32,7 @@ export const useBreedingAlertsStore = defineStore('breedingAlerts', () => {
       action: 'create',
       id,
       data: body,
-      request: async () => (await api.post('/breeding-alerts/mutes', body)).data,
+      request: async (config) => (await api.post('/breeding-alerts/mutes', body, config)).data,
     })
     const now = new Date().toISOString()
     const row = queued ? { ...body, created_at: now, updated_at: now } : result
@@ -50,7 +50,7 @@ export const useBreedingAlertsStore = defineStore('breedingAlerts', () => {
         action: 'delete',
         id,
         data: { id },
-        request: async () => (await api.delete(`/breeding-alerts/mutes/${id}`)).data,
+        request: async (config) => (await api.delete(`/breeding-alerts/mutes/${id}`, config)).data,
       })
       await db.breedingAlertMutes.delete(id)
     } catch (err) {

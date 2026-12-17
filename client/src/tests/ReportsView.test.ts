@@ -115,6 +115,7 @@ describe('ReportsView', () => {
     expect(mockGet).toHaveBeenCalledWith('/reports/treatment-history', {
       params: { from: '2025-01-01', to: '2025-12-31', format: 'pdf' },
       responseType: 'blob',
+      noConnectionCheck: true,
     })
 
     spy.mockRestore()
@@ -189,6 +190,7 @@ describe('ReportsView', () => {
     expect(mockGet).toHaveBeenCalledWith('/reports/treatment-history', {
       params: { from: '2025-01-01', to: '2025-12-31', format: 'xlsx' },
       responseType: 'blob',
+      noConnectionCheck: true,
     })
     spy.mockRestore()
   })

@@ -332,10 +332,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         data: body,
         // Keep the cached server updated_at — it is the base for clash detection
         baseUpdatedAt: cached?.updated_at ?? null,
-        request: async () =>
+        request: async (config) =>
           isUpdate
-            ? (await api.put(`/milk-records/${recordId}`, payload)).data
-            : (await api.post('/milk-records', createData)).data,
+            ? (await api.put(`/milk-records/${recordId}`, payload, config)).data
+            : (await api.post('/milk-records', createData, config)).data,
       })
       savedIds.add(recordId)
       // Queued update without a cached copy: only what is known for sure. createData
@@ -491,7 +491,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         action: 'delete',
         id,
         data: { id },
-        request: async () => (await api.delete(`/milk-records/${id}`)).data,
+        request: async (config) => (await api.delete(`/milk-records/${id}`, config)).data,
       })
     } catch (err: any) {
       // Already gone on the server (deleted on another phone): same outcome

@@ -7,6 +7,7 @@ import {
   connection,
   initialSync,
   isOfflineError,
+  isOnline,
   pushChanges,
   getPending,
   isSyncing,
@@ -209,7 +210,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Log in with the session this phone kept, without the server. Only the user who
    * owns that session (a shared phone must not open someone else's login).
    */
-  async function tryOfflineLogin(username: string): Promise<boolean> {
+  async function tryOfflineLogin(username: string, farmCode?: string): Promise<boolean> {
     try {
       // Ensure farm-scoped DB is initialized for offline reads
       const storedFarmId = localStorage.getItem('farm_id')
@@ -221,6 +222,9 @@ export const useAuthStore = defineStore('auth', () => {
       const sameUser =
         String(stored.user?.username ?? '').toLowerCase() === username.trim().toLowerCase()
       if (!sameUser) return false
+      // A farm code typed for another farm never opens this farm's session
+      const storedFarmCode = (localStorage.getItem('farm_code') || '').toUpperCase()
+      if (farmCode && farmCode.trim().toUpperCase() !== storedFarmCode) return false
 
       const payload = decodeToken(stored.token)
       if (!payload) return false
@@ -236,13 +240,15 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /** Not online (weak signal or offline): the phone's own session first, no 15 s wait. */
-  async function offlineLoginFirst(username: string) {
+  async function offlineLoginFirst(username: string, farmCode?: string) {
     if (connection.value === 'online') return null
-    return (await tryOfflineLogin(username)) ? { token: token.value, user: user.value } : null
+    return (await tryOfflineLogin(username, farmCode))
+      ? { token: token.value, user: user.value }
+      : null
   }
 
   async function login(username: string, password: string, farmCode?: string, rememberMe = false) {
-    const offline = await offlineLoginFirst(username)
+    const offline = await offlineLoginFirst(username, farmCode)
     if (offline) return offline
     try {
       const body: Record<string, string | boolean> = { username, password }
@@ -270,7 +276,7 @@ export const useAuthStore = defineStore('auth', () => {
       return data
     } catch (err) {
       if (isOfflineError(err)) {
-        const offlineOk = await tryOfflineLogin(username)
+        const offlineOk = await tryOfflineLogin(username, farmCode)
         if (offlineOk) return { token: token.value, user: user.value }
         throw new Error('offline-no-session')
       }
@@ -279,7 +285,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function loginPin(username: string, pin: string, farmCode: string, rememberMe = false) {
-    const offline = await offlineLoginFirst(username)
+    const offline = await offlineLoginFirst(username, farmCode)
     if (offline) return offline
     try {
       const body: Record<string, string | boolean> = { username, pin, farm_code: farmCode }
@@ -290,7 +296,7 @@ export const useAuthStore = defineStore('auth', () => {
       return data
     } catch (err) {
       if (isOfflineError(err)) {
-        const offlineOk = await tryOfflineLogin(username)
+        const offlineOk = await tryOfflineLogin(username, farmCode)
         if (offlineOk) return { token: token.value, user: user.value }
         throw new Error('offline-no-session')
       }
@@ -348,7 +354,8 @@ export const useAuthStore = defineStore('auth', () => {
     const allPending = await getPending()
     const recoverable = allPending.filter((e: any) => e.attempts < 5)
     if (recoverable.length > 0) {
-      if (!isSyncing.value) {
+      // Not online: a push would only wait on the link; the farmer is asked instead
+      if (!isSyncing.value && isOnline.value) {
         try {
           await pushChanges()
         } catch {
@@ -373,7 +380,8 @@ export const useAuthStore = defineStore('auth', () => {
     const allPending = await getPending()
     const recoverable = allPending.filter((e: any) => e.attempts < 5)
     if (recoverable.length > 0) {
-      if (!isSyncing.value) {
+      // Not online: a push would only wait on the link; the farmer is asked instead
+      if (!isSyncing.value && isOnline.value) {
         try {
           await pushChanges()
         } catch {
@@ -434,9 +442,10 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('farm_code')
     myFarms.value = []
 
-    // Best-effort push before closing the farm-scoped DB
+    // Best-effort push before closing the farm-scoped DB (not on a bad link: the
+    // changes stay queued anyway, and leaving must not wait a minute)
     try {
-      await pushChanges()
+      if (isOnline.value) await pushChanges()
     } catch {
       // Ignore — offline or error; changes remain queued
     }
@@ -454,9 +463,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout() {
     // Last chance to save offline changes while the token is still valid.
-    // closeDb() keeps the farm DB if anything is still queued.
+    // closeDb() keeps the farm DB if anything is still queued. Not on a weak or no
+    // signal: logging out must not wait on the link (the queue stays on the phone).
     try {
-      if (token.value) await pushChanges()
+      if (token.value && isOnline.value) await pushChanges()
     } catch {
       // Offline or server error — the queue stays on the device
     }

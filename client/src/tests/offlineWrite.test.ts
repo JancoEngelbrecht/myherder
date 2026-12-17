@@ -70,7 +70,8 @@ describe('writeThrough', () => {
       'update',
       'r-1',
       { name: 'B' },
-      { baseUpdatedAt: 'T1' }
+      // Sent without an answer: the server may have it (later edits queue after it)
+      { baseUpdatedAt: 'T1', sent: true }
     )
   })
 
@@ -134,7 +135,7 @@ describe('writeThroughBatch', () => {
       'update',
       'e-2',
       { dismissed_at: 'D' },
-      { baseUpdatedAt: 'T2' }
+      { baseUpdatedAt: 'T2', sent: true }
     )
   })
 })
@@ -164,7 +165,7 @@ describe('writeThroughCreateBatch', () => {
     expect(out.queued).toBe(true)
     // One call (one transaction) for all of them
     expect(enqueueMany).toHaveBeenCalledTimes(1)
-    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'create', creates)
+    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'create', creates, { sent: true })
   })
 
   it('flags maybeOnServer when the request failed while the device was online', async () => {
@@ -257,13 +258,14 @@ describe('weak signal: saves are kept on the phone at once', () => {
     const out = await writeThroughCreateBatch({ entityType: 'treatments', creates, request })
     expect(request).not.toHaveBeenCalled()
     expect(out).toEqual({ result: null, queued: true, maybeOnServer: false })
-    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'create', creates)
+    // Never sent: later edits may fold into these creates
+    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'create', creates, {})
   })
 
   it('online: the request gets the 8 s write timeout', async () => {
     const request = vi.fn().mockResolvedValue({ id: 'r-1' })
     await writeThrough({ entityType: 'animals', action: 'create', id: 'r-1', data: {}, request })
-    expect(request).toHaveBeenCalledWith({ timeout: 8000 })
+    expect(request).toHaveBeenCalledWith({ timeout: 8000, signal: expect.any(AbortSignal) })
   })
 
   it('online but no answer within 8 s: queued with the same id, connection marked', async () => {
@@ -288,9 +290,11 @@ describe('weak signal: saves are kept on the phone at once', () => {
         'create',
         'm-7',
         { id: 'm-7', litres: 9 },
-        { baseUpdatedAt: undefined }
+        { baseUpdatedAt: undefined, sent: true }
       )
       expect(noteUnreachable).toHaveBeenCalledTimes(1)
+      // The request itself is cancelled, not left running in the background
+      expect((request.mock.calls[0] as any)[0].signal.aborted).toBe(true)
     } finally {
       vi.useRealTimers()
     }
@@ -315,9 +319,25 @@ describe('queueDeletes', () => {
   it('queues a delete per id in one call', async () => {
     vi.clearAllMocks()
     await queueDeletes('treatments', ['a', 'b'])
-    expect(enqueueMany).toHaveBeenCalledWith('treatments', 'delete', [
-      { id: 'a', data: { id: 'a' } },
-      { id: 'b', data: { id: 'b' } },
-    ])
+    expect(enqueueMany).toHaveBeenCalledWith(
+      'treatments',
+      'delete',
+      [
+        { id: 'a', data: { id: 'a' } },
+        { id: 'b', data: { id: 'b' } },
+      ],
+      {}
+    )
+  })
+
+  it('serverHandled: queued changes the server may have are dropped too', async () => {
+    vi.clearAllMocks()
+    await queueDeletes('treatments', ['a'], { serverHandled: true })
+    expect(enqueueMany).toHaveBeenCalledWith(
+      'treatments',
+      'delete',
+      [{ id: 'a', data: { id: 'a' } }],
+      { dropSent: true }
+    )
   })
 })

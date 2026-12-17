@@ -32,6 +32,9 @@ import {
   destroyListeners,
 } from '../services/syncManager'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 const NETWORK_ERROR = new Error('Network Error')
@@ -143,19 +146,17 @@ describe('treat a group — offline', () => {
     expect(api.delete).not.toHaveBeenCalled()
   })
 
-  it('150 animals sync over 2 cycles (100 + 50) and the queue empties', async () => {
+  it('150 animals sync in one go as two pushes (100 + 50) and the queue empties', async () => {
     const ids = await seedHerd(150)
     api.post.mockRejectedValue(NETWORK_ERROR)
     await useTreatmentsStore().createBatch(baseInput(ids, 150))
     expect(await getPending()).toHaveLength(150)
 
     mockPushApplied()
+    api.post.mockClear()
     await pushChanges()
-    expect(api.post.mock.calls.at(-1)![1].changes).toHaveLength(100)
-    expect(await getPending()).toHaveLength(50)
-
-    await pushChanges()
-    expect(api.post.mock.calls.at(-1)![1].changes).toHaveLength(50)
+    const pushes = api.post.mock.calls.filter((c: any) => c[0] === '/sync/push')
+    expect(pushes.map((c: any) => c[1].changes.length)).toEqual([100, 50])
     expect(await getPending()).toHaveLength(0)
     // Every pushed create is a plain treatment create the server's createSchema accepts
     const first = api.post.mock.calls.find((c: any) => c[0] === '/sync/push')![1].changes[0]
@@ -213,10 +214,11 @@ describe('treat a group — save timed out (the server may have it)', () => {
     expect(queued).toBe(true)
     expect(await getPending()).toHaveLength(4)
     api.delete.mockResolvedValue({ data: { count: 4 } })
+    connection.value = 'online' // the timed-out save left it weak; the signal is back
 
     await store.removeBatch(batchId)
 
-    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`)
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`, WRITE_CONFIG)
     expect(await getPending()).toHaveLength(0)
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
   })
@@ -231,11 +233,12 @@ describe('treat a group — save timed out (the server may have it)', () => {
     const { batchId, queued } = await store.createBatch(baseInput(ids))
     expect(queued).toBe(true)
     online = true
+    connection.value = 'online' // signal back
     api.delete.mockResolvedValue({ data: {} })
 
     await store.removeBatch(batchId)
 
-    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`)
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`, WRITE_CONFIG)
     expect(await getPending()).toHaveLength(0)
   })
 
@@ -259,6 +262,7 @@ describe('treat a group — save timed out (the server may have it)', () => {
     const store = useTreatmentsStore()
     const { batchId } = await store.createBatch(baseInput(ids))
     api.delete.mockRejectedValue(Object.assign(new Error('nf'), { response: { status: 404 } }))
+    connection.value = 'online' // signal back
 
     await store.removeBatch(batchId)
 
@@ -278,7 +282,8 @@ describe('treat a group — save timed out (the server may have it)', () => {
     const queue = await getPending()
     expect(queue).toHaveLength(1)
     expect(queue[0]).toMatchObject({ action: 'delete', id: batchId })
-    expect(api.delete).toHaveBeenCalledTimes(1)
+    // Not online: the delete is queued without waiting on the link
+    expect(api.delete).not.toHaveBeenCalled()
   })
 })
 
@@ -312,7 +317,7 @@ describe('treat a group — online', () => {
 
     await store.removeBatch(batchId)
     expect(api.delete).toHaveBeenCalledTimes(1)
-    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`)
+    expect(api.delete).toHaveBeenCalledWith(`/treatments/batch/${batchId}`, WRITE_CONFIG)
     expect(await db.treatments.where('batch_id').equals(batchId).count()).toBe(0)
   })
 

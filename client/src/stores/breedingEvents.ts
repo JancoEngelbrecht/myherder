@@ -329,7 +329,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       action: 'create',
       id: body.id,
       data: body,
-      request: async () => (await api.post('/breeding-events', body)).data,
+      request: async (config) => (await api.post('/breeding-events', body, config)).data,
     })
     const event = queued ? { ...body, created_at: now, updated_at: now } : result
     await db.breedingEvents.put(event)
@@ -426,7 +426,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       id,
       data: patch,
       baseUpdatedAt: existing?.updated_at ?? null,
-      request: async () => (await api.patch(`/breeding-events/${id}`, patch)).data,
+      request: async (config) => (await api.patch(`/breeding-events/${id}`, patch, config)).data,
     })
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
@@ -448,7 +448,8 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       id,
       data: patch,
       baseUpdatedAt: existing?.updated_at ?? null,
-      request: async () => (await api.patch(`/breeding-events/${id}/dismiss`, { reason })).data,
+      request: async (config) =>
+        (await api.patch(`/breeding-events/${id}/dismiss`, { reason }, config)).data,
     })
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
@@ -466,7 +467,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
         data: patch,
         baseUpdatedAt: existing.find((e: any) => e.id === id)?.updated_at ?? null,
       })),
-      request: () => api.patch('/breeding-events/dismiss-batch', { ids, reason }),
+      request: (config) => api.patch('/breeding-events/dismiss-batch', { ids, reason }, config),
     })
     if (existing.length) {
       await db.breedingEvents.bulkPut(existing.map((e: any) => ({ ...e, ...patch })))
@@ -485,7 +486,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
         action: 'delete',
         id,
         data: { id },
-        request: () => api.delete(`/breeding-events/${id}`),
+        request: (config) => api.delete(`/breeding-events/${id}`, config),
       })
       await db.breedingEvents.delete(id)
     } catch (err) {

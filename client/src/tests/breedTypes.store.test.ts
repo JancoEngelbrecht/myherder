@@ -4,6 +4,9 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -126,7 +129,7 @@ describe('useBreedTypesStore', () => {
       expect(api.post).toHaveBeenCalledWith(
         '/breed-types',
         expect.objectContaining({ name: 'Holstein', id: expect.any(String) }),
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.types).toContainEqual(created)
       expect(result).toEqual(created)
@@ -149,7 +152,7 @@ describe('useBreedTypesStore', () => {
       expect(api.put).toHaveBeenCalledWith(
         '/breed-types/bt-1',
         { name: 'Holstein Friesian' },
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.types[0].name).toBe('Holstein Friesian')
       expect(result).toEqual(updated)
@@ -167,7 +170,7 @@ describe('useBreedTypesStore', () => {
 
       await store.remove('bt-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/breed-types/bt-1', { timeout: 8000 })
+      expect(api.delete).toHaveBeenCalledWith('/breed-types/bt-1', WRITE_CONFIG)
       expect(store.types).toHaveLength(1)
       expect(store.types[0].id).toBe('bt-2')
     })

@@ -4,6 +4,9 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -126,7 +129,7 @@ describe('useMedicationsStore', () => {
       expect(api.post).toHaveBeenCalledWith(
         '/medications',
         expect.objectContaining({ name: 'Penicillin', id: expect.any(String) }),
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.medications).toContainEqual(created)
       expect(result).toEqual(created)
@@ -149,7 +152,7 @@ describe('useMedicationsStore', () => {
       expect(api.put).toHaveBeenCalledWith(
         '/medications/med-1',
         { name: 'Amoxicillin' },
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.medications[0].name).toBe('Amoxicillin')
       expect(result).toEqual(updated)
@@ -167,7 +170,7 @@ describe('useMedicationsStore', () => {
 
       await store.remove('med-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/medications/med-1', { timeout: 8000 })
+      expect(api.delete).toHaveBeenCalledWith('/medications/med-1', WRITE_CONFIG)
       expect(store.medications).toHaveLength(1)
       expect(store.medications[0].id).toBe('med-2')
     })

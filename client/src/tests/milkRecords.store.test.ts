@@ -3,6 +3,9 @@ import { useMilkRecordsStore } from '../stores/milkRecords'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -162,7 +165,8 @@ describe('useMilkRecordsStore', () => {
           session: 'morning',
           recording_date: '2026-02-22',
           litres: 12.5,
-        })
+        }),
+        WRITE_CONFIG
       )
       expect(store.getRecord('cow-1')).toEqual(RECORD)
       expect(store.getStatus('cow-1')).toBe('saved')
@@ -180,7 +184,8 @@ describe('useMilkRecordsStore', () => {
 
       expect(api.put).toHaveBeenCalledWith(
         '/milk-records/rec-1',
-        expect.objectContaining({ litres: 15 })
+        expect.objectContaining({ litres: 15 }),
+        WRITE_CONFIG
       )
       expect(store.getRecord('cow-1').litres).toBe(15)
       expect(store.getStatus('cow-1')).toBe('saved')
@@ -206,7 +211,8 @@ describe('useMilkRecordsStore', () => {
         'update',
         'rec-1',
         expect.objectContaining({ litres: 15 }),
-        { baseUpdatedAt: '2026-02-22T06:00:00.000Z' }
+        // The request was sent and got no answer: the server may have it
+        { baseUpdatedAt: '2026-02-22T06:00:00.000Z', sent: true }
       )
       expect(db.milkRecords.put).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: 'rec-1', tag_number: 'T-001', litres: 15 })
@@ -364,7 +370,11 @@ describe('useMilkRecordsStore', () => {
       await vi.runAllTimersAsync()
 
       expect(api.post).toHaveBeenCalledTimes(1)
-      expect(api.post).toHaveBeenCalledWith('/milk-records', expect.objectContaining({ litres: 3 }))
+      expect(api.post).toHaveBeenCalledWith(
+        '/milk-records',
+        expect.objectContaining({ litres: 3 }),
+        WRITE_CONFIG
+      )
     })
 
     it('sets error status on 409 conflict', async () => {
@@ -408,7 +418,11 @@ describe('useMilkRecordsStore', () => {
       await vi.runAllTimersAsync()
 
       expect(api.post).toHaveBeenCalledTimes(1)
-      expect(api.put).toHaveBeenCalledWith('/milk-records/server-rec', { sample_number: 'B7' })
+      expect(api.put).toHaveBeenCalledWith(
+        '/milk-records/server-rec',
+        { sample_number: 'B7' },
+        WRITE_CONFIG
+      )
       expect(store.getStatus('cow-1')).toBe('saved')
     })
 
@@ -507,7 +521,8 @@ describe('useMilkRecordsStore', () => {
           animal_id: 'cow-1',
           session: 'morning',
           recording_date: '2026-02-22',
-        })
+        }),
+        WRITE_CONFIG
       )
 
       // Debounce timer should have been cleared — no additional calls
@@ -554,7 +569,8 @@ describe('useMilkRecordsStore', () => {
       expect(api.post).toHaveBeenCalledTimes(1)
       expect(api.post).toHaveBeenCalledWith(
         '/milk-records',
-        expect.objectContaining({ litres: 12, sample_number: 'A-1' })
+        expect.objectContaining({ litres: 12, sample_number: 'A-1' }),
+        WRITE_CONFIG
       )
       expect(api.put).not.toHaveBeenCalled()
     })
@@ -573,7 +589,8 @@ describe('useMilkRecordsStore', () => {
       expect(api.post).toHaveBeenCalledTimes(1)
       expect(api.post).toHaveBeenCalledWith(
         '/milk-records',
-        expect.objectContaining({ litres: 9, sample_number: 'B7' })
+        expect.objectContaining({ litres: 9, sample_number: 'B7' }),
+        WRITE_CONFIG
       )
     })
 
@@ -587,7 +604,11 @@ describe('useMilkRecordsStore', () => {
       expect(store.getRecord('cow-1').sample_number).toBe('X-9B')
       await vi.runAllTimersAsync()
 
-      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: 'X-9B' })
+      expect(api.put).toHaveBeenCalledWith(
+        '/milk-records/rec-1',
+        { sample_number: 'X-9B' },
+        WRITE_CONFIG
+      )
     })
 
     it('sample alone on a new record → kept on screen, no write', async () => {
@@ -614,7 +635,11 @@ describe('useMilkRecordsStore', () => {
       store.autoSave('cow-1', { sampleNumber: 'C3' }, ctx)
       await vi.runAllTimersAsync()
 
-      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: 'C3' })
+      expect(api.put).toHaveBeenCalledWith(
+        '/milk-records/rec-1',
+        { sample_number: 'C3' },
+        WRITE_CONFIG
+      )
       expect(store.getRecord('cow-1').sample_number).toBe('C3')
     })
 
@@ -627,7 +652,11 @@ describe('useMilkRecordsStore', () => {
       store.autoSave('cow-1', { sampleNumber: '   ' }, ctx)
       await vi.runAllTimersAsync()
 
-      expect(api.put).toHaveBeenCalledWith('/milk-records/rec-1', { sample_number: null })
+      expect(api.put).toHaveBeenCalledWith(
+        '/milk-records/rec-1',
+        { sample_number: null },
+        WRITE_CONFIG
+      )
     })
 
     it('litres and sample edited together on an existing record → one patch with both', async () => {
@@ -643,7 +672,8 @@ describe('useMilkRecordsStore', () => {
       expect(api.put).toHaveBeenCalledTimes(1)
       expect(api.put).toHaveBeenCalledWith(
         '/milk-records/rec-1',
-        expect.objectContaining({ litres: 14, sample_number: 'D4' })
+        expect.objectContaining({ litres: 14, sample_number: 'D4' }),
+        WRITE_CONFIG
       )
     })
 
@@ -659,7 +689,8 @@ describe('useMilkRecordsStore', () => {
 
       expect(api.post).toHaveBeenCalledWith(
         '/milk-records',
-        expect.objectContaining({ litres: 8, sample_number: 'E5', session: 'morning' })
+        expect.objectContaining({ litres: 8, sample_number: 'E5', session: 'morning' }),
+        WRITE_CONFIG
       )
     })
 
@@ -687,7 +718,8 @@ describe('useMilkRecordsStore', () => {
       expect(api.put).toHaveBeenCalledTimes(1)
       expect(api.put).toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ litres: 12.5, sample_number: 'A7' })
+        expect.objectContaining({ litres: 12.5, sample_number: 'A7' }),
+        WRITE_CONFIG
       )
     })
 
@@ -747,7 +779,7 @@ describe('useMilkRecordsStore', () => {
 
       await store.removeRecord('cow-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1')
+      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1', WRITE_CONFIG)
       expect(db.milkRecords.delete).toHaveBeenCalledWith('rec-1')
       expect(store.getRecord('cow-1')).toBeNull()
       expect(store.getStatus('cow-1')).toBe('removed')
@@ -808,7 +840,7 @@ describe('useMilkRecordsStore', () => {
       await removing
 
       expect(order).toEqual(['create', 'delete'])
-      expect(api.delete).toHaveBeenCalledWith(`/milk-records/${id}`)
+      expect(api.delete).toHaveBeenCalledWith(`/milk-records/${id}`, WRITE_CONFIG)
       expect(store.getRecord('cow-1')).toBeNull()
     })
 
@@ -885,7 +917,7 @@ describe('useMilkRecordsStore', () => {
 
       await store.deleteById({ id: 'rec-1', animal_id: 'cow-1' })
 
-      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1')
+      expect(api.delete).toHaveBeenCalledWith('/milk-records/rec-1', WRITE_CONFIG)
       expect(db.milkRecords.delete).toHaveBeenCalledWith('rec-1')
       expect(store.getRecord('cow-1')).toBeNull()
     })

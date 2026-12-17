@@ -3,6 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import BreedTypeManagement from '../views/admin/BreedTypeManagement.vue'
 import type { MockedApi } from './helpers/mockedApi'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const mockRouter = { push: vi.fn(), back: vi.fn() }
 vi.mock('vue-router', () => ({
   useRouter: () => mockRouter,
@@ -185,7 +188,7 @@ describe('BreedTypeManagement', () => {
     expect(api.post).toHaveBeenCalledWith(
       '/breed-types',
       expect.objectContaining({ name: 'Nguni' }),
-      { timeout: 8000 }
+      WRITE_CONFIG
     )
   })
 

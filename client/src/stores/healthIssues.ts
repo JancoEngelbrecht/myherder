@@ -61,7 +61,7 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
       action: 'create',
       id: payload.id,
       data: payload,
-      request: async () => (await api.post('/health-issues', payload)).data,
+      request: async (config) => (await api.post('/health-issues', payload, config)).data,
     })
     const issue = queued
       ? { ...payload, status: payload.status || 'open', created_at: now, updated_at: now }
@@ -79,7 +79,8 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
       id,
       data: { status },
       baseUpdatedAt: existing?.updated_at ?? null,
-      request: async () => (await api.patch(`/health-issues/${id}/status`, { status })).data,
+      request: async (config) =>
+        (await api.patch(`/health-issues/${id}/status`, { status }, config)).data,
     })
     // Offline with no cached copy: keep the change queued, but don't store a
     // half row ({ id, status }) that lists would render as an empty issue
@@ -102,7 +103,7 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
         action: 'delete',
         id,
         data: { id },
-        request: () => api.delete(`/health-issues/${id}`),
+        request: (config) => api.delete(`/health-issues/${id}`, config),
       })
       await db.healthIssues.delete(id)
     } catch (err) {

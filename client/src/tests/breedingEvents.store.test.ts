@@ -7,6 +7,9 @@ import { useAnimalsStore } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
 import { useAuthStore } from '../stores/auth'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -507,7 +510,7 @@ describe('useBreedingEventsStore', () => {
         event_date: '2026-02-01',
       })
 
-      expect(api.post).toHaveBeenCalledWith('/breeding-events', expect.any(Object))
+      expect(api.post).toHaveBeenCalledWith('/breeding-events', expect.any(Object), WRITE_CONFIG)
       expect(result).toEqual(serverEvent)
       expect(store.events[0]).toEqual(serverEvent)
     })
@@ -771,7 +774,11 @@ describe('useBreedingEventsStore', () => {
       store.events = [EVENT_FIXTURE]
       const result = await store.updateEvent('ev-1', { notes: 'updated' })
 
-      expect(api.patch).toHaveBeenCalledWith('/breeding-events/ev-1', { notes: 'updated' })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/breeding-events/ev-1',
+        { notes: 'updated' },
+        WRITE_CONFIG
+      )
       expect(result.notes).toBe('updated')
       expect(store.events[0].notes).toBe('updated')
     })
@@ -794,9 +801,13 @@ describe('useBreedingEventsStore', () => {
       store.events = [EVENT_FIXTURE]
       const result = await store.dismissEvent('ev-1', 'Already handled')
 
-      expect(api.patch).toHaveBeenCalledWith('/breeding-events/ev-1/dismiss', {
-        reason: 'Already handled',
-      })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/breeding-events/ev-1/dismiss',
+        {
+          reason: 'Already handled',
+        },
+        WRITE_CONFIG
+      )
       expect(result.dismissed_at).toBeDefined()
     })
   })
@@ -811,7 +822,7 @@ describe('useBreedingEventsStore', () => {
       store.events = [EVENT_FIXTURE, { ...EVENT_FIXTURE, id: 'ev-2' }]
       await store.deleteEvent('ev-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/breeding-events/ev-1')
+      expect(api.delete).toHaveBeenCalledWith('/breeding-events/ev-1', WRITE_CONFIG)
       expect(store.events).toHaveLength(1)
       expect(store.events[0].id).toBe('ev-2')
     })

@@ -229,7 +229,7 @@ export const useAnimalsStore = defineStore('animals', () => {
       action: 'create',
       id: payload.id,
       data: payload,
-      request: async () => (await api.post('/animals', payload)).data,
+      request: async (config) => (await api.post('/animals', payload, config)).data,
     })
     const animal = queued ? { ...payload, created_at: now, updated_at: now } : result
     await db.animals.put(animal)
@@ -247,7 +247,7 @@ export const useAnimalsStore = defineStore('animals', () => {
       data: patch,
       // Cached server version — the server reports a clash if it changed since
       baseUpdatedAt: existing?.updated_at ?? null,
-      request: async () => (await api.put(`/animals/${id}`, patch)).data,
+      request: async (config) => (await api.put(`/animals/${id}`, patch, config)).data,
     })
     // Offline: local copy keeps the server updated_at (still the clash base)
     const animal = queued ? { ...existing, ...patch, id } : result
@@ -266,7 +266,7 @@ export const useAnimalsStore = defineStore('animals', () => {
         action: 'delete',
         id,
         data: { id },
-        request: () => api.delete(`/animals/${id}`),
+        request: (config) => api.delete(`/animals/${id}`, config),
       })
       await db.animals.delete(id)
     } catch (err) {

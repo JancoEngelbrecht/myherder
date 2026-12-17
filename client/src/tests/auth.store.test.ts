@@ -5,7 +5,7 @@ import _api from '../services/api'
 import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
 import { releasePhone } from '../services/pushRelease'
-import { connection } from '../services/syncManager'
+import { connection, getPending, pushChanges } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -13,6 +13,13 @@ vi.mock('../services/api', () => ({
   default: {
     post: vi.fn(),
   },
+}))
+
+// Real connection state; only the queue calls are replaced
+vi.mock('../services/syncManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/syncManager')>()),
+  pushChanges: vi.fn().mockResolvedValue(undefined),
+  getPending: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('../services/pushRelease', () => ({ releasePhone: vi.fn().mockResolvedValue(undefined) }))
@@ -158,6 +165,7 @@ describe('useAuthStore', () => {
     beforeEach(() => {
       api.post.mockReset()
       localStorage.setItem('farm_id', 'farm-1')
+      localStorage.setItem('farm_code', 'FARM')
     })
     afterEach(() => {
       connection.value = 'online'
@@ -186,6 +194,16 @@ describe('useAuthStore', () => {
       expect(api.post).toHaveBeenCalledWith('/auth/login-pin', expect.any(Object), {
         timeout: 8000,
       })
+    })
+
+    it('a different farm code never opens the cached session: asks the server', async () => {
+      connection.value = 'weak'
+      vi.mocked(db.auth.get).mockResolvedValue(cachedSession('sipho'))
+      api.post.mockResolvedValue({ data: { token: 'tok', user: { role: 'worker' } } })
+
+      await useAuthStore().loginPin('sipho', '1234', 'OTHER')
+
+      expect(api.post).toHaveBeenCalledTimes(1)
     })
 
     it('online: the server is asked first, even with a cached session', async () => {
@@ -395,11 +413,42 @@ describe('useAuthStore', () => {
       expect(tokenDuringRelease).toBe('abc')
     })
 
+    it('pushes the queue first when online, never on a weak signal (no waiting on the link)', async () => {
+      vi.mocked(pushChanges).mockClear()
+      const store = useAuthStore()
+      store.token = 'abc'
+      await store.logout()
+      expect(pushChanges).toHaveBeenCalledTimes(1)
+
+      vi.mocked(pushChanges).mockClear()
+      connection.value = 'weak'
+      store.token = 'abc'
+      await store.logout()
+      connection.value = 'online'
+      expect(pushChanges).not.toHaveBeenCalled()
+    })
+
     it('removes token from localStorage', async () => {
       const store = useAuthStore()
       localStorage.setItem('auth_token', 'abc')
       await store.logout()
       expect(localStorage.getItem('auth_token')).toBeNull()
+    })
+  })
+
+  describe('switch farm on a weak signal', () => {
+    it('does not push (it would only wait): the farmer is told what is still waiting', async () => {
+      connection.value = 'weak'
+      vi.mocked(getPending).mockResolvedValue([{ attempts: 0 }] as never)
+      vi.mocked(pushChanges).mockClear()
+
+      await expect(useAuthStore().switchFarm('farm-2')).rejects.toMatchObject({
+        message: 'PENDING_SYNC',
+        pendingCount: 1,
+      })
+      expect(pushChanges).not.toHaveBeenCalled()
+      connection.value = 'online'
+      vi.mocked(getPending).mockResolvedValue([])
     })
   })
 })

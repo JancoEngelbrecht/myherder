@@ -3,6 +3,9 @@ import { useHealthIssuesStore } from '../stores/healthIssues'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -205,7 +208,7 @@ describe('useHealthIssuesStore', () => {
         observed_at: '2026-01-01T00:00:00Z',
       })
 
-      expect(api.post).toHaveBeenCalledWith('/health-issues', expect.any(Object))
+      expect(api.post).toHaveBeenCalledWith('/health-issues', expect.any(Object), WRITE_CONFIG)
       expect(store.issues[0]).toEqual(created)
       expect(result).toEqual(created)
     })
@@ -223,9 +226,13 @@ describe('useHealthIssuesStore', () => {
 
       const result = await store.updateStatus('issue-1', 'resolved')
 
-      expect(api.patch).toHaveBeenCalledWith('/health-issues/issue-1/status', {
-        status: 'resolved',
-      })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/health-issues/issue-1/status',
+        {
+          status: 'resolved',
+        },
+        WRITE_CONFIG
+      )
       expect(store.issues[0].status).toBe('resolved')
       expect(result).toEqual(updated)
     })
@@ -242,7 +249,7 @@ describe('useHealthIssuesStore', () => {
 
       await store.remove('issue-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/health-issues/issue-1')
+      expect(api.delete).toHaveBeenCalledWith('/health-issues/issue-1', WRITE_CONFIG)
       expect(store.issues).toHaveLength(1)
       expect(store.issues[0].id).toBe('issue-2')
     })

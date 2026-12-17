@@ -247,7 +247,8 @@ const exporting = ref(false)
 async function exportData() {
   exporting.value = true
   try {
-    const { data } = await api.get('/export')
+    // A big export may take longer than the timeout: that is not a weak signal
+    const { data } = await api.get('/export', { noConnectionCheck: true })
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

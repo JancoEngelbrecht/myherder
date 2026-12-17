@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { queueDeletes, writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
-import { hasPending, isOfflineError } from '../services/syncManager'
+import { WRITE_TIMEOUT_MS, connection, hasPending, isOfflineError } from '../services/syncManager'
 import { splitCost } from '../utils/splitCost'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
@@ -173,7 +173,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
       action: 'create',
       id: payload.id,
       data: payload,
-      request: async () => (await api.post('/treatments', payload)).data,
+      request: async (config) => (await api.post('/treatments', payload, config)).data,
     })
     const treatment = queued ? await buildLocalTreatment(payload) : result
     await db.treatments.put(treatment)
@@ -218,18 +218,22 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     const { result, queued, maybeOnServer } = await writeThroughCreateBatch({
       entityType: 'treatments',
       creates,
-      request: async () =>
+      request: async (config) =>
         (
-          await api.post('/treatments/batch', {
-            batch_id: batchId,
-            treatments: creates.map((c) => ({ id: c.id, animal_id: c.data.animal_id })),
-            medications,
-            total_cost: data.total_cost,
-            treatment_date: data.treatment_date,
-            is_vet_visit: data.is_vet_visit ?? false,
-            vet_name: data.vet_name || null,
-            notes: data.notes || null,
-          })
+          await api.post(
+            '/treatments/batch',
+            {
+              batch_id: batchId,
+              treatments: creates.map((c) => ({ id: c.id, animal_id: c.data.animal_id })),
+              medications,
+              total_cost: data.total_cost,
+              treatment_date: data.treatment_date,
+              is_vet_visit: data.is_vet_visit ?? false,
+              vet_name: data.vet_name || null,
+              notes: data.notes || null,
+            },
+            config
+          )
         ).data,
     })
     // A save that timed out may still have reached the server: remembered on the
@@ -272,9 +276,11 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     treatments.value = treatments.value.filter((t) => t.batch_id !== batchId)
     try {
       let serverUnreachable = false
-      if (serverIds.length) {
+      // Not online (weak signal or offline): don't wait on the link, queue the delete
+      if (serverIds.length && connection.value !== 'online') serverUnreachable = true
+      else if (serverIds.length) {
         try {
-          await api.delete(`/treatments/batch/${batchId}`)
+          await api.delete(`/treatments/batch/${batchId}`, { timeout: WRITE_TIMEOUT_MS })
         } catch (err: any) {
           if (isOfflineError(err)) serverUnreachable = true
           // 404: none of it is on the server (it never arrived) — nothing to delete there
@@ -282,8 +288,9 @@ export const useTreatmentsStore = defineStore('treatments', () => {
         }
       }
 
-      // Unsent rows: a delete of a record with a queued create drops both from the queue
-      await queueDeletes('treatments', [...unsent])
+      // Unsent rows: a delete of a record with a queued create drops both from the queue.
+      // Rows the server may have (a timed-out save) are covered by the batch delete.
+      await queueDeletes('treatments', [...unsent], { serverHandled: true })
       // Offline: ONE queued delete naming the batch id. The server undoes the whole
       // batch (rows it has now, and a tombstone so rows still on their way are refused);
       // if none of it arrived, the delete is applied as a no-op.
@@ -337,7 +344,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
         action: 'delete',
         id,
         data: { id },
-        request: () => api.delete(`/treatments/${id}`),
+        request: (config) => api.delete(`/treatments/${id}`, config),
       })
       await db.treatments.delete(id)
     } catch (err) {

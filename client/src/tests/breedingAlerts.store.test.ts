@@ -21,6 +21,9 @@ import { useBreedingAlertsStore } from '../stores/breedingAlerts'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { muteId } from '../config/alertMutes'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const mockedWrite = writeThrough as unknown as ReturnType<typeof vi.fn>
 const mockedApi = api as unknown as { post: any; delete: any; get: any }
 
@@ -32,7 +35,7 @@ beforeEach(async () => {
   await db.breedingAlertMutes.clear()
   // Online: run the request, as the real writeThrough does
   mockedWrite.mockImplementation(async ({ request }: any) => ({
-    result: await request(),
+    result: await request({ timeout: 8000, signal: new AbortController().signal }),
     queued: false,
   }))
 })
@@ -56,11 +59,15 @@ describe('mute / unmute', () => {
     expect(mockedWrite).toHaveBeenCalledWith(
       expect.objectContaining({ entityType: 'breedingAlertMutes', action: 'create', id })
     )
-    expect(mockedApi.post).toHaveBeenCalledWith('/breeding-alerts/mutes', {
-      id,
-      animal_id: ANIMAL,
-      event_type: 'heat',
-    })
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      '/breeding-alerts/mutes',
+      {
+        id,
+        animal_id: ANIMAL,
+        event_type: 'heat',
+      },
+      WRITE_CONFIG
+    )
     expect(store.isMuted(ANIMAL, 'heat')).toBe(true)
     expect(store.isMuted(ANIMAL, 'calving')).toBe(false)
     expect((await db.breedingAlertMutes.get(id)).updated_at).toBe('server-time')
@@ -97,7 +104,8 @@ describe('mute / unmute', () => {
     await store.mute(ANIMAL, 'heat')
     await store.unmute(ANIMAL, 'heat')
     expect(mockedApi.delete).toHaveBeenCalledWith(
-      `/breeding-alerts/mutes/${muteId(ANIMAL, 'heat')}`
+      `/breeding-alerts/mutes/${muteId(ANIMAL, 'heat')}`,
+      WRITE_CONFIG
     )
     expect(store.isMuted(ANIMAL, 'heat')).toBe(false)
     expect(await db.breedingAlertMutes.count()).toBe(0)

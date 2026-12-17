@@ -14,7 +14,34 @@ import api from './api'
  *   offline — the device has no network (navigator.onLine false)
  */
 type Connection = 'online' | 'weak' | 'offline'
-const connection = ref<Connection>(navigator.onLine === false ? 'offline' : 'online')
+
+/** After a failed request the connection counts as weak at least this long. */
+const WEAK_HOLD_MS = 120_000
+/** A health probe slower than this counts as no answer. */
+const PROBE_TIMEOUT_MS = 4000
+/** Push and pull carry a lot on a slow link: their own, longer timeout. */
+const SYNC_TIMEOUT_MS = 60_000
+/** A save that has no answer by then is kept on the phone (sync queue) instead. */
+const WRITE_TIMEOUT_MS = 8000
+const POLL_INTERVAL_MS = 30_000
+
+/** localStorage: when the connection last went weak, so a reload keeps the hold. */
+const WEAK_SINCE_KEY = 'weak_since'
+
+/** A weak spell from before a reload that is still within its hold, else 0. */
+function restoredWeakSince(): number {
+  try {
+    const at = Number(localStorage.getItem(WEAK_SINCE_KEY))
+    return at && Date.now() - at < WEAK_HOLD_MS ? at : 0
+  } catch {
+    return 0
+  }
+}
+
+let weakSince = restoredWeakSince()
+const connection = ref<Connection>(
+  navigator.onLine === false ? 'offline' : weakSince ? 'weak' : 'online'
+)
 /** Read-only for callers: only this module decides the connection state. */
 const isOnline = computed(() => connection.value === 'online')
 const pendingCount = ref(0)
@@ -52,7 +79,10 @@ const plain = (value: unknown) => (value == null ? value : JSON.parse(JSON.strin
  *   create + update → create (merged data)   update + update → merged patch
  *   create + delete → nothing (never reached the server)
  *   update + delete → delete
- * Entries already being pushed (pushingSince) are never merged into.
+ * Entries already being pushed (pushingSince) are never merged into, and neither
+ * are entries the server may already hold (`sent`: their request got no answer). A
+ * later edit of such a record is queued as its own change, sent after it, and a
+ * delete is always sent: dropping it would leave the record on the server.
  *
  * `data` for an update is a patch (only changed fields); `baseUpdatedAt` is the
  * server updated_at this edit was based on — the server reports a clash if the
@@ -66,13 +96,18 @@ async function currentUser(): Promise<{ id: string; full_name?: string } | null>
 /** Entries without a user (queued before Phase 19.5) are sent by whoever is logged in. */
 const isOwnEntry = (entry, userId) => !entry.userId || entry.userId === userId
 
-async function enqueue(
-  entityType,
-  action,
-  id,
-  data,
-  options: { baseUpdatedAt?: string | null } = {}
-) {
+interface QueueOptions {
+  baseUpdatedAt?: string | null
+  /** The REST request for this change was sent and got no answer: the server may have it. */
+  sent?: boolean
+  /**
+   * delete only: the server copy is taken care of elsewhere (e.g. a batch delete), so
+   * this record's queued changes are dropped even if the server may have them.
+   */
+  dropSent?: boolean
+}
+
+async function enqueue(entityType, action, id, data, options: QueueOptions = {}) {
   const user = await currentUser()
   await db.transaction('rw', db.syncQueue, () =>
     queueOne(user, entityType, action, id, data, options)
@@ -89,13 +124,14 @@ async function enqueue(
 async function enqueueMany(
   entityType,
   action,
-  items: Array<{ id: string; data: Record<string, unknown>; baseUpdatedAt?: string | null }>
+  items: Array<{ id: string; data: Record<string, unknown>; baseUpdatedAt?: string | null }>,
+  options: { sent?: boolean; dropSent?: boolean } = {}
 ) {
   if (!items.length) return
   const user = await currentUser()
   await db.transaction('rw', db.syncQueue, async () => {
     for (const item of items) {
-      await queueOne(user, entityType, action, item.id, item.data, item)
+      await queueOne(user, entityType, action, item.id, item.data, { ...item, ...options })
     }
   })
   await fillLabels(entityType, items)
@@ -173,17 +209,11 @@ async function fillLabels(
 }
 
 /** Queue one change inside the caller's syncQueue transaction (see enqueue). */
-async function queueOne(
-  user,
-  entityType,
-  action,
-  id,
-  data,
-  options: { baseUpdatedAt?: string | null } = {}
-) {
+async function queueOne(user, entityType, action, id, data, options: QueueOptions = {}) {
   const payload = plain(data) || {}
+  // Only changes the server has surely not seen may be merged or dropped
   const open = (await db.syncQueue.where({ entityType, id }).toArray()).filter(
-    (e) => !isInFlight(e)
+    (e) => !isInFlight(e) && (!e.sent || (action === 'delete' && options.dropSent))
   )
   const pendingCreate = open.find((e) => e.action === 'create')
   const pendingUpdate = open.find((e) => e.action === 'update')
@@ -220,6 +250,7 @@ async function queueOne(
     attempts: 0,
     lastError: null,
     label: null,
+    ...(options.sent ? { sent: true } : {}),
   })
 }
 
@@ -379,21 +410,44 @@ function isBatchFault(err) {
   return status === undefined || (status >= 400 && status < 500 && status !== 401 && status !== 429)
 }
 
+const PUSH_LIMIT = 100 // server limit per push
+const MAX_PUSH_ROUNDS = 20
+
+/**
+ * Send the queue. A push carries one change per record and keeps the queue's order:
+ * it stops before the second change of a record, which goes in the next round,
+ * after the server answered the first one (rebasePending moves its base to the
+ * version the server saved). So a change that was already on the server never
+ * makes its follow-up look like a clash, and nothing overtakes a change it depends
+ * on (a retyped milking's create never reaches the server before the delete of
+ * the one it replaces).
+ */
 async function pushChanges() {
+  const tried = new Set<number>()
+  for (let round = 0; round < MAX_PUSH_ROUNDS; round++) {
+    const { more } = await pushRound(tried)
+    if (!more) return
+  }
+}
+
+/** One push. `more`: it stopped early and got an answer, so another round may go now. */
+async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
   // Snapshot + mark in one transaction so enqueue() never merges into an entry
   // whose data is already on its way to the server.
   const me = (await currentUser())?.id
-  const batch = await db.transaction('rw', db.syncQueue, async () => {
-    const entries = (await db.syncQueue.orderBy('createdAt').toArray())
-      // Skip entries another push (e.g. the service worker) is sending right now,
-      // and other workers' entries (sent when they log in again)
-      .filter((e) => e.attempts < MAX_ATTEMPTS && !isInFlight(e) && isOwnEntry(e, me))
-      .slice(0, 100) // server limit per push
+  const { batch, cut } = await db.transaction('rw', db.syncQueue, async () => {
+    const eligible = (await db.syncQueue.orderBy('createdAt').toArray())
+      // Failed entries wait for the farmer; other workers' entries are sent when
+      // they log in again
+      .filter((e) => e.attempts < MAX_ATTEMPTS && isOwnEntry(e, me))
+    const picked = inOrderBatch(eligible, tried)
     const stamp = new Date().toISOString()
-    for (const e of entries) await db.syncQueue.update(e.autoId, { pushingSince: stamp })
-    return entries
+    for (const e of picked.batch) await db.syncQueue.update(e.autoId, { pushingSince: stamp })
+    return picked
   })
-  if (!batch.length) return
+  if (!batch.length) return { more: false }
+  for (const e of batch) tried.add(e.autoId)
+  let answered = false
 
   try {
     const deviceId = await ensureDeviceId()
@@ -416,8 +470,14 @@ async function pushChanges() {
       const result = response.results?.[i]
       if (result) await applyResult(batch[i], result)
     }
+    answered = true
   } catch (err) {
     if (isOfflineError(err)) {
+      // No answer: the server may have applied them. Later edits must not fold in.
+      await db.syncQueue
+        .where('autoId')
+        .anyOf(batch.map((e) => e.autoId))
+        .modify({ sent: true })
       noteUnreachable()
     } else if (!isBatchFault(err)) {
       // Not about these entries (expired login, rate limit, server down):
@@ -435,16 +495,52 @@ async function pushChanges() {
     await clearInFlight(batch.map((e) => e.autoId))
     await refreshPendingCount()
   }
+  return { more: answered && cut }
 }
 
 /** Clear in-flight marks: of the given entries, or (no ids) every abandoned one. */
 async function clearInFlight(autoIds?: number[]) {
-  const query = autoIds
-    ? db.syncQueue.where('autoId').anyOf(autoIds)
-    : db.syncQueue.filter((e) => !!e.pushingSince && !isInFlight(e))
-  await query.modify((entry) => {
-    delete entry.pushingSince
-  })
+  if (autoIds) {
+    await db.syncQueue
+      .where('autoId')
+      .anyOf(autoIds)
+      .modify((entry) => {
+        delete entry.pushingSince
+      })
+    return
+  }
+  // A push abandoned mid-way (app closed) may have reached the server
+  await db.syncQueue
+    .filter((e) => !!e.pushingSince && !isInFlight(e))
+    .modify((entry) => {
+      delete entry.pushingSince
+      entry.sent = true
+    })
+}
+
+/**
+ * The next push, in queue order: stops at the second change of a record, at an
+ * entry this sync already sent (it was refused: the farmer sees it, the rest goes
+ * next sync), or at the server limit. `cut`: entries were left for another round.
+ * An entry another push (the service worker) is sending is skipped, and so are the
+ * later changes of its record.
+ */
+function inOrderBatch(entries, tried: Set<number>) {
+  const seen = new Set<string>()
+  const batch = []
+  for (const entry of entries) {
+    const key = `${entry.entityType}:${entry.id}`
+    if (isInFlight(entry)) {
+      seen.add(key)
+      continue
+    }
+    if (seen.has(key) || tried.has(entry.autoId) || batch.length === PUSH_LIMIT) {
+      return { batch, cut: true }
+    }
+    seen.add(key)
+    batch.push(entry)
+  }
+  return { batch, cut: false }
 }
 
 const PULL_TABLES = [
@@ -701,7 +797,10 @@ async function sync() {
   isSyncing.value = true
 
   try {
+    const misses = unreachableCount
     await pushChanges()
+    // The push got no answer: a pull on the same link would only wait another minute
+    if (unreachableCount !== misses) return
     await pullChanges()
     markOnline()
     lastPullMs = Date.now()
@@ -720,19 +819,12 @@ async function sync() {
 
 // ── Connectivity ────────────────────────────────────────────────
 
-/** After a failed request the connection counts as weak at least this long. */
-const WEAK_HOLD_MS = 120_000
-/** A health probe slower than this counts as no answer. */
-const PROBE_TIMEOUT_MS = 4000
-/** Push and pull carry a lot on a slow link: their own, longer timeout. */
-const SYNC_TIMEOUT_MS = 60_000
-/** A save that has no answer by then is kept on the phone (sync queue) instead. */
-const WRITE_TIMEOUT_MS = 8000
-const POLL_INTERVAL_MS = 30_000
-
-let weakSince = 0
 let holdTimer: ReturnType<typeof setTimeout> | null = null
 let probing = false
+/** Requests without an answer so far (sync compares it around a push). */
+let unreachableCount = 0
+/** Between init() and destroyListeners(): only then may timers probe or sync. */
+let listening = false
 
 function clearHoldTimer() {
   if (holdTimer) {
@@ -747,6 +839,7 @@ function clearHoldTimer() {
  * so a dropping signal is not retried on every poll.
  */
 function noteUnreachable() {
+  unreachableCount++
   if (navigator.onLine === false) {
     connection.value = 'offline'
     clearHoldTimer()
@@ -754,17 +847,33 @@ function noteUnreachable() {
   }
   connection.value = 'weak'
   weakSince = Date.now()
+  try {
+    localStorage.setItem(WEAK_SINCE_KEY, String(weakSince))
+  } catch {
+    // storage full or blocked: the hold just doesn't survive a reload
+  }
+  scheduleRecheck(WEAK_HOLD_MS)
+}
+
+/** Check again the moment the hold ends, not up to a poll later. */
+function scheduleRecheck(delayMs: number) {
   clearHoldTimer()
-  // Check again the moment the hold ends, not up to a poll later
+  // After logout nothing may probe or sync (no user, the farm DB is closed)
+  if (!listening) return
   holdTimer = setTimeout(() => {
     holdTimer = null
     checkConnection()
-  }, WEAK_HOLD_MS)
+  }, delayMs)
 }
 
 function markOnline() {
   connection.value = 'online'
   clearHoldTimer()
+  try {
+    localStorage.removeItem(WEAK_SINCE_KEY)
+  } catch {
+    // nothing kept
+  }
 }
 
 async function probe(): Promise<boolean> {
@@ -782,7 +891,7 @@ async function probe(): Promise<boolean> {
  * hold runs nothing is tried.
  */
 async function checkConnection() {
-  if (connection.value === 'online' || probing) return
+  if (!listening || connection.value === 'online' || probing) return
   if (connection.value === 'weak' && Date.now() - weakSince < WEAK_HOLD_MS) return
   probing = true
   let ok = false
@@ -791,6 +900,7 @@ async function checkConnection() {
   } finally {
     probing = false
   }
+  if (!listening) return // logged out while probing
   if (!ok) {
     noteUnreachable()
     return
@@ -858,6 +968,13 @@ function handleSwMessage(event) {
   if (event.data?.type === 'RUN_SYNC') autoSync()
 }
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Slow by nature (reports, exports): a timeout says nothing about the signal. */
+    noConnectionCheck?: boolean
+  }
+}
+
 // Every request without an answer (any screen, any store) marks the connection
 // weak, so the next save is kept on the phone at once instead of waiting too.
 let interceptorId: number | null = null
@@ -866,12 +983,19 @@ function watchRequests() {
   if (interceptorId !== null || !api.interceptors) return
   interceptorId = api.interceptors.response.use(undefined, (err) => {
     // A request the app cancelled itself says nothing about the signal
-    if (!axios.isCancel(err) && isOfflineError(err)) noteUnreachable()
+    const optedOut = (err as { config?: { noConnectionCheck?: boolean } })?.config
+      ?.noConnectionCheck
+    if (!axios.isCancel(err) && !optedOut && isOfflineError(err)) noteUnreachable()
     return Promise.reject(err)
   })
 }
 
 function initListeners() {
+  listening = true
+  // A weak spell from before a reload: recheck when its hold ends
+  if (connection.value === 'weak') {
+    scheduleRecheck(Math.max(0, WEAK_HOLD_MS - (Date.now() - weakSince)))
+  }
   navigator.serviceWorker?.addEventListener('message', handleSwMessage)
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
@@ -881,6 +1005,7 @@ function initListeners() {
 }
 
 function destroyListeners() {
+  listening = false
   navigator.serviceWorker?.removeEventListener('message', handleSwMessage)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
@@ -909,7 +1034,12 @@ async function initialSync(forceFull = false) {
 
   try {
     initialSyncProgress.value = 'pushing'
+    const misses = unreachableCount
     await pushChanges()
+    if (unreachableCount !== misses) {
+      initialSyncProgress.value = null
+      return
+    }
 
     initialSyncProgress.value = 'pulling'
     await pullChanges(forceFull)

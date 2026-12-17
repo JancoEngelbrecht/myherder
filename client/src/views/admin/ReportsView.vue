@@ -113,6 +113,8 @@ async function generate() {
     const res = await api.get(`/reports/${report.slug}`, {
       params: { from: dateFrom.value, to: dateTo.value, format: format.value },
       responseType: 'blob',
+      // A big report may take longer than the timeout: that is not a weak signal
+      noConnectionCheck: true,
     })
 
     const ext = format.value === 'xlsx' ? 'xlsx' : 'pdf'

@@ -126,10 +126,20 @@ Reproduced on the production build with a headless browser (script below):
 **Notes (built 2026-12-17):**
 
 - The check builds a fresh migrated + seeded database instead of copying `dev.sqlite3` (the dev DB had drifted: `breeding_alert_mutes` missing although migration 044 is recorded, so every full pull answered 500). `WEAK_SIGNAL_DB=<file>` still tests a migrated copy of a given database. It picks a free port (a leftover dev server held 3099) and runs the server as one process.
-- The 8 s write limit is enforced inside `writeThrough*` (the request is given up even when the store's `request` callback ignores the `{ timeout }` it is passed). Only `offlineCrud` forwards the config to axios; the store callbacks (animals, milk, treatments, health, breeding) still let axios run to 15 s in the background. Forward `config` there when 26.2/26.3 touch those stores (`breedingEvents.ts` dismiss calls wait for Phase 25).
+- The 8 s write limit is enforced inside `writeThrough*` (the request is given up even when the store's `request` callback ignores the `{ timeout }` it is passed). Every store callback forwards the `{ timeout, signal }` config to axios (review fix), so a request past 8 s is cancelled, not left running.
 - Every request without an answer marks the connection weak (response interceptor registered by `syncManager.init`), so screens still reading server-first (until 26.2/26.3) also flip it.
 - Weak-signal check, before → after: first save after the signal drops 15.2 s → 8.0 s; every later save 15.2 s → 0.36 s; header showed "Syncing..." → "Weak signal (1 on this phone)"; queue reached the server 7 s → 118 s after the signal came back (by design: 2 min weak hold, then two probes).
-- Offline login still doesn't check the password/PIN (as before); it is now limited to the user who owns the saved session.
+- Offline login still doesn't check the password/PIN (as before); it is now limited to the user who owns the saved session, on the same farm code.
+
+**Review fixes (2026-12-17, Opus auditor: NEEDS FIXES → fixed):**
+
+- A save given up at 8 s may still reach the server. Such queue entries are marked `sent`; a later edit or delete of that record queues after them (never folded or dropped), and a push keeps queue order with one change per record (it stops before a record's second change; the next round goes right after the answer, rebased on the version the server saved). The browser check caught the first version of this fix letting a retyped milking's new create overtake the delete of the late one (server ended with none). Before: clearing and retyping a late-landing milking lost the correction (server kept the first value, a DUPLICATE clash showed).
+- A push with no answer skips the pull (no 2 more minutes of "Syncing…"); a flapping link goes back to weak after one failed sync.
+- Logout, exit farm and switch farm don't push when not online (they waited up to 60 s).
+- Slow reports and exports (`noConnectionCheck: true`) never mark the link weak.
+- The weak hold survives a reload (`localStorage.weak_since`); no hold timer, probe or sync runs after logout.
+- Offline login also checks the farm code.
+- `npm run test:weak-signal` now runs six scenarios (main, offline, reload, syncnow, late, flapping), lets held requests die instead of answering them (so only the queue can deliver), cleans up on failure, and checks the server ends with exactly one milking per cow with the litres typed last.
 
 **Verify (observable):** `npm run test:weak-signal` with `/api` hanging: a milk save shows saved-on-phone in < 1 s; the header shows weak signal; after `/api` is released, the queue empties within 2.5 min. Plus `cd client && npm run test:run && npm run typecheck`, `npm run lint`.
 

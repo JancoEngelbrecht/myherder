@@ -190,6 +190,51 @@ describe('syncManager — queue operations', () => {
 
       expect(await db.syncQueue.count()).toBe(2)
     })
+
+    // A change sent without an answer may already be on the server: later
+    // changes go after it as their own entries, never folded or dropped
+    it('an edit after a sent create is queued after it, not folded in', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 }, { sent: true })
+      await enqueue('milkRecords', 'update', 'm-1', { litres: 14 })
+
+      const entries = await db.syncQueue.orderBy('autoId').toArray()
+      expect(entries).toHaveLength(2)
+      expect(entries[0]).toMatchObject({ action: 'create', data: { litres: 12 }, sent: true })
+      expect(entries[1]).toMatchObject({ action: 'update', data: { litres: 14 } })
+      expect(entries[1].sent).toBeUndefined()
+    })
+
+    it('a delete after a sent create keeps the create: the server may hold it', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 }, { sent: true })
+      await enqueue('milkRecords', 'delete', 'm-1', { id: 'm-1' })
+
+      const entries = await db.syncQueue.orderBy('autoId').toArray()
+      expect(entries.map((e) => e.action)).toEqual(['create', 'delete'])
+    })
+
+    it('dropSent: a delete the server already handled drops sent entries too', async () => {
+      await enqueue('treatments', 'create', 't-1', { id: 't-1' }, { sent: true })
+      await enqueueMany('treatments', 'delete', [{ id: 't-1', data: { id: 't-1' } }], {
+        dropSent: true,
+      })
+
+      expect(await db.syncQueue.count()).toBe(0)
+    })
+
+    it('an abandoned push leaves its entries marked as sent', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
+      const [entry] = await db.syncQueue.toArray()
+      await db.syncQueue.update(entry.autoId, {
+        pushingSince: new Date(Date.now() - 10 * 60_000).toISOString(),
+      })
+
+      await init()
+      destroyListeners()
+
+      const [after] = await db.syncQueue.toArray()
+      expect(after.pushingSince).toBeUndefined()
+      expect(after.sent).toBe(true)
+    })
   })
 
   describe('hasPending', () => {
@@ -246,6 +291,96 @@ describe('syncManager — queue operations', () => {
 // ═══════════════════════════════════════════════════════════════
 
 describe('syncManager — pushChanges', () => {
+  it('sends one change per record per push; the next goes on the version the server saved', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 }, { sent: true })
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 14 })
+    api.post.mockResolvedValueOnce({
+      data: {
+        results: [
+          {
+            id: 'm-1',
+            entityType: 'milkRecords',
+            status: 'applied',
+            serverData: { id: 'm-1', litres: 12, updated_at: 'S1' },
+          },
+        ],
+      },
+    })
+    api.post.mockResolvedValueOnce({
+      data: { results: [{ id: 'm-1', entityType: 'milkRecords', status: 'applied' }] },
+    })
+
+    await pushChanges() // two rounds: the update goes after the create's answer
+
+    expect(api.post).toHaveBeenCalledTimes(2)
+    const first = api.post.mock.calls[0][1].changes
+    const second = api.post.mock.calls[1][1].changes
+    expect(first).toHaveLength(1)
+    expect(first[0]).toMatchObject({ action: 'create', data: { litres: 12 } })
+    expect(second).toEqual([expect.objectContaining({ action: 'update', baseUpdatedAt: 'S1' })])
+    expect(await getPendingCount()).toBe(0)
+  })
+
+  it('keeps queue order: a retyped milking never reaches the server before the delete of the old one', async () => {
+    // A late save (sent, may be on the server), cleared (delete), typed again (new id)
+    await enqueue('milkRecords', 'create', 'm-old', { id: 'm-old', litres: 12 }, { sent: true })
+    await enqueue('milkRecords', 'delete', 'm-old', { id: 'm-old' })
+    await enqueue('milkRecords', 'create', 'm-new', { id: 'm-new', litres: 14 })
+    api.post.mockImplementation(async (_url, body) => ({
+      data: {
+        results: body.changes.map((c) => ({
+          id: c.id,
+          entityType: c.entityType,
+          status: 'applied',
+        })),
+      },
+    }))
+
+    await pushChanges()
+
+    const rounds = api.post.mock.calls.map((call) =>
+      call[1].changes.map((c) => `${c.action}:${c.id}`)
+    )
+    expect(rounds).toEqual([['create:m-old'], ['delete:m-old', 'create:m-new']])
+    expect(await getPendingCount()).toBe(0)
+  })
+
+  it('stops after a push without an answer: no second round', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1' }, { sent: true })
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 3 })
+    api.post.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+
+    await pushChanges()
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(await db.syncQueue.count()).toBe(2)
+  })
+
+  it('a refused change is not re-sent in the same sync', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1' }, { sent: true })
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 3 })
+    api.post.mockResolvedValue({
+      data: {
+        results: [{ id: 'm-1', entityType: 'milkRecords', status: 'error', error: 'busy' }],
+      },
+    })
+
+    await pushChanges()
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('a push without an answer marks its entries as sent and keeps them', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 })
+    api.post.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+
+    await pushChanges().catch(() => {})
+
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry).toMatchObject({ sent: true, attempts: 0 })
+    expect(entry.pushingSince).toBeUndefined()
+  })
+
   it('sends pending items to POST /sync/push with correct payload', async () => {
     await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', name: 'A' })
     await enqueue('animals', 'update', 'cow-2', { name: 'B' }, { baseUpdatedAt: 'T1' })
@@ -1482,6 +1617,8 @@ describe('syncManager — create refused as DELETED', () => {
       },
     }))
 
+    // One change per record per push: the create, then the delete
+    await pushChanges()
     await pushChanges()
 
     expect(await db.syncQueue.count()).toBe(0)

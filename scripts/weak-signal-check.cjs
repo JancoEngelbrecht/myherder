@@ -1,22 +1,34 @@
 #!/usr/bin/env node
 // Weak-signal check (Phase 26): the app on a connection that is "up" but where
-// nothing gets through. Every /api request is made to hang (never answered),
-// which is what a dropping shed signal or Wi-Fi without internet looks like to
-// the browser (navigator.onLine stays true). Truly offline is the easy case.
+// nothing gets through. /api requests are made to hang (never answered), which is
+// what a dropping shed signal or Wi-Fi without internet looks like to the browser
+// (navigator.onLine stays true). Truly offline is checked too.
 //
-//   npm run test:weak-signal            (build first: npm --prefix client run build)
+//   npm run test:weak-signal                  all scenarios (~10 min)
+//   npm run test:weak-signal -- main late     only the ones named
+//   (build first: npm --prefix client run build)
 //
-// What it does:
-//   1. builds a throw-away database in a temp folder: all migrations + the seeds
-//      (farm DEFAULT, admin/admin123), or a migrated copy of WEAK_SIGNAL_DB
-//   2. starts the real server on it, on a free port, serving client/dist
-//   3. logs in (admin/admin123 on DEFAULT, or WEAK_SIGNAL_USER/_PASSWORD/_FARM),
-//      waits for the service worker and the first sync
-//   4. on the milk screen makes /api hang and saves milk for two cows
-//   5. answers /api again and waits for the queue to reach the server
-// Prints a pass/fail table and exits 1 when a check fails.
-// WEAK_SIGNAL_SHOT_DIR=<dir> keeps a screenshot of the screen where it failed.
+// Scenarios (each in a fresh browser, logged in, first sync done, on the milk screen):
+//   main      signal drops: the first save is kept on the phone within the 8 s write
+//             limit, the next at once, header says weak; the held requests then die
+//             and the queue itself reaches the server after the 2-minute hold
+//   offline   no network at all: saves at once, app reopens from the phone, the
+//             queue goes the moment the network is back (no hold)
+//   reload    reload while weak: still weak after the reload, next save at once
+//   syncnow   "Sync now" tries at once while weak, and clears the weak state
+//   late      a save that missed the 8 s limit still lands on the server, then the
+//             farmer corrects it: the server ends with the correction, no clash
+//   flapping  probes get through but syncs hang: online after the hold, weak
+//             again after the failed sync, nothing lost, all sent once it is back
+// Last, the server database must hold exactly one milking per tested cow, with the
+// litres typed last. Prints a pass/fail table and exits 1 when a check fails.
 //
+// The test database is throw-away (temp folder): all migrations + the seeds (farm
+// DEFAULT, admin/admin123), or a migrated copy of WEAK_SIGNAL_DB; the real server
+// runs on it on a free port, serving client/dist.
+// On MariaDB/MySQL (the production engine) instead: set TEST_DB_HOST, TEST_DB_PORT,
+// TEST_DB_PASSWORD (as for npm run test:mysql); database mh_weak_signal is recreated.
+// WEAK_SIGNAL_SHOT_DIR=<dir> keeps a screenshot of each scenario that stopped.
 // Needs Playwright's Chromium (root devDependency): npx playwright install chromium
 
 const { spawn } = require('child_process')
@@ -31,9 +43,11 @@ const PASSWORD = process.env.WEAK_SIGNAL_PASSWORD || 'admin123'
 const FARM = process.env.WEAK_SIGNAL_FARM || 'DEFAULT'
 
 const DEBOUNCE_MS = 1500 // milk screen waits this long after typing before saving
-const FIRST_SAVE_MAX_MS = 8000 + 2000 // write timeout + margin
+const WRITE_TIMEOUT_MS = 8000
+const FIRST_SAVE_MAX_MS = WRITE_TIMEOUT_MS + 2000 // + margin
 const QUICK_SAVE_MAX_MS = 1000
-const QUEUE_EMPTY_MAX_MS = 150_000 // 2.5 min after /api answers again
+const QUEUE_EMPTY_MAX_MS = 150_000 // 2-minute hold + two probes + the sync
+const COWS_NEEDED = 9 // one cow per save across all scenarios, so the end check is exact
 
 const results = []
 function check(name, ok, detail) {
@@ -53,18 +67,47 @@ function freePort() {
   })
 }
 
-async function prepareDb() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weak-signal-'))
-  const file = path.join(dir, 'weak-signal.sqlite3')
-  const source = process.env.WEAK_SIGNAL_DB && path.resolve(process.env.WEAK_SIGNAL_DB)
-  if (source) fs.copyFileSync(source, file)
-  const knex = require(path.join(ROOT, 'node_modules/knex'))({
-    client: 'better-sqlite3',
-    connection: { filename: file },
-    useNullAsDefault: true,
+const MYSQL = process.env.TEST_DB_HOST && {
+  host: process.env.TEST_DB_HOST,
+  port: Number(process.env.TEST_DB_PORT || 3306),
+  user: process.env.TEST_DB_USER || 'root',
+  password: process.env.TEST_DB_PASSWORD,
+}
+const MYSQL_DB = 'mh_weak_signal'
+
+function knexFor(file, extra = {}) {
+  const dirs = {
     migrations: { directory: path.join(ROOT, 'server/migrations') },
     seeds: { directory: path.join(ROOT, 'server/seeds') },
+  }
+  if (MYSQL) {
+    return require(path.join(ROOT, 'node_modules/knex'))({
+      client: 'mysql2',
+      connection: { ...MYSQL, database: MYSQL_DB, charset: 'utf8mb4', dateStrings: ['DATE'] },
+      ...dirs,
+    })
+  }
+  return require(path.join(ROOT, 'node_modules/knex'))({
+    client: 'better-sqlite3',
+    connection: { filename: file, ...extra },
+    useNullAsDefault: true,
+    ...dirs,
   })
+}
+
+/** Fills the database; returns the ids of the milkings that were there before. */
+async function prepareDb(file) {
+  const source = !MYSQL && process.env.WEAK_SIGNAL_DB && path.resolve(process.env.WEAK_SIGNAL_DB)
+  if (source) fs.copyFileSync(source, file)
+  if (MYSQL) {
+    const conn = await require(path.join(ROOT, 'node_modules/mysql2/promise')).createConnection(
+      MYSQL
+    )
+    await conn.query(`DROP DATABASE IF EXISTS \`${MYSQL_DB}\``)
+    await conn.query(`CREATE DATABASE \`${MYSQL_DB}\` CHARACTER SET utf8mb4`)
+    await conn.end()
+  }
+  const knex = knexFor(file)
   try {
     await knex.migrate.latest()
     if (!source) {
@@ -72,26 +115,30 @@ async function prepareDb() {
       await knex.seed.run({ specific: '002_medications.js' })
     }
     // The milk screen lists only cows in milk (a female becomes a cow at her first
-    // calving): make sure the farm has a few, whatever the data holds
+    // calving): make sure the farm has enough, whatever the data holds
     const farm = await knex('farms').where({ code: FARM }).first()
     if (!farm) throw new Error(`No farm ${FARM} in the test database`)
     const ids = await knex('animals')
       .where({ farm_id: farm.id, sex: 'female', status: 'active' })
       .whereNull('deleted_at')
-      .limit(3)
+      .limit(COWS_NEEDED + 3)
       .pluck('id')
     await knex('animals').whereIn('id', ids).update({ life_phase_override: 'cow' })
+    return new Set(await knex('milk_records').pluck('id'))
   } finally {
     await knex.destroy()
   }
-  return { dir, file }
 }
 
 /** The real server as ONE process (tsx as a loader, not its CLI) so kill() stops it. */
 async function startServer(dbPath, base, port) {
+  // MariaDB: the server's "test" config reads TEST_DB_* (test mode changes nothing else)
+  const dbEnv = MYSQL
+    ? { NODE_ENV: 'test', TEST_DB_NAME: MYSQL_DB }
+    : { NODE_ENV: 'development', DB_PATH: dbPath }
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'development', PORT: String(port), DB_PATH: dbPath },
+    env: { ...process.env, ...dbEnv, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let log = ''
@@ -115,160 +162,325 @@ async function startServer(dbPath, base, port) {
   throw new Error(`Server did not start:\n${log}`)
 }
 
-/** Read one syncMeta value from the app's IndexedDB (farm-scoped name). */
-function readSyncMeta(page, key) {
-  return page.evaluate(async (metaKey) => {
-    const names = (await indexedDB.databases()).map((d) => d.name)
-    const name = names.find((n) => n && n.startsWith('myherder_db_'))
-    if (!name) return null
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open(name)
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => reject(req.error)
-    })
-    try {
-      return await new Promise((resolve) => {
-        const req = db.transaction('syncMeta').objectStore('syncMeta').get(metaKey)
-        req.onsuccess = () => resolve(req.result?.value ?? null)
-        req.onerror = () => resolve(null)
+/** The app's IndexedDB (farm-scoped name): a syncMeta value with key, else a row count. */
+function idb(page, store, key) {
+  return page.evaluate(
+    async ({ store, key }) => {
+      const name = (await indexedDB.databases())
+        .map((d) => d.name)
+        .find((n) => n && n.startsWith('myherder_db_'))
+      if (!name) return null
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open(name)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
       })
-    } finally {
-      db.close()
-    }
-  }, key)
+      try {
+        return await new Promise((resolve) => {
+          const os = db.transaction(store).objectStore(store)
+          const req = key ? os.get(key) : os.count()
+          req.onsuccess = () => resolve(key ? (req.result?.value ?? null) : req.result)
+          req.onerror = () => resolve(null)
+        })
+      } finally {
+        db.close()
+      }
+    },
+    { store, key }
+  )
+}
+
+async function waitUntil(fn, ms, step = 500) {
+  const until = Date.now() + ms
+  for (;;) {
+    if (await fn()) return true
+    if (Date.now() > until) return false
+    await new Promise((r) => setTimeout(r, step))
+  }
 }
 
 /** Type litres into one milk card; ms from typing until it shows saved, minus the debounce. */
-async function saveMilk(page, card, litres) {
+async function saveMilk(card, litres) {
   const input = card.locator('.litres-input')
   await input.fill('')
   const started = Date.now()
   await input.fill(String(litres))
-  await card.locator('.sync-badge.status-saved').waitFor({ timeout: 30_000 })
+  await card.locator('.sync-badge.status-saved').waitFor({ timeout: 40_000 })
   return Math.max(0, Date.now() - started - DEBOUNCE_MS)
 }
 
+const tagOf = async (card) => (await card.locator('.tag-number').innerText()).trim()
+const queueLen = (page) => idb(page, 'syncQueue')
+const drained = (page, ms) => waitUntil(async () => (await queueLen(page)) === 0, ms)
+const indicator = async (page) =>
+  (await page.locator('.sync-indicator').getAttribute('class')) || ''
+
+/**
+ * Fresh browser context, logged in, first sync done, on the milk screen.
+ * `link.mode`: pass | hang (held, never answered) | healthOnly (only probes answer)
+ * | slow (every answer after link.delayMs; the request does reach the server).
+ */
+async function session(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 420, height: 860 } })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => console.log('  page error:', e.message))
+  const link = { mode: 'pass', delayMs: 0, held: [] }
+  // The context route also sees requests that pass through the service worker
+  await context.route(/\/api\//, (route) => {
+    const health = route.request().url().includes('/api/sync/health')
+    if (link.mode === 'slow') {
+      setTimeout(() => route.continue().catch(() => {}), link.delayMs)
+    } else if (link.mode === 'hang' || (link.mode === 'healthOnly' && !health)) {
+      link.held.push(route)
+    } else {
+      route.continue().catch(() => {})
+    }
+  })
+  /** Signal back. The held requests die (as on a real phone): only the queue can deliver. */
+  link.restore = () => {
+    link.mode = 'pass'
+    for (const route of link.held.splice(0)) route.abort('connectionfailed').catch(() => {})
+  }
+
+  await page.goto(`${base}/login`)
+  await page.fill('.farm-code-input', FARM)
+  await page.fill('.login-form input[autocomplete="username"]', USER)
+  await page.fill('.login-form input[type="password"]', PASSWORD)
+  await page.click('.login-form button[type="submit"]')
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 20_000 })
+  await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30_000 })
+  await waitUntil(async () => !!(await idb(page, 'syncMeta', 'lastPullTimestamp')), 60_000)
+  await page.goto(`${base}/milk`)
+  const cards = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))')
+  await cards.first().waitFor({ timeout: 30_000 })
+  return { context, page, link, cards }
+}
+
+/** [tag, litres]: the server must end with exactly one milking of that cow, with these litres. */
+const expected = []
+
+// ── Scenarios ────────────────────────────────────────────────────
+
+async function main({ page, link, cards }) {
+  const count = await cards.count()
+  check('main: milk screen lists enough cows (online)', count >= COWS_NEEDED, `${count} cows`)
+  const tags = [await tagOf(cards.nth(0)), await tagOf(cards.nth(1))]
+
+  link.mode = 'hang'
+  const firstMs = await saveMilk(cards.nth(0), 11.5)
+  check(
+    'main: first save after the signal drops is kept on the phone within the write limit',
+    firstMs <= FIRST_SAVE_MAX_MS,
+    `${firstMs} ms after the ${DEBOUNCE_MS} ms debounce; was 15000 ms`
+  )
+  const weak = page.locator('.sync-indicator.weak')
+  await weak.waitFor({ timeout: 20_000 }).catch(() => {})
+  check('main: header shows weak signal', await weak.count(), await indicator(page))
+
+  const quickMs = await saveMilk(cards.nth(1), 12.5)
+  check(
+    'main: next save shows saved-on-phone in < 1 s',
+    quickMs < QUICK_SAVE_MAX_MS,
+    `${quickMs} ms after the ${DEBOUNCE_MS} ms debounce`
+  )
+  const badge = (await page.locator('.sync-indicator .badge').innerText()).trim()
+  check('main: both saves wait in the queue', badge === '2', `badge ${badge}`)
+
+  link.restore()
+  const released = Date.now()
+  const ok = await page
+    .locator('.sync-indicator.synced')
+    .waitFor({ timeout: QUEUE_EMPTY_MAX_MS + 15_000 })
+    .then(() => true)
+    .catch(() => false)
+  const secs = Math.round((Date.now() - released) / 1000)
+  check(
+    'main: queue reaches the server within 2.5 min of the signal coming back',
+    ok && Date.now() - released <= QUEUE_EMPTY_MAX_MS,
+    ok ? `${secs} s` : 'not emptied'
+  )
+  expected.push([tags[0], 11.5], [tags[1], 12.5])
+}
+
+async function offline({ context, page, cards }) {
+  const card = cards.nth(2)
+  const tag = await tagOf(card)
+  await context.setOffline(true)
+  const ms = await saveMilk(card, 21)
+  check('offline: save kept on the phone in < 1 s', ms < QUICK_SAVE_MAX_MS, `${ms} ms`)
+  check('offline: header shows offline', (await indicator(page)).includes('offline'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const back = page.locator(`.milk-entry-card:has(.tag-number:text-is("${tag}")) .litres-input`)
+  const reopened = await back
+    .waitFor({ timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false)
+  check('offline: app reopens from the phone', reopened)
+  const shown = reopened ? await back.inputValue() : ''
+  check('offline: saved litres still shown after the reload', shown === '21', shown)
+  const t = Date.now()
+  await context.setOffline(false)
+  const ok = await drained(page, 30_000)
+  check('offline: network back → queue sent at once (no hold)', ok, `${Date.now() - t} ms`)
+  expected.push([tag, 21])
+}
+
+async function reload({ page, link, cards }) {
+  const tag = await tagOf(cards.nth(3))
+  link.mode = 'hang'
+  await saveMilk(cards.nth(3), 31)
+  check('reload: weak before the reload', (await indicator(page)).includes('weak'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const card = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))').nth(4)
+  // Lists still wait for the server first on a weak signal (26.2 makes this instant)
+  const listed = await card
+    .waitFor({ timeout: 40_000 })
+    .then(() => true)
+    .catch(() => false)
+  check('reload: milk cows show after the reload', listed)
+  check('reload: still weak after the reload', (await indicator(page)).includes('weak'))
+  if (listed) {
+    const tag2 = await tagOf(card)
+    const ms = await saveMilk(card, 32).catch(() => null)
+    check(
+      'reload: next save kept on the phone in < 1 s',
+      ms !== null && ms < QUICK_SAVE_MAX_MS,
+      ms === null ? 'not saved' : `${ms} ms`
+    )
+    expected.push([tag2, 32])
+  }
+  link.restore()
+  check('reload: queue drains once the signal is back', await drained(page, 180_000))
+  expected.push([tag, 31])
+}
+
+async function syncNow({ page, link, cards }) {
+  const tag = await tagOf(cards.nth(5))
+  link.mode = 'hang'
+  await saveMilk(cards.nth(5), 41)
+  link.restore()
+  await page.click('.sync-indicator')
+  const hint = page.locator('.weak-hint')
+  check(
+    'syncnow: panel explains the weak signal',
+    await hint.isVisible().catch(() => false),
+    await hint.innerText().catch(() => '')
+  )
+  const t = Date.now()
+  await page.click('.panel-actions .btn-primary')
+  check(
+    'syncnow: a tap sends at once (no hold)',
+    await drained(page, 20_000),
+    `${Date.now() - t} ms`
+  )
+  await waitUntil(async () => (await indicator(page)).includes('synced'), 5000)
+  check('syncnow: header back to synced', (await indicator(page)).includes('synced'))
+  check('syncnow: weak hint gone', !(await hint.isVisible().catch(() => false)))
+  expected.push([tag, 41])
+}
+
+async function late({ page, link, cards }) {
+  const card = cards.nth(8)
+  const tag = await tagOf(card)
+  link.mode = 'slow'
+  link.delayMs = WRITE_TIMEOUT_MS + 2000 // after the write limit: the save is queued too
+  await saveMilk(card, 12)
+  await page.waitForTimeout(4000) // the late request has reached the server
+  await saveMilk(card, 14) // the farmer's correction
+  link.mode = 'pass'
+  await page.click('.sync-indicator')
+  await page.click('.panel-actions .btn-primary')
+  check('late: queue drains', await drained(page, 30_000))
+  await page.keyboard.press('Escape').catch(() => {})
+  const shown = await card.locator('.litres-input').inputValue()
+  check('late: the phone still shows the correction', shown === '14', shown)
+  const clashes = await idb(page, 'syncConflicts')
+  check('late: no clash reported', clashes === 0, `${clashes} conflicts`)
+  expected.push([tag, 14])
+}
+
+async function flapping({ page, link, cards }) {
+  const tags = [await tagOf(cards.nth(6)), await tagOf(cards.nth(7))]
+  link.mode = 'hang'
+  await saveMilk(cards.nth(6), 51)
+  await saveMilk(cards.nth(7), 52)
+  link.mode = 'healthOnly' // a dropping signal: probes get through, a sync does not
+  const back = await waitUntil(async () => !(await indicator(page)).includes('weak'), 150_000, 1000)
+  check('flapping: two good probes end the hold', back, await indicator(page))
+  const reweak = await waitUntil(async () => (await indicator(page)).includes('weak'), 90_000, 1000)
+  check('flapping: the sync that hangs makes it weak again', reweak, await indicator(page))
+  const queued = await queueLen(page)
+  check('flapping: nothing lost while it flaps', queued === 2, `${queued} queued`)
+  link.restore()
+  check('flapping: queue drains once the signal is really back', await drained(page, 200_000))
+  const clashes = await idb(page, 'syncConflicts')
+  check('flapping: no clash reported', clashes === 0, `${clashes} conflicts`)
+  expected.push([tags[0], 51], [tags[1], 52])
+}
+
+const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping }
+
 async function run() {
+  const pick = process.argv.slice(2)
+  const unknown = pick.filter((p) => !SCENARIOS[p])
+  if (unknown.length) throw new Error(`Unknown scenario: ${unknown.join(', ')}`)
   if (!fs.existsSync(path.join(ROOT, 'client/dist/index.html'))) {
     throw new Error('client/dist is missing: run `npm --prefix client run build` first')
   }
   const { chromium } = require(path.join(ROOT, 'node_modules/playwright'))
-  const { dir, file } = await prepareDb()
-  const port = Number(process.env.WEAK_SIGNAL_PORT) || (await freePort())
-  const BASE = `http://localhost:${port}`
-  const server = await startServer(file, BASE, port)
-  const browser = await chromium.launch()
-  let page
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weak-signal-'))
+  const file = path.join(dir, 'weak-signal.sqlite3')
+  let server
+  let browser
   try {
-    const context = await browser.newContext({ viewport: { width: 420, height: 860 } })
-    page = await context.newPage()
-    page.on('pageerror', (e) => console.log('  page error:', e.message))
+    const before = await prepareDb(file)
+    const port = Number(process.env.WEAK_SIGNAL_PORT) || (await freePort())
+    const base = `http://localhost:${port}`
+    server = await startServer(file, base, port)
+    browser = await chromium.launch()
 
-    // Hang switch: while on, /api requests are held and never answered (the
-    // context route also sees requests that pass through the service worker)
-    let hang = false
-    const held = []
-    await context.route(/\/api\//, (route) => {
-      if (hang) held.push(route)
-      else route.continue().catch(() => {})
-    })
-
-    // ── Log in, let the service worker install and the first sync finish ──
-    await page.goto(`${BASE}/login`)
-    await page.fill('.farm-code-input', FARM)
-    await page.fill('.login-form input[autocomplete="username"]', USER)
-    await page.fill('.login-form input[type="password"]', PASSWORD)
-    await page.click('.login-form button[type="submit"]')
-    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 20_000 })
-    await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30_000 })
-    const synced = Date.now() + 60_000
-    while (!(await readSyncMeta(page, 'lastPullTimestamp')) && Date.now() < synced) {
-      await page.waitForTimeout(500)
+    for (const [name, scenario] of Object.entries(SCENARIOS)) {
+      if (pick.length && !pick.includes(name)) continue
+      console.log(`\n── ${name}`)
+      let s
+      try {
+        s = await session(browser, base)
+        await scenario(s)
+      } catch (err) {
+        check(`${name}: ran to the end`, false, err.message.split('\n')[0])
+        if (s && process.env.WEAK_SIGNAL_SHOT_DIR) {
+          const shot = path.join(process.env.WEAK_SIGNAL_SHOT_DIR, `weak-signal-${name}.png`)
+          await s.page.screenshot({ path: shot }).catch(() => {})
+          console.log(`  screenshot: ${shot}`)
+        }
+      } finally {
+        await s?.context.close().catch(() => {})
+      }
     }
-    check(
-      'logged in, service worker active, first sync done',
-      !!(await readSyncMeta(page, 'lastPullTimestamp'))
-    )
 
-    await page.goto(`${BASE}/milk`)
-    const cards = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))')
-    await cards.first().waitFor({ timeout: 30_000 })
-    const cowCount = await cards.count()
-    check('milk screen lists cows (online)', cowCount >= 2, `${cowCount} cows`)
-    const tag = async (i) => (await cards.nth(i).locator('.tag-number').innerText()).trim()
-    const tags = [await tag(0), await tag(1)]
-
-    // ── Signal drops: /api hangs ──
-    hang = true
-    const firstMs = await saveMilk(page, cards.nth(0), 11.5)
-    check(
-      'first save after the signal drops is kept on the phone within the write timeout',
-      firstMs <= FIRST_SAVE_MAX_MS,
-      `${firstMs} ms after the ${DEBOUNCE_MS} ms debounce; was 15000 ms`
-    )
-
-    const weak = page.locator('.sync-indicator.weak')
-    await weak.waitFor({ timeout: 20_000 }).catch(() => {})
-    check(
-      'header shows weak signal',
-      await weak.count(),
-      (await page.locator('.sync-indicator').getAttribute('title')) || ''
-    )
-
-    const quickMs = await saveMilk(page, cards.nth(1), 12.5)
-    check(
-      'next save shows saved-on-phone in < 1 s',
-      quickMs < QUICK_SAVE_MAX_MS,
-      `${quickMs} ms after the ${DEBOUNCE_MS} ms debounce`
-    )
-
-    const badge = page.locator('.sync-indicator .badge')
-    check('both saves wait in the queue', (await badge.innerText()).trim() === '2')
-
-    // ── Signal back: answer /api again ──
-    hang = false
-    for (const route of held.splice(0)) route.continue().catch(() => {})
-    const released = Date.now()
-    const emptied = await page
-      .locator('.sync-indicator.synced')
-      .waitFor({ timeout: QUEUE_EMPTY_MAX_MS + 15_000 })
-      .then(() => Date.now() - released)
-      .catch(() => null)
-    check(
-      'queue reaches the server within 2.5 min of the signal coming back',
-      emptied !== null && emptied <= QUEUE_EMPTY_MAX_MS,
-      emptied === null ? 'not emptied' : `${Math.round(emptied / 1000)} s`
-    )
-
-    // The two milkings are in the server's database, with the litres typed
-    const knex = require(path.join(ROOT, 'node_modules/knex'))({
-      client: 'better-sqlite3',
-      connection: { filename: file, readonly: true },
-      useNullAsDefault: true,
-    })
+    // The server holds exactly one milking per tested cow, with the litres typed last
+    const knex = knexFor(file, { readonly: true })
     const rows = await knex('milk_records as mr')
       .join('animals as a', 'a.id', 'mr.animal_id')
-      .whereIn('a.tag_number', tags)
-      .select('a.tag_number', 'mr.litres', 'mr.recording_date')
-      .orderBy('mr.created_at', 'desc')
+      .select('mr.id', 'a.tag_number', 'mr.litres')
       .finally(() => knex.destroy())
-    const litresOf = (t) => rows.find((r) => r.tag_number === t)?.litres
-    check(
-      'server holds both milkings',
-      Number(litresOf(tags[0])) === 11.5 && Number(litresOf(tags[1])) === 12.5,
-      `${tags[0]}: ${litresOf(tags[0])} L, ${tags[1]}: ${litresOf(tags[1])} L`
-    )
-  } catch (err) {
-    // WEAK_SIGNAL_SHOT_DIR=<dir>: keep a screenshot of where it stopped
-    if (page && process.env.WEAK_SIGNAL_SHOT_DIR) {
-      const shot = path.join(process.env.WEAK_SIGNAL_SHOT_DIR, 'weak-signal-failure.png')
-      await page.screenshot({ path: shot }).catch(() => {})
-      console.log(`  screenshot: ${shot}`)
+    const added = rows.filter((r) => !before.has(r.id))
+    for (const [tag, litres] of expected) {
+      const mine = added.filter((r) => r.tag_number === tag)
+      check(
+        `server: ${tag} has exactly one new milking, ${litres} L`,
+        mine.length === 1 && Number(mine[0].litres) === litres,
+        mine.map((r) => `${r.litres} L`).join(', ') || 'none'
+      )
     }
-    throw err
+    check(
+      'server: no other milkings were added',
+      added.length === expected.length,
+      `${added.length} added`
+    )
   } finally {
-    await browser.close()
-    server.kill()
+    await browser?.close().catch(() => {})
+    server?.kill()
     await new Promise((r) => setTimeout(r, 500))
     fs.rmSync(dir, { recursive: true, force: true })
   }

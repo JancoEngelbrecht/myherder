@@ -3,6 +3,9 @@ import { useIssueTypesStore } from '../stores/issueTypes'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 
+/** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
+const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+
 const api = _api as unknown as MockedApi
 
 vi.mock('../services/api', () => ({
@@ -150,7 +153,7 @@ describe('useIssueTypesStore', () => {
       expect(api.post).toHaveBeenCalledWith(
         '/issue-types',
         expect.objectContaining({ name: 'Pink Eye', id: expect.any(String) }),
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.issueTypes).toContainEqual(newType)
       expect(result).toEqual(newType)
@@ -173,7 +176,7 @@ describe('useIssueTypesStore', () => {
       expect(api.put).toHaveBeenCalledWith(
         '/issue-types/type-1',
         { name: 'Bovine Mastitis', emoji: '🩺' },
-        { timeout: 8000 }
+        WRITE_CONFIG
       )
       expect(store.issueTypes[0].name).toBe('Bovine Mastitis')
       expect(result).toEqual(updated)
@@ -208,7 +211,7 @@ describe('useIssueTypesStore', () => {
 
       await store.remove('del-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/issue-types/del-1', { timeout: 8000 })
+      expect(api.delete).toHaveBeenCalledWith('/issue-types/del-1', WRITE_CONFIG)
       expect(store.issueTypes).toHaveLength(1)
       expect(store.issueTypes[0].id).toBe('keep-1')
     })
