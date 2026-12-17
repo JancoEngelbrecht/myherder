@@ -213,6 +213,27 @@ describe('sync store — clearFailed leaves nothing behind', () => {
 })
 
 describe('sync store — getPendingByType', () => {
+  it('leaves out failed entries (they are listed as failed, not pending)', async () => {
+    await db.syncQueue.add({
+      id: 'm-ok',
+      entityType: 'milkRecords',
+      action: 'create',
+      data: {},
+      createdAt: '2026-01-01T00:00:00Z',
+      attempts: 0,
+    })
+    await db.syncQueue.add({
+      id: 'm-bad',
+      entityType: 'milkRecords',
+      action: 'create',
+      data: {},
+      createdAt: '2026-01-01T00:01:00Z',
+      attempts: 5,
+    })
+
+    expect(await useSyncStore().getPendingByType()).toEqual({ milkRecords: 1 })
+  })
+
   it('groups pending items by entityType', async () => {
     await db.syncQueue.add({
       id: 'cow-1',

@@ -157,4 +157,42 @@ describe('SyncPanel', () => {
     expect(row.find('.failed-label').exists()).toBe(false)
     syncManager.failedItems.value = []
   })
+
+  // Phase 23: one stuck entry reads as "1 failed", not "Pending (1)" plus a failed list
+  describe('failed entries are not also counted as pending', () => {
+    const failedEntry = { autoId: 1, entityType: 'milkRecords', attempts: 5, lastError: 'x' }
+    const okEntry = (autoId: number) => ({ autoId, entityType: 'milkRecords', attempts: 0 })
+
+    async function mountWith(pending: number, entries: any[]) {
+      const syncManager = await import('../services/syncManager')
+      syncManager.pendingCount.value = pending
+      syncManager.failedItems.value = entries.filter((e) => e.attempts >= 5)
+      vi.mocked(syncManager.getPending).mockResolvedValue(entries)
+      const wrapper = mount(SyncPanel, {
+        props: { show: true },
+        global: { stubs: { teleport: true } },
+      })
+      await flushPromises()
+      return { wrapper, syncManager }
+    }
+
+    it('only failed entries: status says failed, no pending section', async () => {
+      const { wrapper, syncManager } = await mountWith(1, [failedEntry])
+
+      expect(wrapper.find('.status-label').text()).toBe('sync.failedCount')
+      expect(wrapper.text()).not.toContain('sync.pendingItems')
+      syncManager.pendingCount.value = 0
+      syncManager.failedItems.value = []
+    })
+
+    it('failed and pending: pending counts only the entries still waiting', async () => {
+      const { wrapper, syncManager } = await mountWith(3, [failedEntry, okEntry(2), okEntry(3)])
+
+      expect(wrapper.find('.status-label').text()).toBe('sync.pendingCount')
+      expect(wrapper.find('.pending-count').text()).toBe('2')
+      expect(wrapper.findAll('.failed-row')).toHaveLength(1)
+      syncManager.pendingCount.value = 0
+      syncManager.failedItems.value = []
+    })
+  })
 })

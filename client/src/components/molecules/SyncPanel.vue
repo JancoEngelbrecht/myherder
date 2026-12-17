@@ -28,7 +28,7 @@
             </div>
 
             <!-- Pending items -->
-            <div v-if="syncStore.pendingCount > 0" class="section">
+            <div v-if="syncStore.activePendingCount > 0" class="section">
               <h4 class="section-title">{{ t('sync.pendingItems') }}</h4>
               <div v-for="(count, type) in pendingByType" :key="type" class="pending-row">
                 <span class="pending-type">{{ t(`sync.entity.${type}`, String(type)) }}</span>
@@ -188,10 +188,18 @@ const dotClass = computed(() => DOT_MAP[syncStore.syncStatus] || 'synced')
 
 const statusText = computed(() => {
   const s = syncStore.syncStatus
+  const waiting = syncStore.activePendingCount
   if (s === 'syncing') return t('sync.syncing')
-  if (s === 'offline-pending') return t('sync.offlinePending', { count: syncStore.pendingCount })
+  // Only failed entries left: they are not waiting to be sent (listed below)
+  if (s === 'offline-pending') {
+    return waiting > 0 ? t('sync.offlinePending', { count: waiting }) : t('sync.offline')
+  }
   if (s === 'offline') return t('sync.offline')
-  if (s === 'pending') return t('sync.pendingCount', { count: syncStore.pendingCount })
+  if (s === 'pending') {
+    return waiting > 0
+      ? t('sync.pendingCount', { count: waiting })
+      : t('sync.failedCount', { count: syncStore.failedItems.length })
+  }
   return t('sync.synced')
 })
 

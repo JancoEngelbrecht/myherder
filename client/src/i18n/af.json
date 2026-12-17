@@ -613,6 +613,7 @@
     "neverSynced": "Nog nooit gesinkroniseer",
     "pendingItems": "Hangende Items",
     "failedItems": "Mislukte Items",
+    "failedCount": "{count} misluk",
     "failedNotFoundHint": "Hierdie koei bestaan nie meer op die bediener nie (dit is uitgevee of saamgevoeg). Vee hierdie inskrywing uit en teken dit weer aan vir die regte koei.",
     "more": "meer",
     "syncNow": "Sinkroniseer Nou",

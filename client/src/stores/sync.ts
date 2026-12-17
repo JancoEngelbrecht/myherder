@@ -32,6 +32,12 @@ export const useSyncStore = defineStore('sync', () => {
 
   const hasFailedItems = computed(() => failedItems.value.length > 0)
 
+  // Entries still waiting to be sent. Failed ones are listed apart (the header
+  // badge keeps counting them, so a stuck entry is noticed from every screen).
+  const activePendingCount = computed(() =>
+    Math.max(0, pendingCount.value - failedItems.value.length)
+  )
+
   /** Other workers' unsent changes on this phone, grouped by name. */
   const waitingByUser = computed(() => {
     const byUser: Record<string, number> = {}
@@ -95,7 +101,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   async function getPendingByType(): Promise<Record<string, number>> {
-    const pending = await getPending()
+    const pending = (await getPending()).filter((e: any) => (e.attempts ?? 0) < MAX_ATTEMPTS)
     const grouped: Record<string, number> = {}
     for (const entry of pending) {
       grouped[entry.entityType] = (grouped[entry.entityType] || 0) + 1
@@ -116,6 +122,7 @@ export const useSyncStore = defineStore('sync', () => {
     // Computed
     syncStatus,
     hasFailedItems,
+    activePendingCount,
     waitingByUser,
     isStaleData,
     queueOverflow,
