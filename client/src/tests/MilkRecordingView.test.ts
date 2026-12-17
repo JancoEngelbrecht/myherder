@@ -728,6 +728,10 @@ describe('MilkRecordingView — never lists a partial herd', () => {
       .findAllComponents(stubs.MilkEntryCard)
       .map((c) => c.props('cow').tag_number)
     expect(tags).toEqual(['1513'])
+    // The session's records and withdrawals loaded without waiting for the herd
+    const urls = api.get.mock.calls.map(([url]) => url)
+    expect(urls).toContain('/milk-records')
+    expect(urls).toContain('/treatments/withdrawal')
 
     releaseHerd()
     await flushPromises()

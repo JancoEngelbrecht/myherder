@@ -81,8 +81,8 @@
       </ul>
     </div>
 
-    <!-- No cows -->
-    <div v-else-if="filteredCows.length === 0" class="empty-state">
+    <!-- No cows (not when the herd failed to load: the banner above says so) -->
+    <div v-else-if="filteredCows.length === 0 && !herdFailed" class="empty-state">
       <p>{{ t('milkRecording.noActiveCows') }}</p>
     </div>
 
@@ -338,9 +338,10 @@ async function loadRecords() {
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  // The phone's herd shows at once; the server's copy replaces it when it arrives
-  await animalsStore.fetchAll({}, { cacheFirst: true })
-  await loadRecords()
+  // The phone's herd shows at once; the server's copy replaces it when it arrives.
+  // The session's records load alongside (not after a slow herd request), so a
+  // listed cow never looks unrecorded or off withdrawal while the herd still loads
+  await Promise.all([animalsStore.fetchAll({}, { cacheFirst: true }), loadRecords()])
 })
 
 watch([selectedDate, selectedSession], loadRecords)
