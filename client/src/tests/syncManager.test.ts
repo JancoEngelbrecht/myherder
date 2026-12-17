@@ -1546,3 +1546,76 @@ describe('syncManager — animalsVersion', () => {
     expect(await db.animals.get('gone')).toBeUndefined()
   })
 })
+
+// Phase 23: a failed entry must say which cow it was for, even after the cow is gone
+describe('syncManager — queue entry labels and rejection codes', () => {
+  it('labels a milk create with the cow tag and keeps the server code of a rejection', async () => {
+    await db.animals.put({ id: 'cow-a', tag_number: '1627' })
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', animal_id: 'cow-a', litres: 7 })
+    expect((await db.syncQueue.toArray())[0].label).toBe('1627')
+
+    // The cow was deleted elsewhere: the label survives, the code is stored
+    await db.animals.delete('cow-a')
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 'm-1',
+            entityType: 'milkRecords',
+            status: 'error',
+            error: 'Animal not found',
+            code: 'NOT_FOUND',
+            retryable: false,
+          },
+        ],
+      },
+    })
+    await pushChanges()
+
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry).toMatchObject({ attempts: MAX_ATTEMPTS, lastCode: 'NOT_FOUND', label: '1627' })
+  })
+
+  it('finds the cow through the local row when an update has no animal_id', async () => {
+    await db.animals.put({ id: 'cow-a', tag_number: '2036' })
+    await db.milkRecords.put({ id: 'm-1', animal_id: 'cow-a', litres: 9 })
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 10 })
+    expect((await db.syncQueue.toArray())[0].label).toBe('2036')
+  })
+
+  it('labels an animal change with its own tag, and is null when nothing is known', async () => {
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1', tag_number: 'NEW-1' })
+    await enqueue('milkRecords', 'create', 'm-9', { id: 'm-9', animal_id: 'unknown' })
+    const entries = await db.syncQueue.toArray()
+    expect(entries.find((e) => e.id === 'cow-1').label).toBe('NEW-1')
+    expect(entries.find((e) => e.id === 'm-9').label).toBeNull()
+  })
+
+  it('an update folded into a queued create keeps the create label', async () => {
+    await db.animals.put({ id: 'cow-a', tag_number: '1627' })
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', animal_id: 'cow-a', litres: 7 })
+    await db.animals.delete('cow-a')
+    await enqueue('milkRecords', 'update', 'm-1', { litres: 8 })
+    const entries = await db.syncQueue.toArray()
+    expect(entries).toHaveLength(1)
+    expect(entries[0].label).toBe('1627')
+  })
+
+  it('enqueueMany reads the herd once for all items', async () => {
+    await db.animals.bulkPut([
+      { id: 'a1', tag_number: 'T1' },
+      { id: 'a2', tag_number: 'T2' },
+    ])
+    const spy = vi.spyOn(Object.getPrototypeOf(db.animals), 'bulkGet')
+    await enqueueMany('treatments', 'create', [
+      { id: 't1', data: { id: 't1', animal_id: 'a1' } },
+      { id: 't2', data: { id: 't2', animal_id: 'a2' } },
+      { id: 't3', data: { id: 't3', animal_id: 'a1' } },
+    ])
+    const animalReads = spy.mock.contexts.filter((c: any) => c?.name === 'animals')
+    expect(animalReads).toHaveLength(1)
+    const labels = Object.fromEntries((await db.syncQueue.toArray()).map((e) => [e.id, e.label]))
+    expect(labels).toEqual({ t1: 'T1', t2: 'T2', t3: 'T1' })
+    spy.mockRestore()
+  })
+})

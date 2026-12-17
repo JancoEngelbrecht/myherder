@@ -613,6 +613,7 @@
     "neverSynced": "Never synced",
     "pendingItems": "Pending Items",
     "failedItems": "Failed Items",
+    "failedNotFoundHint": "This cow no longer exists on the server (it was deleted or merged). Delete this entry and record it again for the right cow.",
     "more": "more",
     "syncNow": "Sync Now",
     "retryFailed": "Retry Failed",

@@ -44,10 +44,24 @@
                 :key="item.autoId"
                 class="failed-row"
               >
-                <span class="failed-type">{{
-                  t(`sync.entity.${item.entityType}`, item.entityType)
+                <div class="conflict-info">
+                  <span class="failed-type"
+                    >{{ t(`sync.entity.${item.entityType}`, item.entityType)
+                    }}<span v-if="item.label" class="mono failed-label">
+                      · {{ item.label }}</span
+                    ></span
+                  >
+                  <span v-if="entrySummary(item)" class="conflict-entry">
+                    {{ t('sync.yourEntry') }}: <span class="mono">{{ entrySummary(item) }}</span>
+                  </span>
+                  <!-- The cow (or item) is gone on the server: retrying cannot help -->
+                  <span v-if="item.lastCode === 'NOT_FOUND'" class="failed-hint">
+                    {{ t('sync.failedNotFoundHint') }}
+                  </span>
+                </div>
+                <span v-if="item.lastCode !== 'NOT_FOUND'" class="failed-error">{{
+                  item.lastError
                 }}</span>
-                <span class="failed-error">{{ item.lastError }}</span>
               </div>
               <p v-if="syncStore.failedItems.length > 5" class="more-text">
                 +{{ syncStore.failedItems.length - 5 }} {{ t('sync.more') }}
@@ -399,6 +413,7 @@ async function handleClearFailed() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 4px 0;
   font-size: 0.875rem;
 }
@@ -410,6 +425,12 @@ async function handleClearFailed() {
 
 .failed-type {
   font-weight: 500;
+}
+
+.failed-hint {
+  font-size: 0.75rem;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 .failed-error {

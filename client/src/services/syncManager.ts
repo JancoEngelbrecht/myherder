@@ -65,6 +65,7 @@ async function enqueue(
   await db.transaction('rw', db.syncQueue, () =>
     queueOne(user, entityType, action, id, data, options)
   )
+  await fillLabels(entityType, [{ id, data }])
   await refreshPendingCount()
   requestBackgroundSync()
 }
@@ -85,8 +86,78 @@ async function enqueueMany(
       await queueOne(user, entityType, action, item.id, item.data, item)
     }
   })
+  await fillLabels(entityType, items)
   await refreshPendingCount()
   requestBackgroundSync()
+}
+
+/**
+ * Tag number of the animal each change concerns, keyed by record id. Only for
+ * display (a failed entry names its cow, even once the cow is gone), so any
+ * read error just leaves the labels out. At most two reads: the records' local
+ * rows (for changes that carry no animal_id) and the animals.
+ */
+async function labelsFor(
+  entityType: string,
+  items: Array<{ id: string; data?: Record<string, any> | null }>
+): Promise<Map<string, string | null>> {
+  const labels = new Map<string, string | null>()
+  try {
+    const tableName = tableFor(entityType)
+    const isAnimal = tableName === 'animals'
+    const known = (item) => (isAnimal ? item.data?.tag_number : item.data?.animal_id)
+    const needRow = items.filter((item) => known(item) == null)
+    const hasTable = db.tables.some((t) => t.name === tableName)
+    const rows =
+      needRow.length && hasTable
+        ? await db.table(tableName).bulkGet(needRow.map((item) => item.id))
+        : []
+    const rowOf = new Map(needRow.map((item, i) => [item.id, rows[i]]))
+    if (isAnimal) {
+      for (const item of items) {
+        labels.set(item.id, known(item) ?? rowOf.get(item.id)?.tag_number ?? null)
+      }
+      return labels
+    }
+    const animalOf = (item) => known(item) ?? rowOf.get(item.id)?.animal_id ?? null
+    const animalIds = [...new Set(items.map(animalOf).filter(Boolean))] as string[]
+    const animals = animalIds.length ? await db.animals.bulkGet(animalIds) : []
+    const tagOf = new Map(animalIds.map((aid, i) => [aid, animals[i]?.tag_number ?? null]))
+    for (const item of items) {
+      const aid = animalOf(item)
+      labels.set(item.id, aid ? (tagOf.get(aid) ?? null) : null)
+    }
+  } catch {
+    labels.clear()
+  }
+  return labels
+}
+
+/**
+ * Give freshly queued entries their label. Runs AFTER queueing, never before: reading
+ * the record tables could wait for a pull chunk being written, and a change queued
+ * late is a change a later chunk would overwrite. Entries that already have a label
+ * keep it (the cow may be gone from the phone by now).
+ */
+async function fillLabels(
+  entityType: string,
+  items: Array<{ id: string; data?: Record<string, any> | null }>
+) {
+  const labels = await labelsFor(entityType, items)
+  if (![...labels.values()].some(Boolean)) return
+  try {
+    await db.transaction('rw', db.syncQueue, async () => {
+      for (const [id, label] of labels) {
+        if (!label) continue
+        await db.syncQueue
+          .where({ entityType, id })
+          .filter((e) => e.label == null)
+          .modify({ label })
+      }
+    })
+  } catch (e) {
+    console.warn('[sync] queue labels not saved', e)
+  }
 }
 
 /** Queue one change inside the caller's syncQueue transaction (see enqueue). */
@@ -136,6 +207,7 @@ async function queueOne(
     createdAt: new Date().toISOString(),
     attempts: 0,
     lastError: null,
+    label: null,
   })
 }
 
@@ -282,6 +354,7 @@ async function applyResult(entry, result) {
   await db.syncQueue.update(entry.autoId, {
     attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
     lastError: result.error || 'Unknown error',
+    lastCode: result.code ?? null,
   })
 }
 

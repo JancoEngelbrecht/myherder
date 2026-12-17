@@ -113,4 +113,48 @@ describe('SyncPanel', () => {
     const syncBtn = wrapper.find('.panel-actions .btn-primary')
     expect(syncBtn.exists()).toBe(true)
   })
+
+  // Phase 23: a failed entry names the cow, shows what was entered and what to do
+  it('a failed entry shows the cow tag, the entered values and the not-found hint', async () => {
+    const syncManager = await import('../services/syncManager')
+    syncManager.failedItems.value = [
+      {
+        autoId: 1,
+        entityType: 'milkRecords',
+        label: '1627',
+        data: { id: 'm-1', animal_id: 'cow-a', litres: 7, session: 'afternoon' },
+        lastError: 'Animal not found',
+        lastCode: 'NOT_FOUND',
+      },
+    ]
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    const row = wrapper.find('.failed-row')
+    expect(row.text()).toContain('1627')
+    expect(row.text()).toContain('7 · afternoon')
+    expect(row.text()).toContain('sync.failedNotFoundHint')
+    expect(row.text()).not.toContain('Animal not found')
+    syncManager.failedItems.value = []
+  })
+
+  it('a failed entry without label or code shows the server error as before', async () => {
+    const syncManager = await import('../services/syncManager')
+    syncManager.failedItems.value = [
+      { autoId: 2, entityType: 'animals', data: {}, lastError: 'Admin access required' },
+    ]
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    const row = wrapper.find('.failed-row')
+    expect(row.text()).toContain('Admin access required')
+    expect(row.find('.failed-label').exists()).toBe(false)
+    syncManager.failedItems.value = []
+  })
 })
