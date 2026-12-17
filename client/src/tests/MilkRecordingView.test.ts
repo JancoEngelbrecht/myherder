@@ -597,3 +597,80 @@ describe('MilkRecordingView', () => {
     expect(vm.summary.recorded).toBe(1)
   })
 })
+
+describe('MilkRecordingView — a search with no cow in milk says why', () => {
+  const herd = [
+    {
+      id: 'm1',
+      tag_number: '1513',
+      name: 'Bella',
+      sex: 'female',
+      status: 'active',
+      life_phase_override: 'cow',
+    },
+    {
+      id: 'd1',
+      tag_number: '1514',
+      name: null,
+      sex: 'female',
+      status: 'dead',
+      life_phase_override: 'cow',
+    },
+    {
+      id: 'h1',
+      tag_number: '2001',
+      name: 'Kalfie',
+      sex: 'female',
+      status: 'active',
+      life_phase_override: 'heifer',
+    },
+    { id: 'b1', tag_number: '3001', name: null, sex: 'male', status: 'active' },
+  ]
+  const linkStubs = {
+    ...stubs,
+    SearchInput: { template: '<input class="search-input" />', props: ['modelValue'] },
+    RouterLink: { template: '<a class="rl" :data-to="to"><slot /></a>', props: ['to'] },
+  }
+
+  async function mountWithSearch(term: string) {
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/animals' ? herd : [] }))
+    const wrapper = mount(MilkRecordingView, { global: { stubs: linkStubs } })
+    await flushPromises()
+    wrapper.findComponent(linkStubs.SearchInput as any).vm.$emit('update:modelValue', term)
+    await flushPromises()
+    return wrapper
+  }
+
+  it("searching a dead cow's tag lists her as Dead with a link to her page", async () => {
+    const wrapper = await mountWithSearch('1514')
+    expect(wrapper.findAllComponents(stubs.MilkEntryCard)).toHaveLength(0)
+    expect(wrapper.text()).toContain('milkRecording.notInMilkMatches')
+    const links = wrapper.findAll('.not-in-milk-list a')
+    expect(links).toHaveLength(1)
+    expect(links[0].attributes('data-to')).toBe('/animals/d1')
+    expect(links[0].text()).toContain('1514')
+    expect(links[0].text()).toContain('milkRecording.notInMilkReason.dead')
+  })
+
+  it('names the reason for a heifer and a male', async () => {
+    const heifer = await mountWithSearch('kalfie')
+    expect(heifer.text()).toContain('milkRecording.notInMilkReason.notCalved')
+    const bull = await mountWithSearch('3001')
+    expect(bull.text()).toContain('milkRecording.notInMilkReason.male')
+  })
+
+  it('a search matching nothing keeps the old empty text', async () => {
+    const wrapper = await mountWithSearch('9999')
+    expect(wrapper.find('.not-in-milk-list').exists()).toBe(false)
+    expect(wrapper.text()).toContain('milkRecording.noActiveCows')
+  })
+
+  it('a search matching a cow in milk lists her, no hint', async () => {
+    const wrapper = await mountWithSearch('151')
+    const tags = wrapper
+      .findAllComponents(stubs.MilkEntryCard)
+      .map((c) => c.props('cow').tag_number)
+    expect(tags).toEqual(['1513'])
+    expect(wrapper.find('.not-in-milk-list').exists()).toBe(false)
+  })
+})

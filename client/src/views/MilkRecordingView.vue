@@ -62,6 +62,20 @@
       <p>{{ t('common.loading') }}</p>
     </div>
 
+    <!-- No cow in milk matches the search: say which animals do, and why they aren't here -->
+    <div v-else-if="filteredCows.length === 0 && notInMilkMatches.length" class="empty-state">
+      <p>{{ t('milkRecording.notInMilkMatches') }}</p>
+      <ul class="not-in-milk-list">
+        <li v-for="m in notInMilkMatches" :key="m.animal.id">
+          <router-link :to="`/animals/${m.animal.id}`" class="not-in-milk-link">
+            <span class="mono">{{ m.animal.tag_number }}</span>
+            <span v-if="m.animal.name"> · {{ m.animal.name }}</span>
+            <span> · {{ t(`milkRecording.notInMilkReason.${m.reason}`) }}</span>
+          </router-link>
+        </li>
+      </ul>
+    </div>
+
     <!-- No cows -->
     <div v-else-if="filteredCows.length === 0" class="empty-state">
       <p>{{ t('milkRecording.noActiveCows') }}</p>
@@ -154,25 +168,50 @@ const isToday = computed(() => selectedDate.value === today)
 
 const speciesStore = useSpeciesStore()
 const breedTypesStore = useBreedTypesStore()
-const qualifyingCows = computed(() =>
-  animalsStore.animals.filter((c) =>
-    isInMilkPhase(
-      c,
-      computeLifePhase(
-        c,
-        c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
-        speciesStore.lifePhasesFor(c)
-      )
-    )
+function phaseOf(c) {
+  return computeLifePhase(
+    c,
+    c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
+    speciesStore.lifePhasesFor(c)
   )
+}
+
+const qualifyingCows = computed(() =>
+  animalsStore.animals.filter((c) => isInMilkPhase(c, phaseOf(c)))
 )
 
+const searchTerm = computed(() => searchQuery.value.toLowerCase().trim())
+
+function matchesSearch(c, q: string) {
+  return c.tag_number.toLowerCase().includes(q) || (c.name && c.name.toLowerCase().includes(q))
+}
+
 const filteredCows = computed(() => {
-  const q = searchQuery.value.toLowerCase().trim()
+  const q = searchTerm.value
   if (!q) return qualifyingCows.value
-  return qualifyingCows.value.filter(
-    (c) => c.tag_number.toLowerCase().includes(q) || (c.name && c.name.toLowerCase().includes(q))
-  )
+  return qualifyingCows.value.filter((c) => matchesSearch(c, q))
+})
+
+// ── Searched animals that aren't in milk ──────────────────────────────────────
+// A farmer searching a tag that isn't listed learns why (dead, sold, dry, …)
+// instead of thinking the cow is missing.
+
+const NOT_IN_MILK_SHOWN = 3
+
+function notInMilkReason(c): string {
+  if (c.status === 'dead' || c.status === 'sold' || c.status === 'dry') return c.status
+  if (c.sex === 'male') return 'male'
+  return 'notCalved'
+}
+
+const notInMilkMatches = computed(() => {
+  const q = searchTerm.value
+  if (!q || filteredCows.value.length) return []
+  const inMilk = new Set(qualifyingCows.value.map((c) => c.id))
+  return animalsStore.animals
+    .filter((c) => !inMilk.has(c.id) && matchesSearch(c, q))
+    .slice(0, NOT_IN_MILK_SHOWN)
+    .map((animal) => ({ animal, reason: notInMilkReason(animal) }))
 })
 
 // ── Withdrawal helpers ────────────────────────────────────────────────────────
@@ -314,6 +353,20 @@ watch(animalsVersion, () => animalsStore.fetchAll())
 /* Same inset as the error banner on this screen */
 .offline-note {
   margin: 0 1rem 12px;
+}
+
+.not-in-milk-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.not-in-milk-link {
+  color: var(--primary);
+  font-weight: 500;
 }
 
 .fetch-error-banner {

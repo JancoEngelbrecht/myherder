@@ -740,6 +740,14 @@
     "withdrawalBanner": "⚠ MILK DISCARDED — Withdrawal until {date}",
     "summary": "{recorded} of {total} recorded • {litres} L • {discarded} discarded",
     "noActiveCows": "No active cows to record",
+    "notInMilkMatches": "Not in the milking list:",
+    "notInMilkReason": {
+      "dead": "Dead",
+      "sold": "Sold",
+      "dry": "Dry",
+      "notCalved": "Not calved yet",
+      "male": "Male"
+    },
     "sessionTime": "Recording time",
     "viewHistory": "View records",
     "withdrawalDiscard": "Medication withdrawal until {date}",

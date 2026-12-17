@@ -740,6 +740,14 @@
     "withdrawalBanner": "⚠ MELK WEGGEGOOI — Onttrekking tot {date}",
     "summary": "{recorded} van {total} opgeteken • {litres} L • {discarded} weggegooi",
     "noActiveCows": "Geen aktiewe koeie om op te teken",
+    "notInMilkMatches": "Nie in die melklys nie:",
+    "notInMilkReason": {
+      "dead": "Dood",
+      "sold": "Verkoop",
+      "dry": "Droog",
+      "notCalved": "Nog nie gekalf nie",
+      "male": "Manlik"
+    },
     "sessionTime": "Melktyd",
     "viewHistory": "Sien rekords",
     "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
