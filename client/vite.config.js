@@ -12,7 +12,8 @@ export default defineConfig(({ mode }) => ({
       registerType: 'prompt',
       manifest: false, // we use our own public/manifest.json
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // woff2: the app's own fonts, so the screen draws offline / on weak signal
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         // Import custom SW code for Background Sync
         importScripts: ['sw-custom.js'],
         runtimeCaching: [

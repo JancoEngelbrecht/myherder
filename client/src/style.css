@@ -1,5 +1,13 @@
-/* ===== Google Fonts ===== */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+/* ===== Fonts (shipped with the app, not loaded from Google) =====
+   A font request to Google on a weak signal hangs and blocks the whole screen
+   from drawing. Latin subset only (covers Afrikaans ê, ë, ô). */
+@import '@fontsource/dm-sans/latin-300.css';
+@import '@fontsource/dm-sans/latin-400.css';
+@import '@fontsource/dm-sans/latin-500.css';
+@import '@fontsource/dm-sans/latin-600.css';
+@import '@fontsource/dm-sans/latin-700.css';
+@import '@fontsource/jetbrains-mono/latin-400.css';
+@import '@fontsource/jetbrains-mono/latin-600.css';
 
 /* ===== CSS Custom Properties ===== */
 :root {
