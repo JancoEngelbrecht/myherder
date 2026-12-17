@@ -203,6 +203,15 @@
         </div>
       </div>
 
+      <!-- Offline, and this phone never finished downloading the herd -->
+      <p
+        v-if="animalsStore.partialHerd && !animalsStore.loading"
+        class="offline-note"
+        role="status"
+      >
+        {{ t('animals.herdIncomplete') }}
+      </p>
+
       <!-- Offline: these filters need the server's figures, so they were left out -->
       <p
         v-if="animalsStore.offlineSkippedFilters.length && !animalsStore.loading"

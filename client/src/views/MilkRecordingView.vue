@@ -56,6 +56,11 @@
       {{ t('milkRecording.offlineNotice') }}
     </p>
 
+    <!-- Offline, and this phone never finished downloading the herd -->
+    <p v-if="animalsStore.partialHerd && !animalsStore.loading" class="offline-note" role="status">
+      {{ t('animals.herdIncomplete') }}
+    </p>
+
     <!-- The herd could not load (not an offline answer: that one shows the phone's herd) -->
     <div v-if="herdFailed" class="fetch-error-banner">
       {{ resolveError(animalsStore.error, t) }}

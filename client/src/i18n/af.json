@@ -59,6 +59,7 @@
   },
   "animals": {
     "offlineFiltersSkipped": "Vanlyn: die filters vir dae in melk, kalfdatum en melkopbrengs het 'n verbinding nodig.",
+    "herdIncomplete": "Hierdie foon het nog nie die hele kudde afgelaai nie, so sommige diere kan ontbreek. Koppel aan die internet om klaar te maak.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Soek op naam of tag...",
     "filterAll": "Almal",

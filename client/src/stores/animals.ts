@@ -21,6 +21,8 @@ const BREEDING_AGE_PHASES = ['heifer', 'cow', 'ewe']
 // started. The margin covers clock drift: an animal saved on this phone in that
 // window is kept, and anything kept or removed wrongly is put right by the next pull.
 const SNAPSHOT_MARGIN_MS = 5 * 60_000
+// syncMeta key: when a full herd load was last saved on this phone
+const HERD_SAVED_KEY = 'herdSavedAt'
 
 /**
  * Compute whether an animal is ready to breed.
@@ -66,6 +68,26 @@ export const useAnimalsStore = defineStore('animals', () => {
   // Filters the last offline load could not apply (they need the server), for the
   // herd list to mention; [] after any online load
   const offlineSkippedFilters = ref<string[]>([])
+  // True when the herd shown came from this phone and the phone never finished
+  // downloading the herd (first download cut off): animals may be missing
+  const partialHerd = ref(false)
+
+  /**
+   * Whether this phone ever saved the whole herd: a sync pull that finished
+   * (lastPullTimestamp is written only at its end) or a full herd load saved here.
+   * When it can't tell, it says yes: the herd is never held back on a read error.
+   */
+  async function phoneHasWholeHerd(): Promise<boolean> {
+    try {
+      const [pull, saved] = await Promise.all([
+        db.syncMeta.get('lastPullTimestamp'),
+        db.syncMeta.get(HERD_SAVED_KEY),
+      ])
+      return !!(pull?.value || saved?.value)
+    } catch {
+      return true
+    }
+  }
 
   /** The herd kept on this phone, with the same filters, sort and paging as the server. */
   function localHerd(local: any[], params: Record<string, any>) {
@@ -96,15 +118,18 @@ export const useAnimalsStore = defineStore('animals', () => {
     if (isFull && opts.cacheFirst) {
       db.animals
         .toArray()
-        .then((local) => {
-          // Only while this is still the latest load and the server hasn't answered;
-          // an empty phone (first login) waits for the server
-          if (seq !== fetchSeq || answered || !local.length) return
+        .then(async (local) => {
+          // An empty phone (first login), or one whose first download was cut off,
+          // waits for the server rather than show part of the herd as all of it
+          if (!local.length || !(await phoneHasWholeHerd())) return
+          // Only while this is still the latest load and the server hasn't answered
+          if (seq !== fetchSeq || answered) return
           const { rows, total: count } = localHerd(local, {})
           animals.value = rows
           total.value = count
           fullHerd.value = true
           offlineSkippedFilters.value = []
+          partialHerd.value = false
         })
         .catch((e) => console.warn('[animals] cached herd unavailable', e))
     }
@@ -117,6 +142,7 @@ export const useAnimalsStore = defineStore('animals', () => {
         total.value = parseInt(response.headers['x-total-count'], 10) || 0
         fullHerd.value = false
         offlineSkippedFilters.value = []
+        partialHerd.value = false
       } else {
         // Full fetch — the whole herd, so the phone's copy is replaced by it: animals
         // deleted or merged elsewhere must not stay in the offline list
@@ -124,13 +150,15 @@ export const useAnimalsStore = defineStore('animals', () => {
         const { data } = await api.get('/animals')
         answered = true
         // Best-effort: a caching failure must not hide the herd the server sent
-        await replaceFromServer('animals', data, snapshotAt).catch((e) =>
-          console.warn('[animals] offline cache failed', e)
-        )
+        await replaceFromServer('animals', data, snapshotAt)
+          // The whole herd is on the phone now (offline it can be trusted as complete)
+          .then(() => db.syncMeta.put({ key: HERD_SAVED_KEY, value: new Date().toISOString() }))
+          .catch((e) => console.warn('[animals] offline cache failed', e))
         if (seq !== fetchSeq) return
         animals.value = data
         fullHerd.value = true
         offlineSkippedFilters.value = []
+        partialHerd.value = false
       }
     } catch (err) {
       answered = true
@@ -145,6 +173,7 @@ export const useAnimalsStore = defineStore('animals', () => {
         total.value = count
         fullHerd.value = isFull
         offlineSkippedFilters.value = skipped
+        partialHerd.value = !(await phoneHasWholeHerd())
       } else {
         error.value = extractApiError(err)
       }
@@ -267,6 +296,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     loading,
     error,
     offlineSkippedFilters,
+    partialHerd,
     fetchAll,
     fetchOne,
     findTagOwner,

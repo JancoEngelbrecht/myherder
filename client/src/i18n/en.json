@@ -59,6 +59,7 @@
   },
   "animals": {
     "offlineFiltersSkipped": "Offline: the days in milk, calving date and yield filters need a connection.",
+    "herdIncomplete": "This phone hasn't finished downloading the herd yet, so some animals may be missing. Connect to the internet to finish.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Search by name or tag...",
     "filterAll": "All",

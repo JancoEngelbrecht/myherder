@@ -475,9 +475,13 @@ describe('animalsStore.fetchAll — integration', () => {
       { id: 'c1', tag_number: '001', sex: 'female', status: 'active' },
       { id: 'c2', tag_number: '002', sex: 'female', status: 'dead' },
     ]
+    // A finished download: the phone's herd is whole
+    const markDownloaded = () =>
+      db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-12-17T10:00:00Z' })
 
     it("shows the phone's herd before a slow server answers, then the server's herd", async () => {
       await db.animals.bulkPut(cached)
+      await markDownloaded()
       const store = useAnimalsStore()
       store.animals = [{ id: 'page-1' }] // a leftover herd-list page
       let resolveFull
@@ -496,6 +500,7 @@ describe('animalsStore.fetchAll — integration', () => {
 
     it('a newer fetch started meanwhile wins over the cached and the server herd', async () => {
       await db.animals.bulkPut(cached)
+      await markDownloaded()
       const store = useAnimalsStore()
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
@@ -512,6 +517,51 @@ describe('animalsStore.fetchAll — integration', () => {
 
       expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
       expect(store.fullHerd).toBe(false)
+    })
+
+    it('a phone whose first download was cut off waits for the server', async () => {
+      await db.animals.bulkPut(cached) // part of the herd, no finished download
+      const store = useAnimalsStore()
+      store.animals = [{ id: 'page-1' }]
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll({}, { cacheFirst: true })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(store.fullHerd).toBe(false)
+
+      resolveFull({ data: [{ id: 's1' }] })
+      await full
+      expect(store.animals.map((a) => a.id)).toEqual(['s1'])
+    })
+
+    it('a saved full herd load counts as a finished download', async () => {
+      api.get.mockResolvedValueOnce({ data: cached })
+      const store = useAnimalsStore()
+      await store.fetchAll()
+      expect((await db.syncMeta.get('herdSavedAt'))?.value).toBeTruthy()
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll({}, { cacheFirst: true })
+      store.animals = []
+      await vi.waitFor(() => expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2']))
+      resolveFull({ data: cached })
+      await full
+    })
+
+    it('offline: the herd is marked partial only when the download never finished', async () => {
+      await db.animals.bulkPut(cached)
+      const offline = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+      api.get.mockRejectedValue(offline)
+      const store = useAnimalsStore()
+      _onLine = false
+      isOnline.value = false
+      await store.fetchAll()
+      expect(store.animals).toHaveLength(2)
+      expect(store.partialHerd).toBe(true)
+
+      await markDownloaded()
+      await store.fetchAll()
+      expect(store.partialHerd).toBe(false)
     })
 
     it('an empty phone waits for the server', async () => {

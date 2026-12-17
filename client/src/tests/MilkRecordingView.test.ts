@@ -738,3 +738,26 @@ describe('MilkRecordingView — never lists a partial herd', () => {
     wrapper.unmount()
   })
 })
+
+describe('MilkRecordingView — a phone that never finished downloading the herd', () => {
+  it('offline: says some animals may be missing', async () => {
+    const anyDb = db as any
+    anyDb.syncMeta = { get: vi.fn().mockResolvedValue(undefined) } // no finished download
+    vi.mocked(isOfflineError).mockReturnValue(true)
+    vi.mocked(db.animals.toArray).mockResolvedValue([
+      { id: 'c1', tag_number: '0001', sex: 'female', status: 'active', life_phase_override: 'cow' },
+    ])
+    api.get.mockImplementation(() => Promise.reject(new Error('Network Error')))
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('animals.herdIncomplete')
+    expect(wrapper.findAllComponents(stubs.MilkEntryCard)).toHaveLength(1)
+
+    vi.mocked(isOfflineError).mockReturnValue(false)
+    vi.mocked(db.animals.toArray).mockResolvedValue([])
+    delete anyDb.syncMeta
+    wrapper.unmount()
+  })
+})
