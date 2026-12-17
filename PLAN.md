@@ -1116,7 +1116,7 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 24: Dead Animals Can't Be Found, Duplicate Tags Fail Late — PLANNED
+### Phase 24: Dead Animals Can't Be Found, Duplicate Tags Fail Late — BUILT (review pending)
 
 **Goal:** Found on Angora (2026-12-17): a dead cow could not be found by searching (the herd list hides dead animals even while searching; offline the herd search did nothing at all), so she was created again offline and the sync failed with a generic "already exists". Make a herd search find every animal, mirror the server's filters offline, explain on the milk screen why a searched cow isn't listed, catch a taken tag in the animal form before saving (offline too), and give the sync panel a clear hint. Small server change: a taken tag answers `code: TAG_TAKEN` with the animal holding it. Builds after Phase 23 ships.
 

@@ -87,21 +87,27 @@ Default flow (project build process): a fresh session checks this plan against t
 
 ## Progress Board
 
-| Slice | Title                                         | Depends on       | Can run alongside | Status |
-| ----- | --------------------------------------------- | ---------------- | ----------------- | ------ |
-| 1     | Server: `TAG_TAKEN` code + existing animal    | —                | 2                 | TODO   |
-| 2     | Offline herd list mirrors server filters      | —                | 1                 | TODO   |
-| 3     | Herd search includes dead animals             | 2                | —                 | TODO   |
-| 4     | Milk screen: "not in the milking list" hint   | 3                | —                 | TODO   |
-| 4b    | Milk screen never lists a partial herd        | 2                | —                 | TODO   |
-| 5     | Animal form catches a taken tag before saving | 1, 4, 4b         | —                 | TODO   |
-| 6     | Sync panel hint for `TAG_TAKEN`               | 1, Phase 23 ship | —                 | TODO   |
-| 7     | Docs + verification gate + offline repro      | 1–6              | —                 | TODO   |
-| 8     | Independent `/code-review` + ship             | 7                | —                 | TODO   |
+| Slice | Title                                         | Depends on       | Can run alongside | Status                  |
+| ----- | --------------------------------------------- | ---------------- | ----------------- | ----------------------- |
+| 1     | Server: `TAG_TAKEN` code + existing animal    | —                | 2                 | DONE (0c9bb6c)          |
+| 2     | Offline herd list mirrors server filters      | —                | 1                 | DONE (bd5102f)          |
+| 3     | Herd search includes dead animals             | 2                | —                 | DONE (f31628e)          |
+| 4     | Milk screen: "not in the milking list" hint   | 3                | —                 | DONE (cc7fc56)          |
+| 4b    | Milk screen never lists a partial herd        | 2                | —                 | DONE (af23e59)          |
+| 5     | Animal form catches a taken tag before saving | 1, 4, 4b         | —                 | DONE (2867d4a)          |
+| 6     | Sync panel hint for `TAG_TAKEN`               | 1, Phase 23 ship | —                 | DONE (4481a8b, 41b7a06) |
+| 7     | Docs + verification gate + offline repro      | 1–6              | —                 | DONE                    |
+| 8     | Independent `/code-review` + ship             | 7                | —                 | TODO                    |
 
 ## Progress Log
 
 - 2026-12-17: plan written (investigation of the Angora "cow not found, created twice, sync says already exists" report).
+- 2026-12-17: slices 1–7 built in one session (Phase 23 shipped first).
+  - Slice 1 (0c9bb6c): deviation from the plan, on purpose: the tag check ignores letter case (`LOWER(tag_number) = ?`), so `c004` is taken when `C004` exists, like the offline check.
+  - Slice 4b: `fetchAll()` callers checked: herd list (paged, unchanged), animal detail / repro / breeding hub / log breeding / auth warm-up (read the herd, don't list it for recording: unchanged). `cacheFirst` added to the milk screen and to `AnimalGroupPicker` (treat a group lists the herd for recording; one-line change outside the slice's Owns list).
+  - Slice 6: Clear Failed (Phase 23) removes the failed create and its local animal row. Milk/treatments queued against that local animal fail `NOT_FOUND` ("Animal not found", the cow hint) and Clear Failed removes them too. No remapping (see Not doing). Extra fix 41b7a06: the failed entry summary left out bare true/false values (`c004 · female · active · false`).
+  - Slice 7 gate: backend 1195/1195, client 1323/1323, lint clean, prettier clean on changed files, typecheck 0, knip only old findings, MariaDB 48/48 files.
+  - Slice 7 repro: Playwright on a throwaway SQLite DB (dev servers, offline via the browser context), 17/17 checks. Server 409 TAG_TAKEN with the holder. Online and offline herd search finds dead C004 with a Dead badge. Milk search hint `C004 · Buttercup · Dead`. Form blocks `c004` offline with an Open link, nothing queued. Stale phone (C004 removed from IndexedDB): create queued, push refused, panel shows the tag-taken hint. Clear Failed empties the queue and drops the local row; the server keeps one C004. Slice 4b: the herd list held a 1-animal search and the full herd load was held for 12 s; the milk screen listed 60 cows from the phone's herd at once, and a search found C007.
 
 ---
 
@@ -109,12 +115,12 @@ Default flow (project build process): a fresh session checks this plan against t
 
 **Owns:** `server/services/writes/animals.ts`, `server/tests/animals*.test.ts` (or the closest existing animals test file), `server/tests/sync*.test.ts` (push section only), `CLAUDE.md` (animals API bullet only).
 
-- [ ] `assertTagFree`: select `id, tag_number, name, status` of the clashing row; throw per the Contract (`code: 'TAG_TAKEN'`, `body: { code, existing }`, **no `data`**). Keep the `DUPLICATE_TAG` constant only if something else still uses it (knip will tell).
-- [ ] Message text: `'Tag number already in use'` (the client translates by `code`, so text is for logs/old clients).
-- [ ] Tests (REST): create with a tag held by an **active** animal → 409, `body.code === 'TAG_TAKEN'`, `body.existing.id` = that animal; same for a **dead** animal (status in body = `dead`); update renaming to a taken tag → same; renaming to its own tag → 200; a soft-deleted animal's old tag is free (deleted tags are renamed, so this already holds: assert it).
-- [ ] Tests (sync push): create with a taken tag → `status: 'error'`, `code: 'TAG_TAKEN'`, `retryable: false`, **not** `conflict`, and no `serverData`.
-- [ ] Tenant check: the same tag on another farm is free (assert `existing` never leaks another farm's animal).
-- [ ] CLAUDE.md: add to the animals API notes: "a taken tag (any non-deleted animal, dead/sold included) → 409 `{ error, code: 'TAG_TAKEN', existing: { id, tag_number, name, status } }`; sync push returns it as a permanent `error` with `code: 'TAG_TAKEN'` (never a conflict)."
+- [x] `assertTagFree`: select `id, tag_number, name, status` of the clashing row; throw per the Contract (`code: 'TAG_TAKEN'`, `body: { code, existing }`, **no `data`**). Keep the `DUPLICATE_TAG` constant only if something else still uses it (knip will tell).
+- [x] Message text: `'Tag number already in use'` (the client translates by `code`, so text is for logs/old clients).
+- [x] Tests (REST): create with a tag held by an **active** animal → 409, `body.code === 'TAG_TAKEN'`, `body.existing.id` = that animal; same for a **dead** animal (status in body = `dead`); update renaming to a taken tag → same; renaming to its own tag → 200; a soft-deleted animal's old tag is free (deleted tags are renamed, so this already holds: assert it).
+- [x] Tests (sync push): create with a taken tag → `status: 'error'`, `code: 'TAG_TAKEN'`, `retryable: false`, **not** `conflict`, and no `serverData`.
+- [x] Tenant check: the same tag on another farm is free (assert `existing` never leaks another farm's animal).
+- [x] CLAUDE.md: add to the animals API notes: "a taken tag (any non-deleted animal, dead/sold included) → 409 `{ error, code: 'TAG_TAKEN', existing: { id, tag_number, name, status } }`; sync push returns it as a permanent `error` with `code: 'TAG_TAKEN'` (never a conflict)."
 
 **Verify:** `npm test -- --testPathPatterns="animals|sync"` · `npm run lint` · `npm run test:mysql` (case-insensitive collation: a tag differing only in case must also be `TAG_TAKEN` on MariaDB; document what SQLite does in the test name if it differs).
 
@@ -124,10 +130,10 @@ Default flow (project build process): a fresh session checks this plan against t
 
 **Owns:** `client/src/utils/animalListFilter.ts` (new), `client/src/stores/animals.ts` (offline fallback of `fetchAll` + `offlineSkippedFilters`), `client/src/views/AnimalListView.vue` (offline notice only), `client/src/tests/animalListFilter.test.ts` (new), `client/src/tests/animals.store.test.*` (offline fallback cases), `client/src/i18n/en.json` + `af.json` (`animals.offlineFiltersSkipped`).
 
-- [ ] `filterAnimals()` per the Contract. Search: `tag_number` or `name` contains the term, case-insensitive, trimmed, sliced to the server's `MAX_SEARCH_LENGTH`. `life_phase` / `in_milk` via the existing `computeLifePhase` / `isInMilk(Phase)` helpers through `ctx.lifePhaseOf`. `pregnant` `'1'|'true'` → status `pregnant`, `'0'|'false'` → not. Sort exactly as the server's default (read `sortCol`/`sortOrder` defaults first). Paging only when `page`/`limit` are present; `total` = count before paging.
-- [ ] Store offline branch: build `ctx.lifePhaseOf` from `useBreedTypesStore().getById` + `useSpeciesStore().lifePhasesFor`; `animals.value = rows`, `total.value = total`, `fullHerd.value = Object.keys(params).length === 0` (a filtered offline result is not the full herd), `offlineSkippedFilters.value = skipped`. Online branches set `offlineSkippedFilters.value = []`.
-- [ ] Herd list: when `offlineSkippedFilters.length`, show one quiet line under the chips: "Offline: days in milk, calving date and yield filters need a connection." (no red, no banner).
-- [ ] Tests: each filter alone; combinations (search + sex + phase); case-insensitive search on tag and name; `exclude_status` + `status`; paging + total; `deleted_at` rows never returned; skipped list. Store: offline fetch with `{ search: '13', page: 1, limit: 20, exclude_status: 'dead' }` returns only matching non-dead animals and the right total.
+- [x] `filterAnimals()` per the Contract. Search: `tag_number` or `name` contains the term, case-insensitive, trimmed, sliced to the server's `MAX_SEARCH_LENGTH`. `life_phase` / `in_milk` via the existing `computeLifePhase` / `isInMilk(Phase)` helpers through `ctx.lifePhaseOf`. `pregnant` `'1'|'true'` → status `pregnant`, `'0'|'false'` → not. Sort exactly as the server's default (read `sortCol`/`sortOrder` defaults first). Paging only when `page`/`limit` are present; `total` = count before paging.
+- [x] Store offline branch: build `ctx.lifePhaseOf` from `useBreedTypesStore().getById` + `useSpeciesStore().lifePhasesFor`; `animals.value = rows`, `total.value = total`, `fullHerd.value = Object.keys(params).length === 0` (a filtered offline result is not the full herd), `offlineSkippedFilters.value = skipped`. Online branches set `offlineSkippedFilters.value = []`.
+- [x] Herd list: when `offlineSkippedFilters.length`, show one quiet line under the chips: "Offline: days in milk, calving date and yield filters need a connection." (no red, no banner).
+- [x] Tests: each filter alone; combinations (search + sex + phase); case-insensitive search on tag and name; `exclude_status` + `status`; paging + total; `deleted_at` rows never returned; skipped list. Store: offline fetch with `{ search: '13', page: 1, limit: 20, exclude_status: 'dead' }` returns only matching non-dead animals and the right total.
 
 **Verify:** `cd client && npx vitest run src/tests/animalListFilter.test.ts src/tests/animals.store.test` · `npm --prefix client run typecheck` · `npm run lint`
 
@@ -137,10 +143,10 @@ Default flow (project build process): a fresh session checks this plan against t
 
 **Owns:** `client/src/views/AnimalListView.vue` (`loadAnimals()` + the comment), `client/src/tests/AnimalListView.test.*`.
 
-- [ ] In `loadAnimals()`: `exclude_status = 'dead'` only when **no search term** and no status chip. With a search term and "All", send no status filter. (The Melk chip and every explicit status chip behave as today.)
-- [ ] Update the comment: "Dead animals are history: hidden from the plain herd list, but a search finds every animal."
-- [ ] Check `AnimalCard` shows the Dead badge for such rows; no extra styling unless review asks.
-- [ ] Tests: "All" without search sends `exclude_status=dead`; "All" with search sends no `exclude_status`; Active chip with search sends `status=active` only; offline the same rules apply (through slice 2's filter).
+- [x] In `loadAnimals()`: `exclude_status = 'dead'` only when **no search term** and no status chip. With a search term and "All", send no status filter. (The Melk chip and every explicit status chip behave as today.)
+- [x] Update the comment: "Dead animals are history: hidden from the plain herd list, but a search finds every animal."
+- [x] Check `AnimalCard` shows the Dead badge for such rows; no extra styling unless review asks.
+- [x] Tests: "All" without search sends `exclude_status=dead`; "All" with search sends no `exclude_status`; Active chip with search sends `status=active` only; offline the same rules apply (through slice 2's filter).
 
 **Verify:** `cd client && npx vitest run src/tests/AnimalListView` · `npm --prefix client run typecheck`
 
@@ -150,10 +156,10 @@ Default flow (project build process): a fresh session checks this plan against t
 
 **Owns:** `client/src/views/MilkRecordingView.vue` (empty-state block + one computed), `client/src/tests/MilkRecordingView.test.*`, i18n (`milkRecording.notInMilkMatches`, `milkRecording.notInMilkReason.*`).
 
-- [ ] New computed `notInMilkMatches`: when `searchQuery` is set and `filteredCows` is empty, up to 3 animals from `animalsStore.animals` (the screen loads the full herd) matching the search by tag/name but not in milk.
-- [ ] Empty state when there are such matches: "Not in the milking list:" then per animal a row `tag · name · reason` linking to `/animals/:id`. Reason from status/phase: Dead, Sold, Dry, Not calved yet (heifer/calf), Male. Otherwise keep `milkRecording.noActiveCows`.
-- [ ] No action buttons here (status changes stay in the animal form, admin-gated as today).
-- [ ] Tests: search for a dead cow's tag → hint lists her with "Dead" and a link; search with no match anywhere → old empty text; search matching an in-milk cow → normal list (no hint).
+- [x] New computed `notInMilkMatches`: when `searchQuery` is set and `filteredCows` is empty, up to 3 animals from `animalsStore.animals` (the screen loads the full herd) matching the search by tag/name but not in milk.
+- [x] Empty state when there are such matches: "Not in the milking list:" then per animal a row `tag · name · reason` linking to `/animals/:id`. Reason from status/phase: Dead, Sold, Dry, Not calved yet (heifer/calf), Male. Otherwise keep `milkRecording.noActiveCows`.
+- [x] No action buttons here (status changes stay in the animal form, admin-gated as today).
+- [x] Tests: search for a dead cow's tag → hint lists her with "Dead" and a link; search with no match anywhere → old empty text; search matching an in-milk cow → normal list (no hint).
 
 **Verify:** `cd client && npx vitest run src/tests/MilkRecordingView` · `npm --prefix client run typecheck`
 
@@ -165,11 +171,11 @@ Default flow (project build process): a fresh session checks this plan against t
 
 Why: the milk screen shares `animalsStore.animals` with the herd list (one page / filtered set). On a weak signal the full load takes up to 15 s (axios timeout) before the IndexedDB fallback, and meanwhile the screen lists the leftover page: a cow "isn't there" (incident: 1513).
 
-- [ ] `fetchAll(params = {}, opts: { cacheFirst?: boolean } = {})`: when `cacheFirst` and the call is a full load, first read `db.animals` (non-deleted rows) and, if this call is still the latest (`seq === fetchSeq`) and the server hasn't answered yet, set `animals.value` to it with `fullHerd.value = true`; then continue the network load exactly as today (its result replaces the cached list; offline fallback unchanged). An empty IndexedDB (first login) skips the early set.
-- [ ] Milk screen: `onMounted` (and the `animalsVersion` refetch, if Phase 23 added it) call `fetchAll({}, { cacheFirst: true })`.
-- [ ] Milk screen guard: while `!animalsStore.fullHerd`, show the loading state instead of the cow list (never build `qualifyingCows` from a page).
-- [ ] Check other screens that need the whole herd and read `animalsStore.animals` after a `fetchAll()` (grep `fetchAll()` callers: offspring, dashboard counts, breeding pickers). List them in the Progress Log; add `cacheFirst` only where the screen lists animals for recording. Don't change the herd list itself.
-- [ ] Tests: store: `cacheFirst` sets the cached herd before a slow request resolves, then the server list replaces it; a newer `fetchAll` (e.g. herd list page) started meanwhile wins over both; no early set when IndexedDB is empty. View: with the store holding a 20-animal page and a pending full load, the milk screen shows loading, not the page; after the cached herd arrives, searching a cow that wasn't in the page finds her.
+- [x] `fetchAll(params = {}, opts: { cacheFirst?: boolean } = {})`: when `cacheFirst` and the call is a full load, first read `db.animals` (non-deleted rows) and, if this call is still the latest (`seq === fetchSeq`) and the server hasn't answered yet, set `animals.value` to it with `fullHerd.value = true`; then continue the network load exactly as today (its result replaces the cached list; offline fallback unchanged). An empty IndexedDB (first login) skips the early set.
+- [x] Milk screen: `onMounted` (and the `animalsVersion` refetch, if Phase 23 added it) call `fetchAll({}, { cacheFirst: true })`.
+- [x] Milk screen guard: while `!animalsStore.fullHerd`, show the loading state instead of the cow list (never build `qualifyingCows` from a page).
+- [x] Check other screens that need the whole herd and read `animalsStore.animals` after a `fetchAll()` (grep `fetchAll()` callers: offspring, dashboard counts, breeding pickers). List them in the Progress Log; add `cacheFirst` only where the screen lists animals for recording. Don't change the herd list itself.
+- [x] Tests: store: `cacheFirst` sets the cached herd before a slow request resolves, then the server list replaces it; a newer `fetchAll` (e.g. herd list page) started meanwhile wins over both; no early set when IndexedDB is empty. View: with the store holding a 20-animal page and a pending full load, the milk screen shows loading, not the page; after the cached herd arrives, searching a cow that wasn't in the page finds her.
 
 **Verify:** `cd client && npx vitest run src/tests/animals.store.test src/tests/MilkRecordingView` · `npm --prefix client run typecheck`
 
@@ -179,11 +185,11 @@ Why: the milk screen shares `animalsStore.animals` with the herd list (one page 
 
 **Owns:** `client/src/stores/animals.ts` (`findTagOwner`), `client/src/views/AnimalFormView.vue` (validate + error display), `client/src/tests/AnimalFormView.test.*`, `client/src/tests/animals.store.test.*` (`findTagOwner`), i18n (`animalForm.tagTaken`, `animalForm.openTagOwner`).
 
-- [ ] `findTagOwner(tag, exceptId)` per the Contract (reads `db.animals`; best-effort: a DB error returns `null`, the server still guards).
-- [ ] In the form's save, after the existing required check: on create, and on edit when the tag changed, `const owner = await animalsStore.findTagOwner(form.tag_number, isEdit ? id : undefined)`. If found: `errors.tag_number = t('animalForm.tagTaken', { tag, status: t('status.' + owner.status) })`, show an "Open {tag}" link to `/animals/{owner.id}`, and do not save. Works the same in offspring mode.
-- [ ] Online fallback: when the save fails with 409 and `body.code === 'TAG_TAKEN'`, show the same inline error and link from `body.existing` (not the generic toast). Other errors unchanged (`resolveError(extractApiError(err), t)`).
-- [ ] Wording (en): "Tag {tag} is already used by an animal in your herd ({status})." Link: "Open {tag}". Afrikaans equivalent.
-- [ ] Tests: create with a tag held by a dead animal in `db.animals` → no `animalsStore.create` call, inline error with status Dead + link; edit keeping its own tag → saves; edit renaming to a taken tag → blocked; case-insensitive match; server 409 TAG_TAKEN → inline error from `body.existing`; generic 409 without code → old behaviour.
+- [x] `findTagOwner(tag, exceptId)` per the Contract (reads `db.animals`; best-effort: a DB error returns `null`, the server still guards).
+- [x] In the form's save, after the existing required check: on create, and on edit when the tag changed, `const owner = await animalsStore.findTagOwner(form.tag_number, isEdit ? id : undefined)`. If found: `errors.tag_number = t('animalForm.tagTaken', { tag, status: t('status.' + owner.status) })`, show an "Open {tag}" link to `/animals/{owner.id}`, and do not save. Works the same in offspring mode.
+- [x] Online fallback: when the save fails with 409 and `body.code === 'TAG_TAKEN'`, show the same inline error and link from `body.existing` (not the generic toast). Other errors unchanged (`resolveError(extractApiError(err), t)`).
+- [x] Wording (en): "Tag {tag} is already used by an animal in your herd ({status})." Link: "Open {tag}". Afrikaans equivalent.
+- [x] Tests: create with a tag held by a dead animal in `db.animals` → no `animalsStore.create` call, inline error with status Dead + link; edit keeping its own tag → saves; edit renaming to a taken tag → blocked; case-insensitive match; server 409 TAG_TAKEN → inline error from `body.existing`; generic 409 without code → old behaviour.
 
 **Verify:** `cd client && npx vitest run src/tests/AnimalFormView src/tests/animals.store.test` · `npm --prefix client run typecheck` · `npm run lint`
 
@@ -195,9 +201,9 @@ Why: the milk screen shares `animalsStore.animals` with the herd list (one page 
 
 **Owns:** `client/src/components/molecules/SyncPanel.vue` (failed-item hint), `client/src/tests/SyncPanel.test.ts`, i18n (`sync.failedTagTakenHint`).
 
-- [ ] Next to Phase 23's `NOT_FOUND` hint: when `item.lastCode === 'TAG_TAKEN'`, show "This tag already belongs to another animal. Clear this entry, then search the herd for the tag (dead animals are found too)." Hide the raw `lastError` for it, as for `NOT_FOUND`.
-- [ ] Check what **Clear Failed** (Phase 23 slice 5) does with milk/treatment entries queued against the refused animal's local id: they fail `NOT_FOUND` on push and are cleared with it. Note the result in the Progress Log; don't add remapping (out of scope, see Not doing).
-- [ ] Tests: a failed animals create with `lastCode: 'TAG_TAKEN'` shows the hint and its label (tag); other codes unchanged.
+- [x] Next to Phase 23's `NOT_FOUND` hint: when `item.lastCode === 'TAG_TAKEN'`, show "This tag already belongs to another animal. Clear this entry, then search the herd for the tag (dead animals are found too)." Hide the raw `lastError` for it, as for `NOT_FOUND`.
+- [x] Check what **Clear Failed** (Phase 23 slice 5) does with milk/treatment entries queued against the refused animal's local id: they fail `NOT_FOUND` on push and are cleared with it. Note the result in the Progress Log; don't add remapping (out of scope, see Not doing).
+- [x] Tests: a failed animals create with `lastCode: 'TAG_TAKEN'` shows the hint and its label (tag); other codes unchanged.
 
 **Verify:** `cd client && npx vitest run src/tests/SyncPanel.test.ts` · `npm --prefix client run typecheck`
 
@@ -207,11 +213,11 @@ Why: the milk screen shares `animalsStore.animals` with the herd list (one page 
 
 **Owns:** `CLAUDE.md` (Cows API search note), `PLAN.md` (Phase 24 status), this file.
 
-- [ ] CLAUDE.md "Cows API supports …" line: note the herd list sends `exclude_status=dead` only without a search term; offline the store mirrors the filters via `utils/animalListFilter.ts`.
-- [ ] Full gate: `npm test` · `cd client && npm run test:run` · `npm run lint` · `npm run format:check` · `npm run knip` · `npm --prefix client run typecheck` · `npm run test:mysql`.
-- [ ] Incident repro (slice 4b): DevTools network throttled to "Offline" **and** separately to a hanging connection (e.g. block `/api/animals` with a 15 s delay): open the herd list page 1, then the milk screen, search a cow that is not on that page → found at once from the cached herd. Note the result in the Progress Log.
-- [ ] Manual offline repro (dev, DevTools offline): mark a cow dead → offline, search her tag on the milk screen (hint shows "Dead" + link) → herd search finds her with Dead badge → add an animal with her tag (blocked with "Open" link). Then simulate a stale cache (delete her from `db.animals`), create offline, go online: sync panel shows the TAG_TAKEN hint; Clear Failed leaves nothing behind.
-- [ ] Update PLAN.md Phase 24 status; this board.
+- [x] CLAUDE.md "Cows API supports …" line: note the herd list sends `exclude_status=dead` only without a search term; offline the store mirrors the filters via `utils/animalListFilter.ts`.
+- [x] Full gate: `npm test` · `cd client && npm run test:run` · `npm run lint` · `npm run format:check` · `npm run knip` · `npm --prefix client run typecheck` · `npm run test:mysql`.
+- [x] Incident repro (slice 4b): DevTools network throttled to "Offline" **and** separately to a hanging connection (e.g. block `/api/animals` with a 15 s delay): open the herd list page 1, then the milk screen, search a cow that is not on that page → found at once from the cached herd. Note the result in the Progress Log.
+- [x] Manual offline repro (dev, DevTools offline): mark a cow dead → offline, search her tag on the milk screen (hint shows "Dead" + link) → herd search finds her with Dead badge → add an animal with her tag (blocked with "Open" link). Then simulate a stale cache (delete her from `db.animals`), create offline, go online: sync panel shows the TAG_TAKEN hint; Clear Failed leaves nothing behind.
+- [x] Update PLAN.md Phase 24 status; this board.
 
 **Commit:** `docs: phase 24 herd search and duplicate tag notes`
 
