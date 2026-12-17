@@ -56,8 +56,13 @@
       {{ t('milkRecording.offlineNotice') }}
     </p>
 
-    <!-- Loading -->
-    <div v-if="milkStore.loading" class="empty-state">
+    <!-- The herd could not load (not an offline answer: that one shows the phone's herd) -->
+    <div v-if="herdFailed" class="fetch-error-banner">
+      {{ resolveError(animalsStore.error, t) }}
+    </div>
+
+    <!-- Loading (the session, or the whole herd: never list cows from a partial herd) -->
+    <div v-if="milkStore.loading || herdLoading" class="empty-state">
       <span class="spinner" />
       <p>{{ t('common.loading') }}</p>
     </div>
@@ -176,8 +181,15 @@ function phaseOf(c) {
   )
 }
 
+// The store may still hold a herd-list page (one page or a filtered set) until the
+// whole herd arrives: listing from it would hide cows that are in milk
+const herdLoading = computed(() => !animalsStore.fullHerd && animalsStore.loading)
+const herdFailed = computed(
+  () => !animalsStore.fullHerd && !animalsStore.loading && !!animalsStore.error
+)
+
 const qualifyingCows = computed(() =>
-  animalsStore.animals.filter((c) => isInMilkPhase(c, phaseOf(c)))
+  animalsStore.fullHerd ? animalsStore.animals.filter((c) => isInMilkPhase(c, phaseOf(c))) : []
 )
 
 const searchTerm = computed(() => searchQuery.value.toLowerCase().trim())
@@ -206,7 +218,7 @@ function notInMilkReason(c): string {
 
 const notInMilkMatches = computed(() => {
   const q = searchTerm.value
-  if (!q || filteredCows.value.length) return []
+  if (!q || filteredCows.value.length || !animalsStore.fullHerd) return []
   const inMilk = new Set(qualifyingCows.value.map((c) => c.id))
   return animalsStore.animals
     .filter((c) => !inMilk.has(c.id) && matchesSearch(c, q))
@@ -326,7 +338,8 @@ async function loadRecords() {
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  await animalsStore.fetchAll()
+  // The phone's herd shows at once; the server's copy replaces it when it arrives
+  await animalsStore.fetchAll({}, { cacheFirst: true })
   await loadRecords()
 })
 
@@ -339,7 +352,7 @@ watch(isOnline, (online) => {
 
 // A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the
 // cow list so no one records milk on an animal that is gone. Entries are untouched.
-watch(animalsVersion, () => animalsStore.fetchAll())
+watch(animalsVersion, () => animalsStore.fetchAll({}, { cacheFirst: true }))
 </script>
 
 <style scoped>

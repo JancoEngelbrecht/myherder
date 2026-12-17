@@ -67,11 +67,47 @@ export const useAnimalsStore = defineStore('animals', () => {
   // herd list to mention; [] after any online load
   const offlineSkippedFilters = ref<string[]>([])
 
-  async function fetchAll(params: Record<string, any> = {}) {
+  /** The herd kept on this phone, with the same filters, sort and paging as the server. */
+  function localHerd(local: any[], params: Record<string, any>) {
+    const breedTypes = useBreedTypesStore()
+    const species = useSpeciesStore()
+    return filterAnimals(local, params, {
+      lifePhaseOf: (a) =>
+        computeLifePhase(
+          a,
+          a.breed_type_id ? breedTypes.getById(a.breed_type_id) : null,
+          species.lifePhasesFor(a)
+        ),
+      breedCodeOf: (id) => breedTypes.getById(id)?.code ?? null,
+    })
+  }
+
+  /**
+   * opts.cacheFirst (full loads only): show the herd kept on this phone at once, so a
+   * screen that needs every animal never waits on a slow signal or shows a leftover
+   * herd-list page; the server's herd replaces it when it arrives.
+   */
+  async function fetchAll(params: Record<string, any> = {}, opts: { cacheFirst?: boolean } = {}) {
     const seq = ++fetchSeq
     const isFull = Object.keys(params).length === 0
     loading.value = true
     error.value = null
+    let answered = false
+    if (isFull && opts.cacheFirst) {
+      db.animals
+        .toArray()
+        .then((local) => {
+          // Only while this is still the latest load and the server hasn't answered;
+          // an empty phone (first login) waits for the server
+          if (seq !== fetchSeq || answered || !local.length) return
+          const { rows, total: count } = localHerd(local, {})
+          animals.value = rows
+          total.value = count
+          fullHerd.value = true
+          offlineSkippedFilters.value = []
+        })
+        .catch((e) => console.warn('[animals] cached herd unavailable', e))
+    }
     try {
       if (!isFull) {
         // Filtered/paginated fetch — don't mirror to IndexedDB
@@ -86,6 +122,7 @@ export const useAnimalsStore = defineStore('animals', () => {
         // deleted or merged elsewhere must not stay in the offline list
         const snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
         const { data } = await api.get('/animals')
+        answered = true
         // Best-effort: a caching failure must not hide the herd the server sent
         await replaceFromServer('animals', data, snapshotAt).catch((e) =>
           console.warn('[animals] offline cache failed', e)
@@ -96,27 +133,14 @@ export const useAnimalsStore = defineStore('animals', () => {
         offlineSkippedFilters.value = []
       }
     } catch (err) {
+      answered = true
       if (seq !== fetchSeq) return
       if (isOfflineError(err)) {
         const local = await db.animals.toArray()
         if (seq !== fetchSeq) return
         // The same filters, sort and paging as the server, so the herd list (search
         // included) works offline as it does online
-        const breedTypes = useBreedTypesStore()
-        const species = useSpeciesStore()
-        const {
-          rows,
-          total: count,
-          skipped,
-        } = filterAnimals(local, params, {
-          lifePhaseOf: (a) =>
-            computeLifePhase(
-              a,
-              a.breed_type_id ? breedTypes.getById(a.breed_type_id) : null,
-              species.lifePhasesFor(a)
-            ),
-          breedCodeOf: (id) => breedTypes.getById(id)?.code ?? null,
-        })
+        const { rows, total: count, skipped } = localHerd(local, params)
         animals.value = rows
         total.value = count
         fullHerd.value = isFull

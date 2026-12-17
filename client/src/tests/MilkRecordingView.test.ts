@@ -67,6 +67,7 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
 import { animalsVersion, isOnline, isOfflineError } from '../services/syncManager'
+import db from '../db/indexedDB'
 
 const api = _api as unknown as MockedApi
 
@@ -672,5 +673,64 @@ describe('MilkRecordingView — a search with no cow in milk says why', () => {
       .map((c) => c.props('cow').tag_number)
     expect(tags).toEqual(['1513'])
     expect(wrapper.find('.not-in-milk-list').exists()).toBe(false)
+  })
+})
+
+describe('MilkRecordingView — never lists a partial herd', () => {
+  it('shows loading over a herd-list page, then finds a cow from the cached herd', async () => {
+    const { useAnimalsStore } = await import('../stores/animals')
+    const animalsStore = useAnimalsStore()
+    // A herd-list page left in the store (20 per page): cow 1513 isn't on it
+    animalsStore.animals = [
+      { id: 'p1', tag_number: '0001', sex: 'female', status: 'active', life_phase_override: 'cow' },
+    ]
+    animalsStore.fullHerd = false
+    let releaseCache = () => {}
+    const cacheGate = new Promise<void>((r) => (releaseCache = r))
+    // Dexie's PromiseExtended type: a plain promise is enough for the store
+    vi.mocked(db.animals.toArray).mockImplementationOnce((() =>
+      cacheGate.then(() => [
+        {
+          id: 'p1',
+          tag_number: '0001',
+          sex: 'female',
+          status: 'active',
+          life_phase_override: 'cow',
+        },
+        {
+          id: 'c9',
+          tag_number: '1513',
+          sex: 'female',
+          status: 'active',
+          life_phase_override: 'cow',
+        },
+      ])) as any)
+    let releaseHerd = () => {}
+    const herdGate = new Promise<void>((r) => (releaseHerd = r))
+    api.get.mockImplementation((url) =>
+      url === '/animals' ? herdGate.then(() => ({ data: [] })) : Promise.resolve({ data: [] })
+    )
+    const searchStub = { template: '<input class="search-input" />', props: ['modelValue'] }
+
+    const wrapper = mount(MilkRecordingView, {
+      global: { stubs: { ...stubs, SearchInput: searchStub } },
+    })
+    // Before the cached herd is read: loading, not the leftover page
+    await flushPromises()
+    expect(wrapper.findAllComponents(stubs.MilkEntryCard)).toHaveLength(0)
+    expect(wrapper.find('.spinner').exists()).toBe(true)
+
+    releaseCache()
+    await flushPromises()
+    wrapper.findComponent(searchStub as any).vm.$emit('update:modelValue', '1513')
+    await flushPromises()
+    const tags = wrapper
+      .findAllComponents(stubs.MilkEntryCard)
+      .map((c) => c.props('cow').tag_number)
+    expect(tags).toEqual(['1513'])
+
+    releaseHerd()
+    await flushPromises()
+    wrapper.unmount()
   })
 })

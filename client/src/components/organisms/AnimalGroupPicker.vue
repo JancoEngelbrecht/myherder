@@ -100,8 +100,9 @@ const excluded = ref<Set<string>>(new Set())
 const added = ref<Set<string>>(new Set(props.modelValue))
 
 onMounted(() => {
-  // The unfiltered list (cached in IndexedDB, so it works offline)
-  animalsStore.fetchAll()
+  // The unfiltered list (cached in IndexedDB, so it works offline); the phone's copy
+  // shows at once instead of a leftover herd-list page while the server answers
+  animalsStore.fetchAll({}, { cacheFirst: true })
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive()
 })
 

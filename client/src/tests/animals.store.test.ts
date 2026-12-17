@@ -469,6 +469,78 @@ describe('animalsStore.fetchAll — integration', () => {
     expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
     expect(store.fullHerd).toBe(false)
   })
+
+  describe('cacheFirst', () => {
+    const cached = [
+      { id: 'c1', tag_number: '001', sex: 'female', status: 'active' },
+      { id: 'c2', tag_number: '002', sex: 'female', status: 'dead' },
+    ]
+
+    it("shows the phone's herd before a slow server answers, then the server's herd", async () => {
+      await db.animals.bulkPut(cached)
+      const store = useAnimalsStore()
+      store.animals = [{ id: 'page-1' }] // a leftover herd-list page
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll({}, { cacheFirst: true })
+
+      await vi.waitFor(() => expect(store.fullHerd).toBe(true))
+      expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2'])
+      expect(store.loading).toBe(true)
+
+      resolveFull({ data: [{ id: 's1', tag_number: '001' }] })
+      await full
+      expect(store.animals.map((a) => a.id)).toEqual(['s1'])
+      expect(store.fullHerd).toBe(true)
+    })
+
+    it('a newer fetch started meanwhile wins over the cached and the server herd', async () => {
+      await db.animals.bulkPut(cached)
+      const store = useAnimalsStore()
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll({}, { cacheFirst: true })
+
+      api.get.mockResolvedValueOnce({
+        data: [{ id: 'page-1' }],
+        headers: { 'x-total-count': '50' },
+      })
+      await store.fetchAll({ page: 1, limit: 20 })
+      resolveFull({ data: [{ id: 's1' }] })
+      await full
+      await new Promise((r) => setTimeout(r, 20)) // let a late cache read land, if any
+
+      expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
+      expect(store.fullHerd).toBe(false)
+    })
+
+    it('an empty phone waits for the server', async () => {
+      const store = useAnimalsStore()
+      store.animals = [{ id: 'page-1' }]
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll({}, { cacheFirst: true })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(store.fullHerd).toBe(false)
+
+      resolveFull({ data: [{ id: 's1' }] })
+      await full
+      expect(store.animals.map((a) => a.id)).toEqual(['s1'])
+    })
+
+    it('without cacheFirst nothing changes until the server answers', async () => {
+      await db.animals.bulkPut(cached)
+      const store = useAnimalsStore()
+      store.animals = [{ id: 'page-1' }]
+      let resolveFull
+      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
+      const full = store.fetchAll()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
+      resolveFull({ data: [{ id: 's1' }] })
+      await full
+    })
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════
