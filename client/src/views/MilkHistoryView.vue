@@ -440,15 +440,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.offline-note {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm, 8px);
-  background: rgba(224, 124, 36, 0.12);
-  color: var(--warning);
-  font-size: 0.8125rem;
-}
-
 .page-content {
   padding-top: calc(var(--header-height) + 0.5rem);
   padding-bottom: calc(var(--nav-height) + 2rem);

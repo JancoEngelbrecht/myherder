@@ -723,6 +723,7 @@
     "empty": "Geen probleemtipes gedefinieer nie"
   },
   "milkRecording": {
+    "offlineNotice": "Vanlyn: wys die rekords wat op hierdie foon gestoor is. Hulle sal sinkroniseer sodra jy weer aanlyn is.",
     "title": "Melk Optekening",
     "morning": "Oggend",
     "afternoon": "Middag",

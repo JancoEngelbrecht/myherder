@@ -294,6 +294,49 @@ describe('useMilkRecordsStore', () => {
       expect(store.loading).toBe(false)
     })
 
+    // Phase 23: offline inside the kept history is normal work, not an error
+    it('offline inside the kept history shows the local records with a calm notice, no error', async () => {
+      const { isOfflineError } = await import('../services/syncManager')
+      const db = (await import('../db/indexedDB')).default
+      vi.mocked(db.milkRecords.where).mockReturnValueOnce({
+        equals: () => ({ and: () => ({ toArray: async () => [RECORD] }) }),
+      } as any)
+      vi.mocked(isOfflineError).mockReturnValue(true)
+      api.get.mockRejectedValue(new Error('Network Error'))
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession(RECORD.recording_date, RECORD.session)
+
+      expect(store.error).toBeNull()
+      expect(store.offlineLocal).toBe(true)
+      expect(store.getRecord(RECORD.animal_id)).toMatchObject({ id: RECORD.id })
+    })
+
+    it('a server error (not offline) still shows the error, not the offline notice', async () => {
+      api.get.mockRejectedValue(
+        Object.assign(new Error('Server'), { response: { status: 500, data: {} } })
+      )
+
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+
+      expect(store.error).toBe('errors.server')
+      expect(store.offlineLocal).toBe(false)
+    })
+
+    it('a successful read clears the offline notice', async () => {
+      const { isOfflineError } = await import('../services/syncManager')
+      vi.mocked(isOfflineError).mockReturnValue(true)
+      api.get.mockRejectedValueOnce(new Error('Network Error'))
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      expect(store.offlineLocal).toBe(true)
+
+      api.get.mockResolvedValueOnce({ data: [] })
+      await store.fetchSession('2026-02-22', 'morning')
+      expect(store.offlineLocal).toBe(false)
+    })
+
     it('offline, a session inside the kept history still records', async () => {
       const { offlineWindowFrom } = await import('../services/syncManager')
       vi.mocked(offlineWindowFrom).mockResolvedValueOnce('2025-11-24')

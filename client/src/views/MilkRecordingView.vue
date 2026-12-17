@@ -51,6 +51,11 @@
       </button>
     </div>
 
+    <!-- Offline inside the kept history: working from this phone, nothing is wrong -->
+    <p v-if="milkStore.offlineLocal && !milkStore.loading" class="offline-note" role="status">
+      {{ t('milkRecording.offlineNotice') }}
+    </p>
+
     <!-- Loading -->
     <div v-if="milkStore.loading" class="empty-state">
       <span class="spinner" />
@@ -290,7 +295,7 @@ watch([selectedDate, selectedSession], loadRecords)
 
 // A session that was read-only without the server loads properly once back online
 watch(isOnline, (online) => {
-  if (online && milkStore.offlineUnavailable) loadRecords()
+  if (online && (milkStore.offlineUnavailable || milkStore.offlineLocal)) loadRecords()
 })
 
 // A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the
@@ -304,6 +309,11 @@ watch(animalsVersion, () => animalsStore.fetchAll())
   width: auto;
   margin: 8px auto 0;
   padding: 6px 16px;
+}
+
+/* Same inset as the error banner on this screen */
+.offline-note {
+  margin: 0 1rem 12px;
 }
 
 .fetch-error-banner {

@@ -79,6 +79,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Offline and the session is older than the history kept on this phone:
   // its records are unknown here, so entries are refused (they would duplicate)
   const offlineUnavailable = ref(false)
+  // Offline inside the kept history: the session shows the records on this phone and
+  // entries are queued as usual. A calm notice, not an error.
+  const offlineLocal = ref(false)
 
   // Track the active session/date so _persist can guard against stale UI updates
   const currentSession = ref<string | null>(null)
@@ -96,6 +99,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     loading.value = true
     error.value = null
     offlineUnavailable.value = false
+    offlineLocal.value = false
 
     // Cancel all outstanding debounce timers before switching context so no
     // stale writes fire after the session clears.
@@ -157,6 +161,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         offlineUnavailable.value = true
         // Offline: explain the missing history; otherwise show the real error (still read-only)
         error.value = isOfflineError(err) ? 'errors.milkOfflineTooOld' : extractApiError(err)
+      } else if (isOfflineError(err)) {
+        offlineLocal.value = true
       } else {
         error.value = extractApiError(err)
       }
@@ -511,6 +517,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     loading,
     error,
     offlineUnavailable,
+    offlineLocal,
     currentSession,
     currentDate,
     fetchSession,

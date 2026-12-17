@@ -723,6 +723,7 @@
     "empty": "No issue types defined"
   },
   "milkRecording": {
+    "offlineNotice": "Offline: showing the records saved on this phone. They will sync when you are back online.",
     "title": "Milk Recording",
     "morning": "Morning",
     "afternoon": "Afternoon",

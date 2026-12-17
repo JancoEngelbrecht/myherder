@@ -66,7 +66,7 @@ import MilkRecordingView from '../views/MilkRecordingView.vue'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
-import { animalsVersion } from '../services/syncManager'
+import { animalsVersion, isOnline, isOfflineError } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -110,6 +110,33 @@ beforeEach(() => {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 describe('MilkRecordingView', () => {
+  it('offline: a calm notice instead of the red error banner, reloads when back online', async () => {
+    vi.mocked(isOfflineError).mockReturnValue(true)
+    isOnline.value = false
+    const wrapper = createWrapper()
+    api.get.mockImplementation((url) =>
+      url === '/milk-records'
+        ? Promise.reject(new Error('Network Error'))
+        : Promise.resolve({ data: [] })
+    )
+    await flushPromises()
+
+    expect(wrapper.find('.offline-note').exists()).toBe(true)
+    expect(wrapper.find('.offline-note').text()).toContain('milkRecording.offlineNotice')
+    expect(wrapper.find('.fetch-error-banner').exists()).toBe(false)
+
+    const sessionReads = () => api.get.mock.calls.filter(([url]) => url === '/milk-records').length
+    const before = sessionReads()
+    api.get.mockImplementation(() => Promise.resolve({ data: [] }))
+    isOnline.value = true
+    await flushPromises()
+    expect(sessionReads()).toBe(before + 1)
+    expect(wrapper.find('.offline-note').exists()).toBe(false)
+
+    vi.mocked(isOfflineError).mockReturnValue(false)
+    wrapper.unmount()
+  })
+
   it('reloads the cow list when a sync changed animals, and stops after unmount', async () => {
     const wrapper = createWrapper()
     await flushPromises()
