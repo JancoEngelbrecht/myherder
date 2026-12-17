@@ -30,6 +30,8 @@ router.use(tenantScope)
 const animalQuerySchema = Joi.object({
   search: Joi.string().max(100).allow(''),
   status: Joi.string().valid(...ANIMAL_STATUSES),
+  // Hide one status (the herd list hides dead animals unless "Dead" is picked)
+  exclude_status: Joi.string().valid(...ANIMAL_STATUSES),
   sex: Joi.string().valid('female', 'male'),
   breed_type_id: Joi.string().max(36),
   life_phase: Joi.string().valid(
@@ -95,6 +97,7 @@ router.get('/', authorize('can_manage_animals'), async (req, res, next) => {
     }
 
     if (q.status) query.where('c.status', q.status)
+    if (q.exclude_status) query.whereNot('c.status', q.exclude_status)
     if (q.sex) query.where('c.sex', q.sex)
     if (q.species_id) query.where('c.species_id', q.species_id)
     if (q.birth_event_id) query.where('c.birth_event_id', q.birth_event_id)

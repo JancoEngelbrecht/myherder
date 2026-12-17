@@ -282,6 +282,23 @@ describe('animalsStore.fetchAll — integration', () => {
     expect(store.animals.find((a) => a.id === 'animal-1').name).toBe('Cached Bessie')
   })
 
+  it('offline: applies status / exclude_status to the cached herd', async () => {
+    await db.animals.bulkPut([
+      { id: 'a1', status: 'active' },
+      { id: 'a2', status: 'dead' },
+    ])
+    _onLine = false
+    api.get.mockRejectedValue(new Error('Network Error'))
+    const store = useAnimalsStore()
+
+    await store.fetchAll({ page: 1, limit: 20, exclude_status: 'dead' })
+    expect(store.animals.map((a) => a.id)).toEqual(['a1'])
+    expect(store.fullHerd).toBe(false)
+
+    await store.fetchAll({ page: 1, limit: 20, status: 'dead' })
+    expect(store.animals.map((a) => a.id)).toEqual(['a2'])
+  })
+
   it('filtered fetch does not mirror to IndexedDB', async () => {
     api.get.mockResolvedValue({
       data: [{ id: 'animal-1', name: 'Filtered' }],

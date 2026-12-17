@@ -417,6 +417,8 @@ function loadAnimals() {
   if (searchQuery.value) params.search = searchQuery.value
   if (activeFilter.value === MILKING_FILTER) params.in_milk = 1
   else if (activeFilter.value) params.status = activeFilter.value
+  // Dead animals are history: shown only when the Dead chip is picked
+  else params.exclude_status = 'dead'
   if (sexFilter.value) params.sex = sexFilter.value
   if (breedFilter.value) params.breed_type_id = breedFilter.value
   if (lifePhaseFilter.value) params.life_phase = lifePhaseFilter.value

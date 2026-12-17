@@ -42,6 +42,7 @@
           <AnimalSearchDropdown
             v-model="animalFilter"
             :placeholder="t('breeding.form.cowPlaceholder')"
+            include-dead
           />
           <div class="filter-chips filter-chips-wrap">
             <button

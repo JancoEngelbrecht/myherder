@@ -61,7 +61,39 @@ describe('AnimalSearchDropdown', () => {
     await wrapper.find('input').setValue('TA')
     vi.runAllTimers()
     await flushPromises()
+    expect(api.get).toHaveBeenCalledWith('/animals', {
+      params: { search: 'TA', exclude_status: 'dead' },
+    })
+  })
+
+  it('includeDead searches dead animals too (history lookups)', async () => {
+    api.get.mockResolvedValue({ data: [] })
+    const wrapper = mount(AnimalSearchDropdown, { props: { includeDead: true } })
+    await wrapper.find('input').setValue('TA')
+    vi.runAllTimers()
+    await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/animals', { params: { search: 'TA' } })
+  })
+
+  it('leaves dead animals out of the offline search unless includeDead', async () => {
+    api.get.mockRejectedValue(new Error('Network Error'))
+    ;(db.animals.toArray as any).mockResolvedValue([
+      { id: 'a', tag_number: 'OFF-1', status: 'active', sex: 'female' },
+      { id: 'b', tag_number: 'OFF-2', status: 'dead', sex: 'female' },
+    ])
+
+    const hidden = mount(AnimalSearchDropdown)
+    await hidden.find('input').setValue('OFF')
+    vi.runAllTimers()
+    await flushPromises()
+    expect(hidden.text()).toContain('OFF-1')
+    expect(hidden.text()).not.toContain('OFF-2')
+
+    const shown = mount(AnimalSearchDropdown, { props: { includeDead: true } })
+    await shown.find('input').setValue('OFF')
+    vi.runAllTimers()
+    await flushPromises()
+    expect(shown.text()).toContain('OFF-2')
   })
 
   it('shows dropdown results after a successful search', async () => {
@@ -118,7 +150,9 @@ describe('AnimalSearchDropdown', () => {
     await wrapper.find('input').setValue('00')
     vi.runAllTimers()
     await flushPromises()
-    expect(api.get).toHaveBeenCalledWith('/animals', { params: { search: '00', sex: 'female' } })
+    expect(api.get).toHaveBeenCalledWith('/animals', {
+      params: { search: '00', sex: 'female', exclude_status: 'dead' },
+    })
     const items = wrapper.findAll('.dropdown-item')
     expect(items).toHaveLength(1)
     expect(items[0].text()).toContain('F-001')

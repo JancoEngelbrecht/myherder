@@ -155,6 +155,7 @@
               t(`animalForm.sirePlaceholder_${speciesCode}`, t('animalForm.sirePlaceholder'))
             "
             sex-filter="male"
+            include-dead
           />
         </div>
 
@@ -169,6 +170,7 @@
               t(`animalForm.damPlaceholder_${speciesCode}`, t('animalForm.damPlaceholder'))
             "
             sex-filter="female"
+            include-dead
           />
         </div>
 

@@ -72,6 +72,8 @@ const props = defineProps({
   modelValue: { type: [String, null], default: null }, // animal id
   placeholder: { type: String, default: 'Search...' },
   sexFilter: { type: String, default: null }, // 'male' | 'female'
+  // Dead animals are history: left out unless a screen looks up past records
+  includeDead: { type: Boolean, default: false },
   error: { type: String, default: null },
 })
 
@@ -153,13 +155,14 @@ async function search() {
   try {
     const params: Record<string, unknown> = { search: query.value }
     if (props.sexFilter) params.sex = props.sexFilter
+    if (!props.includeDead) params.exclude_status = 'dead'
     const r = await api.get('/animals', { params })
     if (gen !== searchGeneration) return
     results.value = r.data.slice(0, 8)
   } catch (err) {
     if (gen !== searchGeneration) return
     if (isOfflineError(err)) {
-      const offline = await searchIndexedDB(query.value, props.sexFilter)
+      const offline = await searchIndexedDB(query.value, props.sexFilter, props.includeDead)
       if (gen !== searchGeneration) return
       results.value = offline
     } else {
@@ -170,7 +173,7 @@ async function search() {
   }
 }
 
-async function searchIndexedDB(term, sexFilter) {
+async function searchIndexedDB(term, sexFilter, includeDead) {
   try {
     const lowerTerm = term.toLowerCase()
     let all = await db.animals.toArray()
@@ -181,6 +184,7 @@ async function searchIndexedDB(term, sexFilter) {
       .filter(
         (c) =>
           !c.deleted_at &&
+          (includeDead || c.status !== 'dead') &&
           ((c.tag_number && c.tag_number.toLowerCase().includes(lowerTerm)) ||
             (c.name && c.name.toLowerCase().includes(lowerTerm)))
       )

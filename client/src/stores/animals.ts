@@ -79,10 +79,13 @@ export const useAnimalsStore = defineStore('animals', () => {
     } catch (err) {
       if (seq !== fetchSeq) return
       if (isOfflineError(err)) {
-        const local = await db.animals.toArray()
+        let local = await db.animals.toArray()
         if (seq !== fetchSeq) return
+        // Same status rules as the server, so "All" hides dead animals offline too
+        if (params.status) local = local.filter((a) => a.status === params.status)
+        if (params.exclude_status) local = local.filter((a) => a.status !== params.exclude_status)
         animals.value = local
-        fullHerd.value = true
+        fullHerd.value = !params.status && !params.exclude_status
       } else {
         error.value = extractApiError(err)
       }

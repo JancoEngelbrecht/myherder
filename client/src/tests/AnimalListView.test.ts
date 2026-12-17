@@ -247,6 +247,23 @@ describe('AnimalListView', () => {
     expect(params).not.toHaveProperty('status')
   })
 
+  it('All leaves dead animals out; only the Dead chip shows them', async () => {
+    setAdmin()
+    const animalsStore = useAnimalsStore()
+    const fetchAll = vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
+    const wrapper = mount(AnimalListView, { global: { stubs } })
+    await flushPromises()
+
+    expect(fetchAll.mock.calls.at(-1)[0].exclude_status).toBe('dead')
+
+    const chips = wrapper.findAll('.filter-chips-wrap')[0].findAll('.chip')
+    const deadChip = chips.find((c) => c.text() === 'animals.filterDead')
+    await deadChip.trigger('click')
+    const params = fetchAll.mock.calls.at(-1)[0]
+    expect(params.status).toBe('dead')
+    expect(params).not.toHaveProperty('exclude_status')
+  })
+
   it('hides the Melk chip when the farm does not record milk', async () => {
     setAdmin()
     const { useFeatureFlagsStore } = await import('../stores/featureFlags')

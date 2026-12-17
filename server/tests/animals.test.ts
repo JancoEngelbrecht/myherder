@@ -65,6 +65,29 @@ describe('GET /api/animals', () => {
     expect(res.body.length).toBeGreaterThan(0)
   })
 
+  it('exclude_status leaves that status out', async () => {
+    const deadTag = `DEAD-${randomUUID().slice(0, 6)}`
+    const liveTag = `LIVE-${randomUUID().slice(0, 6)}`
+    await createAnimal({ tag_number: deadTag, status: 'dead' })
+    await createAnimal({ tag_number: liveTag, status: 'active' })
+
+    const res = await request(app)
+      .get('/api/animals?exclude_status=dead&page=1&limit=100')
+      .set('Authorization', adminToken())
+
+    expect(res.status).toBe(200)
+    expect(res.body.some((c) => c.status === 'dead')).toBe(false)
+    expect(res.body.some((c) => c.tag_number === liveTag)).toBe(true)
+    expect(Number(res.headers['x-total-count'])).toBe(res.body.length)
+  })
+
+  it('rejects an unknown exclude_status', async () => {
+    const res = await request(app)
+      .get('/api/animals?exclude_status=gone')
+      .set('Authorization', adminToken())
+    expect(res.status).toBe(400)
+  })
+
   it('respects pagination (limit + page)', async () => {
     // Insert enough animals so there is more than 1 page worth
     for (let i = 0; i < 3; i++) {

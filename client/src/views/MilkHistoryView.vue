@@ -69,6 +69,7 @@
             v-model="animalFilter"
             :placeholder="t('milkHistory.searchPlaceholder')"
             sex-filter="female"
+            include-dead
           />
         </div>
 
