@@ -187,6 +187,8 @@
     "saving": "Saving...",
     "cancel": "Cancel",
     "validationTag": "Tag number is required",
+    "tagTaken": "Tag {tag} is already used by an animal in your herd ({status}).",
+    "openTagOwner": "Open {tag}",
     "validationSex": "Sex is required",
     "selectBreed": "Select breed...",
     "isExternal": "External male (not on farm)",

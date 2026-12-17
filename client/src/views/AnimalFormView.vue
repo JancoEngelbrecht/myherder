@@ -39,6 +39,9 @@
             required
           />
           <span v-if="errors.tag_number" class="form-error">{{ errors.tag_number }}</span>
+          <router-link v-if="tagOwner" :to="`/animals/${tagOwner.id}`" class="tag-owner-link">
+            {{ t('animalForm.openTagOwner', { tag: tagOwner.tag_number }) }}
+          </router-link>
         </div>
 
         <!-- Name -->
@@ -342,6 +345,10 @@ watch(
 
 const apiError = ref('')
 const saving = ref(false)
+// The animal that already holds the typed tag (shown with a link to open it)
+const tagOwner = ref<{ id: string; tag_number: string } | null>(null)
+// Tag of the animal being edited: keeping it needs no check
+const savedTag = ref<string | null>(null)
 
 const statuses = ['active', 'dry', 'pregnant', 'sick', 'sold', 'dead']
 
@@ -366,6 +373,7 @@ onMounted(async () => {
         life_phase_override: animal.life_phase_override || null,
       })
       savedPhase.value = animal.life_phase_override || null
+      savedTag.value = animal.tag_number || null
     } catch {
       apiError.value = t('common.error')
     }
@@ -390,15 +398,40 @@ onMounted(async () => {
 
 function validate() {
   Object.keys(errors).forEach((k) => delete errors[k])
+  tagOwner.value = null
   if (!form.tag_number.trim()) errors.tag_number = t('animalForm.validationTag')
   if (!form.sex) errors.sex = t('animalForm.validationSex')
   return Object.keys(errors).length === 0
+}
+
+function showTagTaken(owner: { id: string; tag_number: string; status?: string }) {
+  errors.tag_number = t('animalForm.tagTaken', {
+    tag: owner.tag_number,
+    status: owner.status ? t(`status.${owner.status}`) : '',
+  })
+  tagOwner.value = owner
+}
+
+/** A tag held by another animal (dead and sold too) blocks saving, offline too. */
+async function tagIsTaken(): Promise<boolean> {
+  const tag = form.tag_number.trim()
+  if (isEdit.value && tag === (savedTag.value ?? '').trim()) return false
+  const owner = await animalsStore.findTagOwner(
+    tag,
+    isEdit.value ? (route.params.id as string) : undefined
+  )
+  if (owner) showTagTaken(owner)
+  return !!owner
 }
 
 async function handleSubmit() {
   if (!validate()) return
   saving.value = true
   apiError.value = ''
+  if (await tagIsTaken()) {
+    saving.value = false
+    return
+  }
 
   const payload: Record<string, unknown> = { ...form }
   if (!payload.dob) delete payload.dob
@@ -440,7 +473,10 @@ async function handleSubmit() {
       }
     }
   } catch (err) {
-    apiError.value = resolveError(extractApiError(err), t)
+    // The server knows the tag is taken (this phone's herd didn't have the animal yet)
+    const body = (err as any)?.response?.data
+    if (body?.code === 'TAG_TAKEN' && body.existing?.id) showTagTaken(body.existing)
+    else apiError.value = resolveError(extractApiError(err), t)
   } finally {
     saving.value = false
   }
@@ -484,6 +520,14 @@ function handleCancel() {
   font-size: 0.85rem;
   color: var(--primary-dark);
   margin-bottom: 12px;
+}
+
+.tag-owner-link {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.85rem;
 }
 
 .offspring-banner {

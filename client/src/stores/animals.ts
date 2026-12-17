@@ -153,6 +153,33 @@ export const useAnimalsStore = defineStore('animals', () => {
     }
   }
 
+  /**
+   * The animal on this phone that already holds the tag (letter case ignored, dead and
+   * sold included), other than exceptId. Best-effort: the server still guards the tag.
+   */
+  async function findTagOwner(tag: string, exceptId?: string): Promise<any | null> {
+    const want = String(tag ?? '')
+      .trim()
+      .toLowerCase()
+    if (!want) return null
+    try {
+      const owner = await db.animals
+        .filter(
+          (a) =>
+            !a.deleted_at &&
+            a.id !== exceptId &&
+            String(a.tag_number ?? '')
+              .trim()
+              .toLowerCase() === want
+        )
+        .first()
+      return owner ?? null
+    } catch (e) {
+      console.warn('[animals] tag check unavailable', e)
+      return null
+    }
+  }
+
   async function fetchOne(id: string) {
     try {
       const { data: animal } = await api.get(`/animals/${id}`)
@@ -242,6 +269,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     offlineSkippedFilters,
     fetchAll,
     fetchOne,
+    findTagOwner,
     create,
     update,
     remove,

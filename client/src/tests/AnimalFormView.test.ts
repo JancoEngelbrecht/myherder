@@ -8,6 +8,8 @@ const mockReplace = vi.fn()
 let mockRouteParams = {}
 let mockRouteQuery = {}
 let mockRoutePath = '/animals/new'
+// Animals on the phone, for the taken-tag check (db.animals.filter)
+let mockHerd: any[] = []
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -57,6 +59,7 @@ vi.mock('../services/syncManager', () => {
 vi.mock('../db/indexedDB', () => ({
   default: {
     animals: {
+      filter: vi.fn((fn) => ({ first: () => Promise.resolve(mockHerd.find(fn)) })),
       toArray: vi.fn().mockResolvedValue([]),
       bulkPut: vi.fn(),
       put: vi.fn(),
@@ -165,6 +168,7 @@ beforeEach(() => {
   mockRouteParams = {}
   mockRouteQuery = {}
   mockRoutePath = '/animals/new'
+  mockHerd = []
 })
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -447,5 +451,99 @@ describe('AnimalFormView — offspring mode', () => {
     await wrapper.find('#animal-dob').setValue('12/05/20')
     const form = wrapper.find('form').element as HTMLFormElement
     expect(form.checkValidity()).toBe(false)
+  })
+})
+
+// ── Taken tag (Phase 24) ─────────────────────────────────────────────────────
+
+describe('AnimalFormView — a taken tag is caught before saving', () => {
+  const DEAD = { id: 'd1', tag_number: 'TAG-DEAD', name: null, status: 'dead' }
+  const tagStubs = {
+    ...stubs,
+    RouterLink: { template: '<a class="rl" :data-to="to"><slot /></a>', props: ['to'] },
+  }
+
+  async function submitTag(tag: string) {
+    const wrapper = createWrapper({ global: { stubs: tagStubs } })
+    await flushPromises()
+    await wrapper.find('input[type="text"]').setValue(tag)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('a tag held by a dead animal blocks the create, with a link to that animal', async () => {
+    mockHerd = [DEAD]
+    const wrapper = await submitTag('TAG-DEAD')
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.find('.form-error').text()).toBe('animalForm.tagTaken')
+    const link = wrapper.find('.tag-owner-link')
+    expect(link.attributes('data-to')).toBe('/animals/d1')
+    expect(link.text()).toBe('animalForm.openTagOwner')
+  })
+
+  it('letter case and spaces are ignored', async () => {
+    mockHerd = [DEAD]
+    await submitTag('  tag-dead ')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('a deleted animal does not hold its tag', async () => {
+    mockHerd = [{ ...DEAD, deleted_at: '2026-12-01T00:00:00Z' }]
+    api.post.mockResolvedValue({ data: { id: 'n1', tag_number: 'TAG-DEAD' } })
+    await submitTag('TAG-DEAD')
+    expect(api.post).toHaveBeenCalled()
+  })
+
+  describe('edit', () => {
+    beforeEach(() => {
+      mockRouteParams = { id: 'animal-1' }
+      mockRoutePath = '/animals/animal-1/edit'
+    })
+
+    it('keeping its own tag saves', async () => {
+      mockHerd = [{ id: 'animal-1', tag_number: 'TAG-001', status: 'active' }]
+      api.put.mockResolvedValue({ data: { id: 'animal-1', tag_number: 'TAG-001' } })
+      const wrapper = await submitTag('TAG-001')
+      expect(wrapper.find('.tag-owner-link').exists()).toBe(false)
+      expect(mockReplace).toHaveBeenCalledWith('/animals/animal-1')
+    })
+
+    it('renaming to a taken tag is blocked', async () => {
+      mockHerd = [{ id: 'animal-1', tag_number: 'TAG-001', status: 'active' }, DEAD]
+      const wrapper = await submitTag('TAG-DEAD')
+      expect(api.put).not.toHaveBeenCalled()
+      expect(wrapper.find('.tag-owner-link').attributes('data-to')).toBe('/animals/d1')
+    })
+  })
+
+  it('the server answering TAG_TAKEN shows the same error and link', async () => {
+    api.post.mockRejectedValue({
+      message: 'Tag number already in use',
+      response: {
+        status: 409,
+        data: {
+          error: 'Tag number already in use',
+          code: 'TAG_TAKEN',
+          existing: { id: 's9', tag_number: 'S9', name: null, status: 'sold' },
+        },
+      },
+    })
+    const wrapper = await submitTag('S9')
+
+    expect(wrapper.find('.form-error').text()).toBe('animalForm.tagTaken')
+    expect(wrapper.find('.tag-owner-link').attributes('data-to')).toBe('/animals/s9')
+    expect(wrapper.find('.error-box').exists()).toBe(false)
+  })
+
+  it('another 409 keeps the old error message', async () => {
+    api.post.mockRejectedValue({
+      message: 'Something else',
+      response: { status: 409, data: { error: 'Something else' } },
+    })
+    const wrapper = await submitTag('NEW-1')
+    expect(wrapper.find('.tag-owner-link').exists()).toBe(false)
+    expect(wrapper.find('.error-box').text()).toBe('Something else')
   })
 })

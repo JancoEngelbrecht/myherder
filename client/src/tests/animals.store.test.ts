@@ -543,6 +543,27 @@ describe('animalsStore.fetchAll — integration', () => {
   })
 })
 
+describe('animalsStore.findTagOwner', () => {
+  beforeEach(async () => {
+    await db.animals.bulkPut([
+      { id: 'd1', tag_number: 'Tag-7', status: 'dead' },
+      { id: 'x1', tag_number: 'GONE', status: 'active', deleted_at: '2026-12-01T00:00:00Z' },
+    ])
+  })
+
+  it('finds a dead animal holding the tag, letter case and spaces ignored', async () => {
+    const owner = await useAnimalsStore().findTagOwner('  tag-7 ')
+    expect(owner).toMatchObject({ id: 'd1', status: 'dead' })
+  })
+
+  it('skips the animal being edited, deleted animals and an empty tag', async () => {
+    const store = useAnimalsStore()
+    expect(await store.findTagOwner('TAG-7', 'd1')).toBeNull()
+    expect(await store.findTagOwner('gone')).toBeNull()
+    expect(await store.findTagOwner('  ')).toBeNull()
+  })
+})
+
 // ═══════════════════════════════════════════════════════════════
 // Integration: fetchOne
 // ═══════════════════════════════════════════════════════════════

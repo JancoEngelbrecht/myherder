@@ -230,6 +230,8 @@
     "saving": "Stoor...",
     "cancel": "Kanselleer",
     "validationTag": "Tagnommer is verpligtend",
+    "tagTaken": "Tag {tag} word reeds deur 'n dier in jou kudde gebruik ({status}).",
+    "openTagOwner": "Maak {tag} oop",
     "validationSex": "Geslag is verpligtend",
     "selectBreed": "Kies ras...",
     "isExternal": "Eksterne mannetjie (nie op plaas nie)",
