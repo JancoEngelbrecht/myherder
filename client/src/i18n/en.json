@@ -641,7 +641,7 @@
     "conflictsHint": "Someone changed these records on another device first, or the server rejected the change. The app now shows the saved version — check it and enter your change again if needed.",
     "conflictEditedElsewhere": "Changed on another device first",
     "dismiss": "Dismiss",
-    "clearFailedConfirm": "Discard {count} change(s) that could not be saved? This cannot be undone.",
+    "clearFailedConfirm": "Discard {count} change(s) that could not be saved? They will be removed from this phone. This cannot be undone.",
     "yourEntry": "Your entry",
     "conflictDuplicate": "Already recorded on another device",
     "conflictDeleted": "This record was deleted on another device",

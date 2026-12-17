@@ -577,11 +577,23 @@ async function replaceFromServer(tableName: string, rows: any[], snapshotAt: str
   await cacheServerRows(tableName, rows)
 }
 
+/** syncMeta key: the next pull must be a full one (see requestFullPull). */
+const FORCE_FULL_PULL_KEY = 'forceFullPull'
+
+/**
+ * Make the next pull a full one, which puts the server copy back over local rows
+ * without unsent changes. Kept until a full pull succeeds, so it also works when
+ * asked for offline. (lastPullTimestamp stays: clearing it would read as "never synced".)
+ */
+async function requestFullPull() {
+  await db.syncMeta.put({ key: FORCE_FULL_PULL_KEY, value: true })
+}
+
 async function pullChanges(fullPull = false) {
   try {
     // windowed: this build prunes by the reported window (older builds get full history)
     const params: Record<string, unknown> = { windowed: 1 }
-    if (fullPull) {
+    if (fullPull || (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value) {
       params.full = 1
     } else {
       const meta = await db.syncMeta.get('lastPullTimestamp')
@@ -646,6 +658,7 @@ async function pullChanges(fullPull = false) {
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
+    if (isFull) await db.syncMeta.delete(FORCE_FULL_PULL_KEY)
     lastSyncTime.value = syncedAt
     if (animalsChanged) animalsVersion.value++
   } catch (err) {
@@ -817,6 +830,8 @@ export {
   enqueue,
   enqueueMany,
   hasPending,
+  tableFor,
+  requestFullPull,
   getPending,
   getPendingCount,
   dismissConflict,

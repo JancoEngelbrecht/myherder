@@ -14,6 +14,8 @@ import {
   dismissConflict,
   clearConflicts,
   MAX_ATTEMPTS,
+  tableFor,
+  requestFullPull,
 } from '../services/syncManager'
 import db from '../db/indexedDB'
 
@@ -67,9 +69,28 @@ export const useSyncStore = defineStore('sync', () => {
     await sync()
   }
 
+  /**
+   * Discard the changes the server refused, and what they left on this phone: a
+   * create never reached the server, so its local row goes too (same transaction,
+   * works offline). A dropped update/delete left the local row different from the
+   * server's, so the next pull is a full one, which puts the server copy back.
+   */
   async function clearFailed() {
     const failed = await db.syncQueue.where('attempts').aboveOrEqual(MAX_ATTEMPTS).toArray()
-    await db.syncQueue.bulkDelete(failed.map((e: any) => e.autoId))
+    const localTables = new Set(db.tables.map((t) => t.name))
+    const creates = failed.filter(
+      (e: any) => e.action === 'create' && localTables.has(tableFor(e.entityType))
+    )
+    const tables = [...new Set(creates.map((e: any) => tableFor(e.entityType)))]
+    await db.transaction(
+      'rw',
+      [db.syncQueue, ...tables.map((name) => db.table(name))],
+      async () => {
+        await db.syncQueue.bulkDelete(failed.map((e: any) => e.autoId))
+        for (const entry of creates) await db.table(tableFor(entry.entityType)).delete(entry.id)
+      }
+    )
+    if (failed.some((e: any) => e.action !== 'create')) await requestFullPull()
     await sync()
   }
 

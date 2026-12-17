@@ -641,7 +641,7 @@
     "conflictsHint": "Iemand het hierdie rekords eers op 'n ander toestel verander, of die bediener het die verandering geweier. Die toep wys nou die gestoorde weergawe — kontroleer dit en voer jou verandering weer in indien nodig.",
     "conflictEditedElsewhere": "Eers op 'n ander toestel verander",
     "dismiss": "Maak toe",
-    "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Dit kan nie ontdoen word nie.",
+    "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Hulle word van hierdie foon verwyder. Dit kan nie ontdoen word nie.",
     "yourEntry": "Jou inskrywing",
     "conflictDuplicate": "Reeds op 'n ander toestel aangeteken",
     "conflictDeleted": "Hierdie rekord is op 'n ander toestel uitgevee",

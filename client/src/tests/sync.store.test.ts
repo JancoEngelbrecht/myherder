@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useSyncStore } from '../stores/sync'
 import db from '../db/indexedDB'
+import _api from '../services/api'
 import {
   isOnline,
   pendingCount,
@@ -140,6 +141,74 @@ describe('sync store — clearFailed', () => {
     const remaining = await db.syncQueue.toArray()
     expect(remaining).toHaveLength(1)
     expect(remaining[0].id).toBe('cow-ok')
+  })
+})
+
+// Phase 23: clearing failed entries leaves the phone showing what the server has
+describe('sync store — clearFailed leaves nothing behind', () => {
+  const api = _api as any
+  const failed = (over: Record<string, unknown>) => ({
+    entityType: 'milkRecords',
+    data: {},
+    createdAt: '2026-01-01T00:00:00Z',
+    attempts: 5,
+    lastError: 'Animal not found',
+    ...over,
+  })
+
+  beforeEach(async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    api.post.mockResolvedValue({ data: { results: [] } })
+    api.get.mockResolvedValue({ data: { syncedAt: '2026-01-02T00:00:00Z' } })
+  })
+
+  const pullParams = () =>
+    api.get.mock.calls.filter(([url]) => url === '/sync/pull').map(([, opts]) => opts.params)
+
+  it('removes the local record of a failed create (it never reached the server)', async () => {
+    await db.milkRecords.put({ id: 'm-1', animal_id: 'gone', litres: 7 })
+    await db.milkRecords.put({ id: 'm-2', animal_id: 'cow', litres: 4 })
+    await db.syncQueue.add(failed({ id: 'm-1', action: 'create' }))
+    await db.syncQueue.add(failed({ id: 'm-2', action: 'update', attempts: 1 }))
+
+    await useSyncStore().clearFailed()
+
+    expect(await db.milkRecords.get('m-1')).toBeUndefined()
+    // Another record's unsent change is untouched
+    expect(await db.milkRecords.get('m-2')).toBeTruthy()
+    expect((await db.syncQueue.toArray()).map((e) => e.id)).toEqual(['m-2'])
+  })
+
+  it('only-create failures do not force a full pull', async () => {
+    await db.syncQueue.add(failed({ id: 'm-1', action: 'create' }))
+
+    await useSyncStore().clearFailed()
+
+    expect(pullParams().every((p) => !p.full)).toBe(true)
+  })
+
+  it('a failed update or delete makes the next pull a full one, which puts the server copy back', async () => {
+    await db.syncQueue.add(failed({ id: 'm-1', action: 'update' }))
+    _onLine = false
+    isOnline.value = false
+    api.get.mockRejectedValueOnce(new Error('Network Error'))
+
+    // Offline now: the full pull waits for the first pull after reconnecting
+    await useSyncStore().clearFailed()
+    _onLine = true
+    isOnline.value = true
+    api.get.mockResolvedValue({
+      data: { milkRecords: [{ id: 'm-1', litres: 4 }], syncedAt: '2026-01-02T00:00:00Z' },
+    })
+    await useSyncStore().triggerSync()
+
+    expect(pullParams().at(-1)).toMatchObject({ full: 1 })
+    expect(await db.milkRecords.get('m-1')).toMatchObject({ litres: 4 })
+    // Done once: the pull after that is incremental again
+    await useSyncStore().triggerSync()
+    expect(pullParams().at(-1).full).toBeUndefined()
+    // The last sync time was never cleared (no "Never synced" after clearing)
+    expect((await db.syncMeta.get('lastPullTimestamp')).value).toBe('2026-01-02T00:00:00Z')
   })
 })
 
