@@ -27,6 +27,9 @@ vi.mock('../db/indexedDB', () => ({
 }))
 
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  WRITE_TIMEOUT_MS: 8000,
+  noteUnreachable: vi.fn(),
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),

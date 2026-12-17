@@ -16,6 +16,7 @@
               <span class="status-dot" :class="dotClass" />
               <span class="status-label">{{ statusText }}</span>
             </div>
+            <p v-if="weakSignal" class="weak-hint" role="status">{{ t('sync.weakSignalHint') }}</p>
 
             <!-- Last sync time -->
             <div v-if="syncStore.lastSyncTime" class="info-row">
@@ -181,13 +182,19 @@ const DOT_MAP = {
   pending: 'pending',
   offline: 'offline',
   'offline-pending': 'offline',
+  weak: 'weak',
+  'weak-pending': 'weak',
 }
 const dotClass = computed(() => DOT_MAP[syncStore.syncStatus] || 'synced')
+
+const weakSignal = computed(() => syncStore.connection === 'weak')
 
 const statusText = computed(() => {
   const s = syncStore.syncStatus
   const waiting = syncStore.activePendingCount
   if (s === 'syncing') return t('sync.syncing')
+  if (s === 'weak-pending' && waiting > 0) return t('sync.weakPending', { count: waiting })
+  if (s === 'weak' || s === 'weak-pending') return t('sync.weakSignal')
   // Only failed entries left: they are not waiting to be sent (listed below)
   if (s === 'offline-pending') {
     return waiting > 0 ? t('sync.offlinePending', { count: waiting }) : t('sync.offline')
@@ -343,6 +350,15 @@ async function handleClearFailed() {
 }
 .status-dot.offline {
   background: var(--danger);
+}
+.status-dot.weak {
+  border: 2px solid var(--warning);
+}
+
+.weak-hint {
+  margin: -4px 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
 }
 
 .status-label {

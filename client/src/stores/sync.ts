@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed } from 'vue'
 import {
+  connection,
   isOnline,
   pendingCount,
   isSyncing,
@@ -24,6 +25,8 @@ export const useSyncStore = defineStore('sync', () => {
 
   const syncStatus = computed(() => {
     if (isSyncing.value) return 'syncing'
+    // Connected, but requests get no answer: the phone's data is shown, saves wait here
+    if (connection.value === 'weak') return pendingCount.value > 0 ? 'weak-pending' : 'weak'
     if (!isOnline.value && pendingCount.value > 0) return 'offline-pending'
     if (!isOnline.value) return 'offline'
     if (pendingCount.value > 0) return 'pending'
@@ -111,6 +114,7 @@ export const useSyncStore = defineStore('sync', () => {
 
   return {
     // Reactive state (pass-through from syncManager)
+    connection,
     isOnline,
     pendingCount,
     isSyncing,

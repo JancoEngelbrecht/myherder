@@ -28,6 +28,9 @@ vi.mock('../db/indexedDB', () => ({
 }))
 
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  WRITE_TIMEOUT_MS: 8000,
+  noteUnreachable: vi.fn(),
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
@@ -122,7 +125,8 @@ describe('useBreedTypesStore', () => {
 
       expect(api.post).toHaveBeenCalledWith(
         '/breed-types',
-        expect.objectContaining({ name: 'Holstein', id: expect.any(String) })
+        expect.objectContaining({ name: 'Holstein', id: expect.any(String) }),
+        { timeout: 8000 }
       )
       expect(store.types).toContainEqual(created)
       expect(result).toEqual(created)
@@ -142,7 +146,11 @@ describe('useBreedTypesStore', () => {
 
       const result = await store.update('bt-1', { name: 'Holstein Friesian' })
 
-      expect(api.put).toHaveBeenCalledWith('/breed-types/bt-1', { name: 'Holstein Friesian' })
+      expect(api.put).toHaveBeenCalledWith(
+        '/breed-types/bt-1',
+        { name: 'Holstein Friesian' },
+        { timeout: 8000 }
+      )
       expect(store.types[0].name).toBe('Holstein Friesian')
       expect(result).toEqual(updated)
     })
@@ -159,7 +167,7 @@ describe('useBreedTypesStore', () => {
 
       await store.remove('bt-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/breed-types/bt-1')
+      expect(api.delete).toHaveBeenCalledWith('/breed-types/bt-1', { timeout: 8000 })
       expect(store.types).toHaveLength(1)
       expect(store.types[0].id).toBe('bt-2')
     })

@@ -3,6 +3,8 @@ import { ref, computed } from 'vue'
 import api from '../services/api'
 import db, { initDb, closeDb } from '../db/indexedDB'
 import {
+  WRITE_TIMEOUT_MS,
+  connection,
   initialSync,
   isOfflineError,
   pushChanges,
@@ -203,7 +205,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function tryOfflineLogin(): Promise<boolean> {
+  /**
+   * Log in with the session this phone kept, without the server. Only the user who
+   * owns that session (a shared phone must not open someone else's login).
+   */
+  async function tryOfflineLogin(username: string): Promise<boolean> {
     try {
       // Ensure farm-scoped DB is initialized for offline reads
       const storedFarmId = localStorage.getItem('farm_id')
@@ -212,6 +218,9 @@ export const useAuthStore = defineStore('auth', () => {
 
       const stored = await db.auth.get('session')
       if (!stored?.token) return false
+      const sameUser =
+        String(stored.user?.username ?? '').toLowerCase() === username.trim().toLowerCase()
+      if (!sameUser) return false
 
       const payload = decodeToken(stored.token)
       if (!payload) return false
@@ -226,13 +235,21 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** Not online (weak signal or offline): the phone's own session first, no 15 s wait. */
+  async function offlineLoginFirst(username: string) {
+    if (connection.value === 'online') return null
+    return (await tryOfflineLogin(username)) ? { token: token.value, user: user.value } : null
+  }
+
   async function login(username: string, password: string, farmCode?: string, rememberMe = false) {
+    const offline = await offlineLoginFirst(username)
+    if (offline) return offline
     try {
       const body: Record<string, string | boolean> = { username, password }
       if (farmCode) body.farm_code = farmCode
       if (rememberMe) body.remember_me = true
 
-      const { data } = await api.post('/auth/login', body)
+      const { data } = await api.post('/auth/login', body, { timeout: WRITE_TIMEOUT_MS })
 
       // 2FA flows
       if (data.requires_totp_setup) {
@@ -253,7 +270,7 @@ export const useAuthStore = defineStore('auth', () => {
       return data
     } catch (err) {
       if (isOfflineError(err)) {
-        const offlineOk = await tryOfflineLogin()
+        const offlineOk = await tryOfflineLogin(username)
         if (offlineOk) return { token: token.value, user: user.value }
         throw new Error('offline-no-session')
       }
@@ -262,16 +279,18 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function loginPin(username: string, pin: string, farmCode: string, rememberMe = false) {
+    const offline = await offlineLoginFirst(username)
+    if (offline) return offline
     try {
       const body: Record<string, string | boolean> = { username, pin, farm_code: farmCode }
       if (rememberMe) body.remember_me = true
-      const { data } = await api.post('/auth/login-pin', body)
+      const { data } = await api.post('/auth/login-pin', body, { timeout: WRITE_TIMEOUT_MS })
       await setSession(data)
       if (farmCode) localStorage.setItem('farm_code', farmCode)
       return data
     } catch (err) {
       if (isOfflineError(err)) {
-        const offlineOk = await tryOfflineLogin()
+        const offlineOk = await tryOfflineLogin(username)
         if (offlineOk) return { token: token.value, user: user.value }
         throw new Error('offline-no-session')
       }

@@ -4,7 +4,7 @@ import { useSyncStore } from '../stores/sync'
 import db from '../db/indexedDB'
 import _api from '../services/api'
 import {
-  isOnline,
+  connection,
   pendingCount,
   isSyncing,
   lastSyncTime,
@@ -35,7 +35,7 @@ async function clearAllTables() {
 beforeEach(async () => {
   vi.clearAllMocks()
   _onLine = true
-  isOnline.value = true
+  connection.value = 'online'
   isSyncing.value = false
   pendingCount.value = 0
   lastSyncTime.value = null
@@ -190,13 +190,13 @@ describe('sync store — clearFailed leaves nothing behind', () => {
   it('a failed update or delete makes the next pull a full one, which puts the server copy back', async () => {
     await db.syncQueue.add(failed({ id: 'm-1', action: 'update' }))
     _onLine = false
-    isOnline.value = false
+    connection.value = 'offline'
     api.get.mockRejectedValueOnce(new Error('Network Error'))
 
     // Offline now: the full pull waits for the first pull after reconnecting
     await useSyncStore().clearFailed()
     _onLine = true
-    isOnline.value = true
+    connection.value = 'online'
     api.get.mockResolvedValue({
       data: { milkRecords: [{ id: 'm-1', litres: 4 }], syncedAt: '2026-01-02T00:00:00Z' },
     })

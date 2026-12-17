@@ -28,6 +28,9 @@ vi.mock('../services/api', () => ({
 vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
   return {
+    connection: { value: 'online' },
+    WRITE_TIMEOUT_MS: 8000,
+    noteUnreachable: vi.fn(),
     isOnline: ref(true),
     pendingCount: ref(0),
     isSyncing: ref(false),

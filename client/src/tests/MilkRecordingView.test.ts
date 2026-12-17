@@ -12,10 +12,12 @@ vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
-vi.mock('../services/syncManager', () => {
-  const { ref } = require('vue')
+vi.mock('../services/syncManager', async () => {
+  const { ref, computed } = await import('vue')
+  const connection = ref('online')
   return {
-    isOnline: ref(true),
+    connection,
+    isOnline: computed(() => connection.value === 'online'),
     animalsVersion: ref(0),
     pendingCount: ref(0),
     isSyncing: ref(false),
@@ -66,7 +68,7 @@ import MilkRecordingView from '../views/MilkRecordingView.vue'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
-import { animalsVersion, isOnline, isOfflineError } from '../services/syncManager'
+import { animalsVersion, connection, isOfflineError } from '../services/syncManager'
 import db from '../db/indexedDB'
 
 const api = _api as unknown as MockedApi
@@ -113,7 +115,7 @@ beforeEach(() => {
 describe('MilkRecordingView', () => {
   it('offline: a calm notice instead of the red error banner, reloads when back online', async () => {
     vi.mocked(isOfflineError).mockReturnValue(true)
-    isOnline.value = false
+    connection.value = 'offline'
     const wrapper = createWrapper()
     api.get.mockImplementation((url) =>
       url === '/milk-records'
@@ -129,7 +131,7 @@ describe('MilkRecordingView', () => {
     const sessionReads = () => api.get.mock.calls.filter(([url]) => url === '/milk-records').length
     const before = sessionReads()
     api.get.mockImplementation(() => Promise.resolve({ data: [] }))
-    isOnline.value = true
+    connection.value = 'online'
     await flushPromises()
     expect(sessionReads()).toBe(before + 1)
     expect(wrapper.find('.offline-note').exists()).toBe(false)

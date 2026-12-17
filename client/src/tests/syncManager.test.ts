@@ -38,6 +38,7 @@ import {
   waitingItems,
   dismissConflict,
   MAX_ATTEMPTS,
+  connection,
   isOnline,
   isSyncing,
   lastSyncTime,
@@ -68,7 +69,7 @@ async function clearAllTables() {
 }
 
 function resetState() {
-  isOnline.value = true
+  connection.value = 'online'
   isSyncing.value = false
   pendingCount.value = 0
   lastSyncTime.value = null
@@ -260,25 +261,29 @@ describe('syncManager — pushChanges', () => {
 
     await pushChanges()
 
-    expect(api.post).toHaveBeenCalledWith('/sync/push', {
-      deviceId: expect.any(String),
-      changes: [
-        {
-          id: 'cow-1',
-          entityType: 'animals',
-          action: 'create',
-          data: { id: 'cow-1', name: 'A' },
-          baseUpdatedAt: null,
-        },
-        {
-          id: 'cow-2',
-          entityType: 'animals',
-          action: 'update',
-          data: { name: 'B' },
-          baseUpdatedAt: 'T1',
-        },
-      ],
-    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/sync/push',
+      {
+        deviceId: expect.any(String),
+        changes: [
+          {
+            id: 'cow-1',
+            entityType: 'animals',
+            action: 'create',
+            data: { id: 'cow-1', name: 'A' },
+            baseUpdatedAt: null,
+          },
+          {
+            id: 'cow-2',
+            entityType: 'animals',
+            action: 'update',
+            data: { name: 'B' },
+            baseUpdatedAt: 'T1',
+          },
+        ],
+      },
+      { timeout: 60_000 }
+    )
     expect(await getPendingCount()).toBe(0)
     // In-flight marks are cleared afterwards
     expect((await db.syncQueue.toArray()).every((e) => !e.pushingSince)).toBe(true)
@@ -680,7 +685,10 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges()
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
+      params: { windowed: 1, full: 1 },
+      timeout: 60_000,
+    })
   })
 
   it('calls GET /sync/pull?since=<timestamp> when lastPullTimestamp exists', async () => {
@@ -692,6 +700,7 @@ describe('syncManager — pullChanges', () => {
 
     expect(api.get).toHaveBeenCalledWith('/sync/pull', {
       params: { windowed: 1, since: '2026-01-01T00:00:00Z' },
+      timeout: 60_000,
     })
   })
 
@@ -702,7 +711,10 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
+      params: { windowed: 1, full: 1 },
+      timeout: 60_000,
+    })
   })
 
   it('bulk-upserts records into IndexedDB tables', async () => {
@@ -1163,7 +1175,7 @@ describe('syncManager — sync()', () => {
   })
 
   it('sets isOnline = true on success', async () => {
-    isOnline.value = false
+    connection.value = 'offline'
     api.get.mockResolvedValue({
       data: {
         animals: [],
@@ -1243,7 +1255,10 @@ describe('syncManager — initialSync()', () => {
 
     await initialSync(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', { params: { windowed: 1, full: 1 } })
+    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
+      params: { windowed: 1, full: 1 },
+      timeout: 60_000,
+    })
   })
 })
 

@@ -17,6 +17,7 @@
     "test:coverage": "jest --coverage",
     "test:mysql": "node scripts/test-mysql.js",
     "test:push-e2e": "node scripts/push-e2e.js",
+    "test:weak-signal": "node scripts/weak-signal-check.cjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{js,ts,vue,json,css,md}\"",

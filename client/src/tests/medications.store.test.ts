@@ -28,6 +28,9 @@ vi.mock('../db/indexedDB', () => ({
 }))
 
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  WRITE_TIMEOUT_MS: 8000,
+  noteUnreachable: vi.fn(),
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
@@ -122,7 +125,8 @@ describe('useMedicationsStore', () => {
 
       expect(api.post).toHaveBeenCalledWith(
         '/medications',
-        expect.objectContaining({ name: 'Penicillin', id: expect.any(String) })
+        expect.objectContaining({ name: 'Penicillin', id: expect.any(String) }),
+        { timeout: 8000 }
       )
       expect(store.medications).toContainEqual(created)
       expect(result).toEqual(created)
@@ -142,7 +146,11 @@ describe('useMedicationsStore', () => {
 
       const result = await store.update('med-1', { name: 'Amoxicillin' })
 
-      expect(api.put).toHaveBeenCalledWith('/medications/med-1', { name: 'Amoxicillin' })
+      expect(api.put).toHaveBeenCalledWith(
+        '/medications/med-1',
+        { name: 'Amoxicillin' },
+        { timeout: 8000 }
+      )
       expect(store.medications[0].name).toBe('Amoxicillin')
       expect(result).toEqual(updated)
     })
@@ -159,7 +167,7 @@ describe('useMedicationsStore', () => {
 
       await store.remove('med-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/medications/med-1')
+      expect(api.delete).toHaveBeenCalledWith('/medications/med-1', { timeout: 8000 })
       expect(store.medications).toHaveLength(1)
       expect(store.medications[0].id).toBe('med-2')
     })

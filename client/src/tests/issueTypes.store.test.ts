@@ -27,6 +27,9 @@ vi.mock('../db/indexedDB', () => ({
 }))
 
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  WRITE_TIMEOUT_MS: 8000,
+  noteUnreachable: vi.fn(),
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
@@ -146,7 +149,8 @@ describe('useIssueTypesStore', () => {
 
       expect(api.post).toHaveBeenCalledWith(
         '/issue-types',
-        expect.objectContaining({ name: 'Pink Eye', id: expect.any(String) })
+        expect.objectContaining({ name: 'Pink Eye', id: expect.any(String) }),
+        { timeout: 8000 }
       )
       expect(store.issueTypes).toContainEqual(newType)
       expect(result).toEqual(newType)
@@ -166,10 +170,11 @@ describe('useIssueTypesStore', () => {
 
       const result = await store.update('type-1', { name: 'Bovine Mastitis', emoji: '🩺' })
 
-      expect(api.put).toHaveBeenCalledWith('/issue-types/type-1', {
-        name: 'Bovine Mastitis',
-        emoji: '🩺',
-      })
+      expect(api.put).toHaveBeenCalledWith(
+        '/issue-types/type-1',
+        { name: 'Bovine Mastitis', emoji: '🩺' },
+        { timeout: 8000 }
+      )
       expect(store.issueTypes[0].name).toBe('Bovine Mastitis')
       expect(result).toEqual(updated)
     })
@@ -203,7 +208,7 @@ describe('useIssueTypesStore', () => {
 
       await store.remove('del-1')
 
-      expect(api.delete).toHaveBeenCalledWith('/issue-types/del-1')
+      expect(api.delete).toHaveBeenCalledWith('/issue-types/del-1', { timeout: 8000 })
       expect(store.issueTypes).toHaveLength(1)
       expect(store.issueTypes[0].id).toBe('keep-1')
     })

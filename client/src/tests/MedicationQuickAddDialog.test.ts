@@ -6,6 +6,9 @@ vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  WRITE_TIMEOUT_MS: 8000,
+  noteUnreachable: vi.fn(),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
   enqueue: vi.fn(),

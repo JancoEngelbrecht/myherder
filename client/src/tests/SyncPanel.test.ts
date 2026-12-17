@@ -3,9 +3,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 import SyncPanel from '../components/molecules/SyncPanel.vue'
 
 vi.mock('../services/syncManager', () => {
-  const { ref } = require('vue')
+  const { ref, computed } = require('vue')
+  const connection = ref('online')
   return {
-    isOnline: ref(true),
+    connection,
+    isOnline: computed(() => connection.value === 'online'),
     pendingCount: ref(0),
     isSyncing: ref(false),
     lastSyncTime: ref(null),
@@ -52,6 +54,32 @@ describe('SyncPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('.sync-panel').exists()).toBe(true)
+  })
+
+  it('weak signal: explains that saved data is shown and changes stay on the phone', async () => {
+    const syncManager = await import('../services/syncManager')
+    syncManager.connection.value = 'weak'
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.status-label').text()).toBe('sync.weakSignal')
+    expect(wrapper.find('.status-dot').classes()).toContain('weak')
+    expect(wrapper.find('.weak-hint').text()).toBe('sync.weakSignalHint')
+    // Sync now stays available: it always tries
+    expect(wrapper.find('.btn-primary').attributes('disabled')).toBeUndefined()
+    syncManager.connection.value = 'online'
+  })
+
+  it('no weak hint while online', async () => {
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.find('.weak-hint').exists()).toBe(false)
   })
 
   it('does not render panel content when show prop is false', () => {

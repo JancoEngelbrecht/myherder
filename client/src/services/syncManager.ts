@@ -1,11 +1,22 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
+import axios from 'axios'
 import db, { ensureDeviceId, openDb } from '../db/indexedDB'
 import api from './api'
 
 // ── Reactive State ──────────────────────────────────────────────
 
-const isOnline = ref(navigator.onLine)
+/**
+ * What the app may expect from the network:
+ *   online  — requests get answers
+ *   weak    — the device says it is connected, but a request timed out or got no
+ *             answer (dropping signal, Wi-Fi without internet). Treated as offline.
+ *   offline — the device has no network (navigator.onLine false)
+ */
+type Connection = 'online' | 'weak' | 'offline'
+const connection = ref<Connection>(navigator.onLine === false ? 'offline' : 'online')
+/** Read-only for callers: only this module decides the connection state. */
+const isOnline = computed(() => connection.value === 'online')
 const pendingCount = ref(0)
 const isSyncing = ref(false)
 const lastSyncTime = ref(null)
@@ -386,16 +397,20 @@ async function pushChanges() {
 
   try {
     const deviceId = await ensureDeviceId()
-    const { data: response } = await api.post('/sync/push', {
-      deviceId,
-      changes: batch.map((entry) => ({
-        id: entry.id,
-        entityType: entry.entityType,
-        action: entry.action,
-        data: entry.data,
-        baseUpdatedAt: entry.baseUpdatedAt ?? null,
-      })),
-    })
+    const { data: response } = await api.post(
+      '/sync/push',
+      {
+        deviceId,
+        changes: batch.map((entry) => ({
+          id: entry.id,
+          entityType: entry.entityType,
+          action: entry.action,
+          data: entry.data,
+          baseUpdatedAt: entry.baseUpdatedAt ?? null,
+        })),
+      },
+      { timeout: SYNC_TIMEOUT_MS }
+    )
     // Results come back in the same order as the changes
     for (let i = 0; i < batch.length; i++) {
       const result = response.results?.[i]
@@ -403,7 +418,7 @@ async function pushChanges() {
     }
   } catch (err) {
     if (isOfflineError(err)) {
-      isOnline.value = false
+      noteUnreachable()
     } else if (!isBatchFault(err)) {
       // Not about these entries (expired login, rate limit, server down):
       // keep them queued untouched; the next sync retries
@@ -608,7 +623,7 @@ async function pullChanges(fullPull = false) {
       }
     }
 
-    const { data } = await api.get('/sync/pull', { params })
+    const { data } = await api.get('/sync/pull', { params, timeout: SYNC_TIMEOUT_MS })
     const isFull = !!params.full || data.fullPull === true
 
     // Saved before anything is pruned, so a pull that fails midway still leaves
@@ -671,13 +686,16 @@ async function pullChanges(fullPull = false) {
     lastSyncTime.value = syncedAt
     if (animalsChanged) animalsVersion.value++
   } catch (err) {
-    if (isOfflineError(err)) {
-      isOnline.value = false
-    }
+    if (isOfflineError(err)) noteUnreachable()
     throw err
   }
 }
 
+/**
+ * Push, then pull. Always tries, whatever the connection state: this is also
+ * "Sync now". A sync that gets through proves the connection is good again.
+ * Automatic triggers go through autoSync(), which waits for a good connection.
+ */
 async function sync() {
   if (isSyncing.value) return
   isSyncing.value = true
@@ -685,10 +703,10 @@ async function sync() {
   try {
     await pushChanges()
     await pullChanges()
-    isOnline.value = true
+    markOnline()
     lastPullMs = Date.now()
   } catch (err) {
-    // Offline errors flip isOnline via isOfflineError checks inside push/pull.
+    // Offline errors set the connection state inside push/pull.
     // Other failures (5xx, malformed response, IndexedDB quota) would otherwise
     // vanish — log them so they are visible in DevTools / frontend telemetry.
     if (!isOfflineError(err)) {
@@ -702,31 +720,107 @@ async function sync() {
 
 // ── Connectivity ────────────────────────────────────────────────
 
+/** After a failed request the connection counts as weak at least this long. */
+const WEAK_HOLD_MS = 120_000
+/** A health probe slower than this counts as no answer. */
+const PROBE_TIMEOUT_MS = 4000
+/** Push and pull carry a lot on a slow link: their own, longer timeout. */
+const SYNC_TIMEOUT_MS = 60_000
+/** A save that has no answer by then is kept on the phone (sync queue) instead. */
+const WRITE_TIMEOUT_MS = 8000
+const POLL_INTERVAL_MS = 30_000
+
+let weakSince = 0
+let holdTimer: ReturnType<typeof setTimeout> | null = null
+let probing = false
+
+function clearHoldTimer() {
+  if (holdTimer) {
+    clearTimeout(holdTimer)
+    holdTimer = null
+  }
+}
+
+/**
+ * A request got no answer (timeout, dropped connection). The device's own
+ * offline flag tells "offline" from "weak". Each failure restarts the weak hold,
+ * so a dropping signal is not retried on every poll.
+ */
+function noteUnreachable() {
+  if (navigator.onLine === false) {
+    connection.value = 'offline'
+    clearHoldTimer()
+    return
+  }
+  connection.value = 'weak'
+  weakSince = Date.now()
+  clearHoldTimer()
+  // Check again the moment the hold ends, not up to a poll later
+  holdTimer = setTimeout(() => {
+    holdTimer = null
+    checkConnection()
+  }, WEAK_HOLD_MS)
+}
+
+function markOnline() {
+  connection.value = 'online'
+  clearHoldTimer()
+}
+
+async function probe(): Promise<boolean> {
+  try {
+    await api.get('/sync/health', { timeout: PROBE_TIMEOUT_MS })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Not online: two quick health answers in a row bring the connection back, and
+ * then sync (one lucky answer on a dropping signal is not enough). While the weak
+ * hold runs nothing is tried.
+ */
+async function checkConnection() {
+  if (connection.value === 'online' || probing) return
+  if (connection.value === 'weak' && Date.now() - weakSince < WEAK_HOLD_MS) return
+  probing = true
+  let ok = false
+  try {
+    ok = (await probe()) && (await probe())
+  } finally {
+    probing = false
+  }
+  if (!ok) {
+    noteUnreachable()
+    return
+  }
+  markOnline()
+  await sync()
+}
+
+/** Automatic sync: only on a good connection (a weak one would just time out again). */
+function autoSync() {
+  if (isOnline.value) return sync()
+}
+
 let pollIntervalId = null
 
 function startPolling() {
   stopPolling()
   lastPullMs = Date.now()
   pollIntervalId = setInterval(async () => {
-    if (isOnline.value && pendingCount.value > 0) {
+    if (!isOnline.value) {
+      // Not online — only probe; checkConnection syncs once the link is good
+      await checkConnection()
+    } else if (pendingCount.value > 0) {
       // Online with pending items — push + pull
       await sync()
-    } else if (isOnline.value) {
+    } else if (Date.now() - lastPullMs >= PULL_INTERVAL_MS) {
       // Online, no pending items — periodic pull to catch server-side changes
-      if (Date.now() - lastPullMs >= PULL_INTERVAL_MS) {
-        await sync()
-      }
-    } else {
-      // Offline — check connectivity via health endpoint
-      try {
-        await api.get('/sync/health')
-        isOnline.value = true
-        await sync()
-      } catch {
-        isOnline.value = false
-      }
+      await sync()
     }
-  }, 30_000)
+  }, POLL_INTERVAL_MS)
 }
 
 function stopPolling() {
@@ -737,26 +831,44 @@ function stopPolling() {
 }
 
 function handleOnline() {
-  isOnline.value = true
+  // Back from no network at all. Coming from weak, the hold decides (the device
+  // was connected all along, so this event says nothing new about the signal).
+  if (connection.value !== 'offline') return
+  markOnline()
   sync()
 }
 
 function handleOffline() {
-  isOnline.value = false
+  connection.value = 'offline'
+  clearHoldTimer()
 }
 
 const VISIBILITY_DEBOUNCE_MS = 30_000
 
 function handleVisibilityChange() {
-  if (document.visibilityState === 'visible' && Date.now() - lastPullMs >= VISIBILITY_DEBOUNCE_MS) {
-    sync()
-  }
+  if (document.visibilityState !== 'visible') return
+  // Timers of a hidden app are slowed down: a weak hold may have ended meanwhile
+  if (!isOnline.value) checkConnection()
+  else if (Date.now() - lastPullMs >= VISIBILITY_DEBOUNCE_MS) autoSync()
 }
 
 // The service worker asks an open page to sync instead of pushing itself,
 // so there is one push implementation and no double push.
 function handleSwMessage(event) {
-  if (event.data?.type === 'RUN_SYNC') sync()
+  if (event.data?.type === 'RUN_SYNC') autoSync()
+}
+
+// Every request without an answer (any screen, any store) marks the connection
+// weak, so the next save is kept on the phone at once instead of waiting too.
+let interceptorId: number | null = null
+
+function watchRequests() {
+  if (interceptorId !== null || !api.interceptors) return
+  interceptorId = api.interceptors.response.use(undefined, (err) => {
+    // A request the app cancelled itself says nothing about the signal
+    if (!axios.isCancel(err) && isOfflineError(err)) noteUnreachable()
+    return Promise.reject(err)
+  })
 }
 
 function initListeners() {
@@ -764,6 +876,7 @@ function initListeners() {
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  watchRequests()
   startPolling()
 }
 
@@ -772,13 +885,18 @@ function destroyListeners() {
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  if (interceptorId !== null) {
+    api.interceptors.response.eject(interceptorId)
+    interceptorId = null
+  }
+  clearHoldTimer()
   stopPolling()
 }
 
 // ── Helpers ─────────────────────────────────────────────────────
 
 function isOfflineError(err) {
-  return !navigator.onLine || err.code === 'ECONNABORTED' || !err.response
+  return !navigator.onLine || err?.code === 'ECONNABORTED' || !err?.response
 }
 
 // ── Initial Sync (called after login) ───────────────────────────
@@ -796,7 +914,7 @@ async function initialSync(forceFull = false) {
     initialSyncProgress.value = 'pulling'
     await pullChanges(forceFull)
 
-    isOnline.value = true
+    markOnline()
     initialSyncProgress.value = null
   } catch {
     // Offline — allow app to continue with cached data
@@ -825,6 +943,7 @@ async function init() {
 
 export {
   // Reactive state (readonly)
+  connection,
   isOnline,
   pendingCount,
   isSyncing,
@@ -860,13 +979,17 @@ export {
 
   // Helpers
   isOfflineError,
+  noteUnreachable,
+  checkConnection,
 
   // Helpers for stores
   cacheServerRows,
   replaceFromServer,
   offlineWindowFrom,
 
-  // Constants (for testing)
+  // Constants
+  WEAK_HOLD_MS,
+  WRITE_TIMEOUT_MS,
   PULL_INTERVAL_MS,
   PULL_CHUNK_SIZE,
 }

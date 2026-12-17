@@ -24,7 +24,13 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
 import { useTreatmentsStore } from '../stores/treatments'
-import { getPending, pendingCount, pushChanges, destroyListeners } from '../services/syncManager'
+import {
+  connection,
+  getPending,
+  pendingCount,
+  pushChanges,
+  destroyListeners,
+} from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -80,6 +86,7 @@ beforeEach(async () => {
   for (const t of db.tables) await t.clear()
   pendingCount.value = 0
   online = true
+  connection.value = 'online'
 })
 
 afterEach(() => destroyListeners())

@@ -4,7 +4,7 @@ import { useAnimalsStore, computeLifePhase, computeIsReadyToBreed } from '../sto
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
-import { destroyListeners, pendingCount, isOnline } from '../services/syncManager'
+import { destroyListeners, pendingCount, connection } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -45,7 +45,7 @@ const SERVER_ANIMAL = {
 beforeEach(async () => {
   vi.clearAllMocks()
   _onLine = true
-  isOnline.value = true
+  connection.value = 'online'
   pendingCount.value = 0
   if (!db.isOpen()) await db.open()
   await clearAllTables()
@@ -554,7 +554,7 @@ describe('animalsStore.fetchAll — integration', () => {
       api.get.mockRejectedValue(offline)
       const store = useAnimalsStore()
       _onLine = false
-      isOnline.value = false
+      connection.value = 'offline'
       await store.fetchAll()
       expect(store.animals).toHaveLength(2)
       expect(store.partialHerd).toBe(true)

@@ -19,6 +19,7 @@ const indicatorClass = computed(() => {
   const s = syncStore.syncStatus
   if (s === 'syncing') return 'syncing'
   if (s === 'offline-pending' || s === 'offline') return 'offline'
+  if (s === 'weak-pending' || s === 'weak') return 'weak'
   if (s === 'pending') return 'pending'
   return 'synced'
 })
@@ -30,6 +31,8 @@ const label = computed(() => {
   if (s === 'syncing') return t('sync.syncing')
   if (s === 'offline-pending') return t('sync.offlinePending', { count: syncStore.pendingCount })
   if (s === 'offline') return t('sync.offline')
+  if (s === 'weak-pending') return t('sync.weakPending', { count: syncStore.pendingCount })
+  if (s === 'weak') return t('sync.weakSignal')
   if (s === 'pending') return t('sync.pendingCount', { count: syncStore.pendingCount })
   return t('sync.synced')
 })
@@ -82,6 +85,12 @@ const label = computed(() => {
 .offline .dot {
   background: var(--danger);
   box-shadow: 0 0 4px rgba(220, 38, 38, 0.4);
+}
+
+/* Weak signal: a hollow amber ring, apart from solid amber (pending) and red (offline) */
+.weak .dot {
+  background: transparent;
+  border: 2px solid var(--warning);
 }
 
 @keyframes pulse {

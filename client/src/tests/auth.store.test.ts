@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useAuthStore } from '../stores/auth'
 import _api from '../services/api'
 import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
 import { releasePhone } from '../services/pushRelease'
+import { connection } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -145,6 +146,58 @@ describe('useAuthStore', () => {
     })
   })
 
+  describe('login on a weak signal', () => {
+    const token = () =>
+      `h.${btoa(JSON.stringify({ id: 'u-1', exp: Math.floor(Date.now() / 1000) + 3600 }))}.s`
+    const cachedSession = (username: string) => ({
+      key: 'session',
+      token: token(),
+      user: { id: 'u-1', username, role: 'worker', permissions: [] },
+    })
+
+    beforeEach(() => {
+      api.post.mockReset()
+      localStorage.setItem('farm_id', 'farm-1')
+    })
+    afterEach(() => {
+      connection.value = 'online'
+      vi.mocked(db.auth.get).mockResolvedValue(null)
+    })
+
+    it('uses the cached session of the same user without a request', async () => {
+      connection.value = 'weak'
+      vi.mocked(db.auth.get).mockResolvedValue(cachedSession('Sipho'))
+      const store = useAuthStore()
+
+      const out = await store.loginPin('sipho', '1234', 'FARM')
+
+      expect(api.post).not.toHaveBeenCalled()
+      expect(out.user.username).toBe('Sipho')
+      expect(store.isOfflineMode).toBe(true)
+    })
+
+    it("never opens another user's cached session: asks the server", async () => {
+      connection.value = 'weak'
+      vi.mocked(db.auth.get).mockResolvedValue(cachedSession('thabo'))
+      api.post.mockResolvedValue({ data: { token: 'tok', user: { role: 'worker' } } })
+
+      await useAuthStore().loginPin('sipho', '1234', 'FARM')
+
+      expect(api.post).toHaveBeenCalledWith('/auth/login-pin', expect.any(Object), {
+        timeout: 8000,
+      })
+    })
+
+    it('online: the server is asked first, even with a cached session', async () => {
+      vi.mocked(db.auth.get).mockResolvedValue(cachedSession('admin'))
+      api.post.mockResolvedValue({ data: { token: 'tok', user: { role: 'admin' } } })
+
+      await useAuthStore().login('admin', 'pw')
+
+      expect(api.post).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('remember me', () => {
     beforeEach(() => {
       api.post.mockReset()
@@ -155,7 +208,8 @@ describe('useAuthStore', () => {
       await useAuthStore().login('admin', 'pw', 'FARM', true)
       expect(api.post).toHaveBeenCalledWith(
         '/auth/login',
-        expect.objectContaining({ remember_me: true })
+        expect.objectContaining({ remember_me: true }),
+        { timeout: 8000 }
       )
     })
 
@@ -166,12 +220,16 @@ describe('useAuthStore', () => {
 
     it('loginPin posts remember_me: true when rememberMe is true', async () => {
       await useAuthStore().loginPin('sipho', '1234', 'FARM', true)
-      expect(api.post).toHaveBeenCalledWith('/auth/login-pin', {
-        username: 'sipho',
-        pin: '1234',
-        farm_code: 'FARM',
-        remember_me: true,
-      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/auth/login-pin',
+        {
+          username: 'sipho',
+          pin: '1234',
+          farm_code: 'FARM',
+          remember_me: true,
+        },
+        { timeout: 8000 }
+      )
     })
 
     it('loginPin omits remember_me by default', async () => {

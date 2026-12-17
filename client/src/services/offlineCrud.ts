@@ -42,7 +42,7 @@ export function offlineCrud({
       action: 'create',
       id: payload.id,
       data: payload,
-      request: async () => (await api.post(endpoint, payload)).data,
+      request: async (config) => (await api.post(endpoint, payload, config)).data,
     })
     const row = queued
       ? { ...payload, ...(localExtras?.(payload) || {}), created_at: now, updated_at: now }
@@ -61,7 +61,7 @@ export function offlineCrud({
       id,
       data: patch,
       baseUpdatedAt: existing?.updated_at ?? null,
-      request: async () => (await api.put(`${endpoint}/${id}`, patch)).data,
+      request: async (config) => (await api.put(`${endpoint}/${id}`, patch, config)).data,
     })
     const row = queued ? { ...existing, ...patch, id } : result
     await table().put(row)
@@ -78,7 +78,7 @@ export function offlineCrud({
         action: 'delete',
         id,
         data: { id },
-        request: async () => (await api.delete(`${endpoint}/${id}`)).data,
+        request: async (config) => (await api.delete(`${endpoint}/${id}`, config)).data,
       })
       if (!deleteDeactivates) {
         await table().delete(id)

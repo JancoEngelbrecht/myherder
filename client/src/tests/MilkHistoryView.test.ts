@@ -20,6 +20,9 @@ vi.mock('../composables/useToast', () => ({
 vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
   return {
+    connection: { value: 'online' },
+    WRITE_TIMEOUT_MS: 8000,
+    noteUnreachable: vi.fn(),
     offlineWindowFrom: vi.fn().mockResolvedValue(null),
     isOnline: ref(true),
     pendingCount: ref(0),
