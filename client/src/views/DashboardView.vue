@@ -281,7 +281,9 @@ onMounted(async () => {
   // Herd summary
   if (herdResult.status === 'fulfilled' && herdResult.value) {
     const data = herdResult.value.data
-    herdTotal.value = data.total ?? null
+    // Dead animals are history: the card counts the herd the "All" list shows
+    const deadRow = (data.by_status || []).find((r) => r.status === 'dead')
+    herdTotal.value = data.total == null ? null : data.total - (deadRow ? deadRow.count : 0)
     const pregnantRow = (data.by_status || []).find((r) => r.status === 'pregnant')
     herdPregnant.value = pregnantRow ? pregnantRow.count : 0
   }

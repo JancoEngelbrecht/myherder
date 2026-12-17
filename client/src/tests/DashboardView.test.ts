@@ -167,6 +167,30 @@ describe('DashboardView', () => {
     expect(herdCard.attributes('data-herd-pregnant')).toBe('15')
   })
 
+  it('herd total leaves dead animals out', async () => {
+    setAdmin()
+    setAllFlags()
+    mockGet.mockImplementation((url) => {
+      if (url.includes('herd-summary'))
+        return Promise.resolve({
+          data: {
+            total: 929,
+            by_status: [
+              { status: 'active', count: 300 },
+              { status: 'dead', count: 629 },
+            ],
+          },
+        })
+      if (url.includes('health-issues'))
+        return Promise.resolve({ data: [], headers: { 'x-total-count': '0' } })
+      return Promise.resolve({ data: [] })
+    })
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.herd-card').attributes('data-herd-total')).toBe('300')
+  })
+
   it('shows null herd total when herd-summary API fails', async () => {
     setAdmin()
     setAllFlags()
