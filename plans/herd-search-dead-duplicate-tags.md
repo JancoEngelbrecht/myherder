@@ -87,17 +87,17 @@ Default flow (project build process): a fresh session checks this plan against t
 
 ## Progress Board
 
-| Slice | Title                                         | Depends on       | Can run alongside | Status                  |
-| ----- | --------------------------------------------- | ---------------- | ----------------- | ----------------------- |
-| 1     | Server: `TAG_TAKEN` code + existing animal    | —                | 2                 | DONE (0c9bb6c)          |
-| 2     | Offline herd list mirrors server filters      | —                | 1                 | DONE (bd5102f)          |
-| 3     | Herd search includes dead animals             | 2                | —                 | DONE (f31628e)          |
-| 4     | Milk screen: "not in the milking list" hint   | 3                | —                 | DONE (cc7fc56)          |
-| 4b    | Milk screen never lists a partial herd        | 2                | —                 | DONE (af23e59)          |
-| 5     | Animal form catches a taken tag before saving | 1, 4, 4b         | —                 | DONE (2867d4a)          |
-| 6     | Sync panel hint for `TAG_TAKEN`               | 1, Phase 23 ship | —                 | DONE (4481a8b, 41b7a06) |
-| 7     | Docs + verification gate + offline repro      | 1–6              | —                 | DONE                    |
-| 8     | Independent `/code-review` + ship             | 7                | —                 | TODO                    |
+| Slice | Title                                         | Depends on       | Can run alongside | Status                           |
+| ----- | --------------------------------------------- | ---------------- | ----------------- | -------------------------------- |
+| 1     | Server: `TAG_TAKEN` code + existing animal    | —                | 2                 | DONE (0c9bb6c)                   |
+| 2     | Offline herd list mirrors server filters      | —                | 1                 | DONE (bd5102f)                   |
+| 3     | Herd search includes dead animals             | 2                | —                 | DONE (f31628e)                   |
+| 4     | Milk screen: "not in the milking list" hint   | 3                | —                 | DONE (cc7fc56)                   |
+| 4b    | Milk screen never lists a partial herd        | 2                | —                 | DONE (af23e59)                   |
+| 5     | Animal form catches a taken tag before saving | 1, 4, 4b         | —                 | DONE (2867d4a)                   |
+| 6     | Sync panel hint for `TAG_TAKEN`               | 1, Phase 23 ship | —                 | DONE (4481a8b, 41b7a06)          |
+| 7     | Docs + verification gate + offline repro      | 1–6              | —                 | DONE                             |
+| 8     | Independent `/code-review` + ship             | 7                | —                 | REVIEWED (2364b03), push pending |
 
 ## Progress Log
 
@@ -108,6 +108,8 @@ Default flow (project build process): a fresh session checks this plan against t
   - Slice 6: Clear Failed (Phase 23) removes the failed create and its local animal row. Milk/treatments queued against that local animal fail `NOT_FOUND` ("Animal not found", the cow hint) and Clear Failed removes them too. No remapping (see Not doing). Extra fix 41b7a06: the failed entry summary left out bare true/false values (`c004 · female · active · false`).
   - Slice 7 gate: backend 1195/1195, client 1323/1323, lint clean, prettier clean on changed files, typecheck 0, knip only old findings, MariaDB 48/48 files.
   - Slice 7 repro: Playwright on a throwaway SQLite DB (dev servers, offline via the browser context), 17/17 checks. Server 409 TAG_TAKEN with the holder. Online and offline herd search finds dead C004 with a Dead badge. Milk search hint `C004 · Buttercup · Dead`. Form blocks `c004` offline with an Open link, nothing queued. Stale phone (C004 removed from IndexedDB): create queued, push refused, panel shows the tag-taken hint. Clear Failed empties the queue and drops the local row; the server keeps one C004. Slice 4b: the herd list held a 1-animal search and the full herd load was held for 12 s; the milk screen listed 60 cows from the phone's herd at once, and a search found C007.
+
+- 2026-12-17: slice 8 review (auditor agent): no blockers. Fixed in 2364b03: the milk screen loaded the session's records only after the herd request, so with the cached herd shown at once a cow could look unrecorded / off withdrawal for up to 15 s; records now load alongside. The "No active cows" text is no longer shown under the herd error banner. Left as is: the batch create duplicate check is still case-sensitive on SQLite (MySQL collation makes it case-insensitive in prod); a cached herd from an interrupted first pull counts as the full herd until the server answers (as before).
 
 ---
 
