@@ -49,6 +49,9 @@ vi.mock('../db/indexedDB', () => ({
       toArray: vi.fn().mockResolvedValue([]),
       put: vi.fn(),
     },
+    animals: {
+      bulkGet: vi.fn().mockResolvedValue([]),
+    },
     milkRecords: {
       toArray: vi.fn().mockResolvedValue([]),
       bulkGet: vi.fn().mockResolvedValue([]),
@@ -461,5 +464,117 @@ describe('MilkHistoryView', () => {
 
     expect(wrapper.findAll('.milk-record-card').length).toBe(1)
     expect(toastShow).toHaveBeenCalledWith(expect.any(String), 'error')
+  })
+})
+
+// Phase 23: rows kept on the phone have no server-joined names; the cards fill them in
+describe('MilkHistoryView — records kept on the phone show the cow', () => {
+  const offline = () =>
+    api.get.mockImplementation((url) =>
+      url === '/milk-records/recorders'
+        ? Promise.resolve({ data: [] })
+        : Promise.reject(new Error('Network Error'))
+    )
+  const bare = (id: string, over = {}) => ({
+    id,
+    animal_id: 'cow-a',
+    session: 'afternoon',
+    litres: 9,
+    recording_date: new Date().toISOString().slice(0, 10),
+    ...over,
+  })
+
+  async function setLocal(rows: any[] | null, animals: any[]) {
+    const db = (await import('../db/indexedDB')).default as any
+    // Only queue offline rows when the test goes offline: an unused one-off answer
+    // would leak into the next test (clearAllMocks keeps queued answers)
+    if (rows) db.milkRecords.toArray.mockResolvedValueOnce(rows)
+    db.animals.bulkGet.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => animals.find((a) => a.id === id))
+    )
+    return db
+  }
+
+  it('offline: the card shows the tag and name from the herd on the phone', async () => {
+    await setLocal([bare('m1')], [{ id: 'cow-a', tag_number: '2036', name: '20036' }])
+    offline()
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const card = wrapper.find('.milk-record-card')
+    expect(card.text()).toContain('2036')
+    expect(card.text()).toContain('20036')
+  })
+
+  it('offline: a tag search finds a record kept on the phone', async () => {
+    await setLocal([bare('m1')], [{ id: 'cow-a', tag_number: '2036' }])
+    offline()
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await setLocal(
+      [bare('m1'), bare('m2', { animal_id: 'cow-b' })],
+      [
+        { id: 'cow-a', tag_number: '2036' },
+        { id: 'cow-b', tag_number: '1703' },
+      ]
+    )
+    await wrapper.find('.search-input-wrap input').setValue('2036')
+    await new Promise((r) => setTimeout(r, 400))
+    await flushPromises()
+
+    const cards = wrapper.findAll('.milk-record-card')
+    expect(cards).toHaveLength(1)
+    expect(cards[0].text()).toContain('2036')
+  })
+
+  it('a cow that is gone from the phone reads "Unknown cow", not a blank title', async () => {
+    await setLocal([bare('m1', { animal_id: 'deleted' })], [])
+    offline()
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.milk-record-card').text()).toContain('milkHistory.unknownAnimal')
+  })
+
+  it('online: an unsent record merged in shows its tag and the worker who queued it', async () => {
+    const db = await setLocal(null, [{ id: 'cow-a', tag_number: '2204' }])
+    db.syncQueue.where.mockReturnValueOnce({
+      equals: () => ({
+        toArray: async () => [
+          {
+            entityType: 'milkRecords',
+            action: 'create',
+            id: 'u1',
+            userId: 'user-7',
+            userName: 'Kirslee',
+          },
+        ],
+      }),
+    })
+    db.milkRecords.bulkGet.mockResolvedValueOnce([bare('u1')])
+    mockApiResponse([], 0)
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const card = wrapper.find('.milk-record-card')
+    expect(card.text()).toContain('2204')
+    // The recorder line only renders with a name (i18n keys are not translated in tests)
+    expect(card.find('.card-meta').exists()).toBe(true)
+  })
+
+  it('offline: my own records show my name as recorder', async () => {
+    const { useAuthStore } = await import('../stores/auth')
+    useAuthStore().user = { id: 'me', full_name: 'Janco', role: 'admin', permissions: [] } as any
+    await setLocal([bare('m1', { recorded_by: 'me' })], [{ id: 'cow-a', tag_number: '2036' }])
+    offline()
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.milk-record-card').find('.card-meta').exists()).toBe(true)
   })
 })

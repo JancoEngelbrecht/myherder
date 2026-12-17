@@ -747,6 +747,7 @@
     "sampleNeedsLitres": "Enter litres to save"
   },
   "milkHistory": {
+    "unknownAnimal": "Unknown cow",
     "title": "Milk Records",
     "filterSession": "Session",
     "summaryCount": "{count} records",

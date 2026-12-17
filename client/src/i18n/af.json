@@ -747,6 +747,7 @@
     "sampleNeedsLitres": "Vul liters in om te stoor"
   },
   "milkHistory": {
+    "unknownAnimal": "Onbekende koei",
     "title": "Melk Rekords",
     "filterSession": "Sessie",
     "summaryCount": "{count} rekords",

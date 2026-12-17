@@ -356,6 +356,7 @@ async function getUnsyncedLocal() {
     const creates = queued.filter((e) => e.action === 'create')
     // A record saved offline has no recorded_by yet: it is the worker who queued it
     const queuedBy = new Map(creates.map((e) => [e.id, e.userId ?? null]))
+    const queuedName = new Map(creates.map((e) => [e.id, e.userName ?? null]))
     if (!queuedBy.size) return []
     let local = (await db.milkRecords.bulkGet([...queuedBy.keys()])).map((r) =>
       r && !r.recorded_by ? { ...r, recorded_by: queuedBy.get(r.id) } : r
@@ -369,10 +370,41 @@ async function getUnsyncedLocal() {
     if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)
     if (discardedOnly.value) local = local.filter((r) => r.milk_discarded)
     if (recorderFilter.value) local = local.filter((r) => r.recorded_by === recorderFilter.value)
-    return local
+    return await withDisplayFields(local, queuedName)
   } catch {
     return []
   }
+}
+
+/**
+ * Rows kept on this phone (saved offline, pushed or pulled) lack the names the server
+ * joins in (tag, cow name, recorder). Fill them from local data, for display only:
+ * never written back. One read of the herd; a lookup failure leaves the rows as they are.
+ */
+async function withDisplayFields(rows: any[], queuedName = new Map<string, string | null>()) {
+  const animalIds = [...new Set(rows.filter((r) => !r.tag_number).map((r) => r.animal_id))]
+  let animalOf = new Map<string, any>()
+  try {
+    const animals = animalIds.length ? await db.animals.bulkGet(animalIds) : []
+    animalOf = new Map(animalIds.map((id, i) => [id, animals[i]]))
+  } catch {
+    return rows
+  }
+  const me = authStore.user
+  return rows.map((r) => {
+    const row = { ...r }
+    if (!row.tag_number) {
+      const animal = animalOf.get(r.animal_id)
+      // Gone from the phone (deleted or merged elsewhere): say so instead of a blank title
+      row.tag_number = animal?.tag_number || t('milkHistory.unknownAnimal')
+      if (!row.animal_name && animal?.name) row.animal_name = animal.name
+    }
+    if (!row.recorded_by_name) {
+      if (me && row.recorded_by === me.id) row.recorded_by_name = me.full_name
+      else if (queuedName.get(r.id)) row.recorded_by_name = queuedName.get(r.id)
+    }
+    return row
+  })
 }
 
 /** Empty from/to boxes leave that side open */
@@ -382,7 +414,7 @@ function inDateRange(d: string) {
 
 /** Get all local records matching current filters (full offline fallback) */
 async function getLocalRecords() {
-  let local = await db.milkRecords.toArray()
+  let local = await withDisplayFields(await db.milkRecords.toArray())
   local = local.filter((r) => {
     const d = (r.recording_date || '').slice(0, 10)
     return inDateRange(d)
