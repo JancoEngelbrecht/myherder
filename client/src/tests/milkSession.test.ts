@@ -22,16 +22,16 @@ describe('deriveSession', () => {
     expect(deriveSession('12:00')).toBe('afternoon')
   })
 
-  it('returns afternoon at 15:59 (just before the evening boundary)', () => {
-    expect(deriveSession('15:59')).toBe('afternoon')
+  it('returns afternoon at 17:59 (just before the evening boundary)', () => {
+    expect(deriveSession('17:59')).toBe('afternoon')
   })
 
-  it('returns evening at 16:00 (boundary)', () => {
-    expect(deriveSession('16:00')).toBe('evening')
-  })
-
-  it('returns evening at 18:00', () => {
+  it('returns evening at 18:00 (boundary)', () => {
     expect(deriveSession('18:00')).toBe('evening')
+  })
+
+  it('returns evening at 20:00', () => {
+    expect(deriveSession('20:00')).toBe('evening')
   })
 
   it('returns evening at 23:59', () => {
