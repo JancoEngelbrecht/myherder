@@ -618,6 +618,7 @@
     "failedItems": "Mislukte Items",
     "failedCount": "{count} misluk",
     "failedNotFoundHint": "Hierdie koei bestaan nie meer op die bediener nie (dit is uitgevee of saamgevoeg). Vee hierdie inskrywing uit en teken dit weer aan vir die regte koei.",
+    "failedTagTakenHint": "Hierdie tag behoort reeds aan 'n ander dier. Vee hierdie inskrywing uit en soek dan die tag in die kudde (dooie diere word ook gevind).",
     "more": "meer",
     "syncNow": "Sinkroniseer Nou",
     "retryFailed": "Herprobeer Mislukte",

@@ -54,12 +54,12 @@
                   <span v-if="entrySummary(item)" class="conflict-entry">
                     {{ t('sync.yourEntry') }}: <span class="mono">{{ entrySummary(item) }}</span>
                   </span>
-                  <!-- The cow is gone on the server: retrying cannot help -->
-                  <span v-if="isAnimalGone(item)" class="failed-hint">
-                    {{ t('sync.failedNotFoundHint') }}
+                  <!-- Retrying cannot help (cow gone, tag taken): say what to do instead -->
+                  <span v-if="failedHintKey(item)" class="failed-hint">
+                    {{ t(failedHintKey(item)!) }}
                   </span>
                 </div>
-                <span v-if="!isAnimalGone(item)" class="failed-error">{{ item.lastError }}</span>
+                <span v-if="!failedHintKey(item)" class="failed-error">{{ item.lastError }}</span>
               </div>
               <p v-if="syncStore.failedItems.length > 5" class="more-text">
                 +{{ syncStore.failedItems.length - 5 }} {{ t('sync.more') }}
@@ -224,10 +224,15 @@ function entrySummary(item) {
     .join(' · ')
 }
 
-// The server's 404 code also covers other missing things (a milk record deleted on
-// another phone, a medication): only "Animal not found" means the cow is gone
-function isAnimalGone(item) {
-  return item.lastCode === 'NOT_FOUND' && item.lastError === 'Animal not found'
+/** The hint for a failure the farmer must solve by hand, null for other failures. */
+function failedHintKey(item): string | null {
+  // The server's 404 code also covers other missing things (a milk record deleted on
+  // another phone, a medication): only "Animal not found" means the cow is gone
+  if (item.lastCode === 'NOT_FOUND' && item.lastError === 'Animal not found')
+    return 'sync.failedNotFoundHint'
+  // A new animal whose tag another animal (maybe dead or sold) already holds
+  if (item.lastCode === 'TAG_TAKEN') return 'sync.failedTagTakenHint'
+  return null
 }
 
 function formatTime(iso) {

@@ -618,6 +618,7 @@
     "failedItems": "Failed Items",
     "failedCount": "{count} failed",
     "failedNotFoundHint": "This cow no longer exists on the server (it was deleted or merged). Delete this entry and record it again for the right cow.",
+    "failedTagTakenHint": "This tag already belongs to another animal. Clear this entry, then search the herd for the tag (dead animals are found too).",
     "more": "more",
     "syncNow": "Sync Now",
     "retryFailed": "Retry Failed",

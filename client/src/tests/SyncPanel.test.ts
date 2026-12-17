@@ -141,6 +141,34 @@ describe('SyncPanel', () => {
     syncManager.failedItems.value = []
   })
 
+  // Phase 24: a new animal refused because another animal holds its tag
+  it('a refused duplicate tag shows the tag and the tag-taken hint, not the raw error', async () => {
+    const syncManager = await import('../services/syncManager')
+    syncManager.failedItems.value = [
+      {
+        autoId: 4,
+        entityType: 'animals',
+        action: 'create',
+        label: '1514',
+        data: { id: 'local-1', tag_number: '1514' },
+        lastError: 'Tag number already in use',
+        lastCode: 'TAG_TAKEN',
+      },
+    ]
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    const row = wrapper.find('.failed-row')
+    expect(row.text()).toContain('1514')
+    expect(row.text()).toContain('sync.failedTagTakenHint')
+    expect(row.text()).not.toContain('sync.failedNotFoundHint')
+    expect(row.text()).not.toContain('Tag number already in use')
+    syncManager.failedItems.value = []
+  })
+
   it('another 404 (e.g. a milk record deleted elsewhere) shows its own error, not the cow hint', async () => {
     const syncManager = await import('../services/syncManager')
     syncManager.failedItems.value = [
