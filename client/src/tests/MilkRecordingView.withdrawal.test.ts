@@ -175,6 +175,57 @@ describe('MilkRecordingView withdrawal, real phone data', () => {
     expect(card(wrapper).props('onWithdrawal')).toBe(true)
   })
 
+  it('C1a: reopening the screen with no answer keeps the list the store last got', async () => {
+    serverAnswers([answerWith([{ animal_id: 'cow-2', withdrawal_end_milk: future }])])
+    wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushed()
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+    wrapper.unmount()
+
+    const failing = defer()
+    serverAnswers([failing])
+    wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushed()
+    failing.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }))
+    await flushed()
+
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+  })
+
+  it('C1b: a good newest answer is kept although an older load failed meanwhile', async () => {
+    const first = defer()
+    const second = defer()
+    serverAnswers([first, second])
+    wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushed()
+    milkVersion.value++
+    await flushed()
+
+    first.reject(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+    await flushed()
+    second.resolve({ data: [{ animal_id: 'cow-2', withdrawal_end_milk: future }] })
+    await flushed()
+
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+  })
+
+  it('a newest load that fails after an older one succeeded keeps the flag', async () => {
+    const first = defer()
+    const second = defer()
+    serverAnswers([first, second])
+    wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushed()
+    milkVersion.value++
+    await flushed()
+
+    first.resolve({ data: [{ animal_id: 'cow-2', withdrawal_end_milk: future }] })
+    await flushed()
+    second.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }))
+    await flushed()
+
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+  })
+
   it('a sync that touched milk records or treatments re-reads the session from the phone once', async () => {
     serverAnswers([answerWith([]), answerWith([])])
     wrapper = mount(MilkRecordingView, { global: { stubs } })

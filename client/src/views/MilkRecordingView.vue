@@ -243,7 +243,14 @@ const notInMilkMatches = computed(() => {
 //    the phone's treatments with a change still queued: the server has not seen those yet;
 //  - a request that fails or gets no answer counts as "not answered", it never replaces the
 //    last good list; and only the newest load's answer is used.
-const serverWithdrawal = ref<any[] | null>(null)
+// Starts from what the store last got (the screen may have been open before): entries still
+// active only. They can only add flags; another farm's entries are keyed by animal ids of that
+// farm (uuids), so they never match a cow listed here.
+const serverWithdrawal = ref<any[] | null>(
+  treatmentsStore.withdrawalCows.filter(
+    (w: any) => new Date(w.withdrawal_end_milk).getTime() > Date.now()
+  )
+)
 const phoneWithdrawal = ref<any[]>([])
 const queuedTreatments = ref<Set<string>>(new Set())
 const localWithdrawalRead = ref(false)
@@ -253,6 +260,17 @@ const withdrawalReady = computed(() => withdrawalAnswered.value || localWithdraw
 
 const endsAfter = (a: any, b: any) =>
   !b?.withdrawal_end_milk || new Date(a.withdrawal_end_milk) > new Date(b.withdrawal_end_milk)
+
+/** Rows of an answer that cannot lift a flag (not certainly good and newest): they only add. */
+function addKnownWithdrawals(rows: any[]) {
+  const known = [...(serverWithdrawal.value ?? [])]
+  for (const row of rows ?? []) {
+    const at = known.findIndex((w) => w.animal_id === row.animal_id)
+    if (at === -1) known.push(row)
+    else if (endsAfter(row, known[at])) known[at] = row
+  }
+  serverWithdrawal.value = known
+}
 
 /** The phone's active milk withdrawals (every treatment) and which have changes still queued. */
 async function readLocalWithdrawal(queuedAtStart?: Awaited<ReturnType<typeof watchQueued>>) {
@@ -397,10 +415,12 @@ async function loadWithdrawals() {
     console.warn('[milk] could not read the treatment queue', e)
   }
   void treatmentsStore.fetchWithdrawal().then(async (data) => {
-    // The store keeps the phone's list when the request fails: that is no answer
-    if (load !== withdrawalLoad || treatmentsStore.error) return
+    // A flag goes only on an answer that is certainly good (the store sets `error` when the
+    // request failed, and keeps the phone's list then) and the newest. Any other answer
+    // only adds what it lists.
+    if (load !== withdrawalLoad || treatmentsStore.error) return addKnownWithdrawals(data)
     await readLocalWithdrawal(queuedAtStart)
-    if (load !== withdrawalLoad) return
+    if (load !== withdrawalLoad) return addKnownWithdrawals(data)
     serverWithdrawal.value = data
     withdrawalAnswered.value = true
   })

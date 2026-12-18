@@ -96,6 +96,11 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   let nextToken = 0
   // Record ids this phone deleted (value of tick): an older server answer may still list them
   const removedAt = new Map<string, number>()
+  // Cows (key: cow|session|date) whose typed value the server refused and that can still be
+  // saved: it exists only on screen, so a load must not replace or remove it
+  const unsaved = new Set<string>()
+  // The 409 message: it stays after a load, which shows the other worker's record
+  let clashMessage: string | null = null
   const keyOf = (animalId: string, session: string, date: string) =>
     `${animalId}|${session}|${day(date)}`
 
@@ -182,8 +187,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       !!pendingData[animalId] ||
       !!debounceTimers[animalId] ||
       !!writing[key] ||
-      // A save the server refused: the typed value exists only here until saved, retyped or cleared
-      (syncStatus[animalId] === 'error' && !!records[animalId]) ||
+      unsaved.has(key) ||
       (touched[key] ?? 0) > startTick ||
       recordIds.some((id) => queued.has(id))
     )
@@ -235,6 +239,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     for (const row of plan.take) {
       records[row.animal_id] = row
       savedIds.add(row.id)
+      // Rows taken from the phone are newer than a server read that is still out
+      if (!fromServer) touched[keyOf(row.animal_id, session, date)] = ++tick
     }
     for (const { animalId, row, sample } of plan.attach) {
       // The cow already has a record on the server: the typed sample becomes an update of it
@@ -245,7 +251,18 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         autoSave(animalId, { sampleNumber: sample }, { session, date })
       }
     }
-    if (!fromServer) return
+    if (!fromServer) {
+      // A record that came from the phone or server and is gone from the phone (deleted on
+      // another phone, pulled here) leaves the screen too, unless this phone holds something newer
+      for (const animalId of plan.remove) {
+        const id = records[animalId]?.id
+        if (!id || !savedIds.has(id)) continue
+        savedIds.delete(id)
+        delete records[animalId]
+        delete syncStatus[animalId]
+      }
+      return
+    }
     const gone: string[] = []
     for (const animalId of plan.remove) {
       gone.push(records[animalId].id)
@@ -278,6 +295,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const session = currentSession.value
     const key = shownKey
     try {
+      // Older than the history kept here: its rows come from the server and are not on the phone
+      const keptFrom = await offlineWindowFrom('milkRecords')
+      if (keptFrom && date < keptFrom) return
       const startTick = tick
       const queuedNow = await watchQueued('milkRecords')
       const rows = await readLocalSession(date, session)
@@ -326,6 +346,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       flushed = flushPending()
       currentSession.value = session
       currentDate.value = date
+      unsaved.clear()
+      clashMessage = null
       if (otherFarm) forgetSession()
       else {
         Object.keys(records).forEach((k) => delete records[k])
@@ -377,8 +399,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
           if (!fromCache) {
             const queued = await queuedNow!()
             if (!isLatest() || !sameDb()) return
-            await mergeRows(rows, { session, date, startTick, queued, fromServer: true, tooOld })
             shownKey = key
+            await mergeRows(rows, { session, date, startTick, queued, fromServer: true, tooOld })
             return
           }
           if (same) {
@@ -409,7 +431,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       stopNote()
       if (outcome.stale || !isLatest()) return
       if (outcome.source === 'server') {
-        error.value = null
+        error.value = clashMessage
         offlineLocal.value = false
         offlineUnavailable.value = false
         return
@@ -426,7 +448,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       offlineLocal.value = !tooOld && !refused
       if (tooOld)
         error.value = refused ? extractApiError(outcome.error) : 'errors.milkOfflineTooOld'
-      else error.value = refused ? extractApiError(outcome.error) : null
+      else error.value = refused ? extractApiError(outcome.error) : clashMessage
     } finally {
       stopNote()
       if (isLatest()) loading.value = false
@@ -467,6 +489,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       return
     }
     touched[keyOf(cowId, ctx.session, ctx.date)] = ++tick
+    unsaved.delete(keyOf(cowId, ctx.session, ctx.date))
     const discarded = ctx.discarded ?? false
     const discardReason = ctx.discardReason ?? null
     const hasLitres = fields.litres !== undefined
@@ -639,6 +662,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
             : (await api.post('/milk-records', createData, config)).data,
       })
       savedIds.add(recordId)
+      unsaved.delete(keyOf(cowId, session, date))
       // Queued update without a cached copy: only what is known for sure. createData
       // would invent session_time/captured_at (= now) for a milking done earlier.
       const identity = { id: recordId, animal_id: cowId, session, recording_date: date }
@@ -661,12 +685,15 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = recorder
           ? `Record already exists (recorded by ${recorder})`
           : err.response.data?.error || 'Record already exists'
+        if (isCurrent()) clashMessage = error.value
         const existingId = err.response.data?.id
         if (!isUpdate && typeof existingId === 'string' && existingId !== recordId) {
           await _adoptExisting(cowId, recordId, existingId, isCurrent)
         }
         return
       }
+      // The refused value exists only on screen: later loads keep it until saved, retyped or cleared
+      if (isCurrent()) unsaved.add(keyOf(cowId, session, date))
       error.value = extractApiError(err)
     }
   }
@@ -724,6 +751,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     if (!rec) return Promise.resolve()
     touched[keyOf(cowId, rec.session, rec.recording_date)] = ++tick
     removedAt.set(rec.id, tick)
+    unsaved.delete(keyOf(cowId, rec.session, rec.recording_date))
     if (debounceTimers[cowId]) {
       clearTimeout(debounceTimers[cowId])
       delete debounceTimers[cowId]

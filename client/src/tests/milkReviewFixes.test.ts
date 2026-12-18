@@ -8,9 +8,15 @@ import { useMilkRecordsStore } from '../stores/milkRecords'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db, { initDb } from '../db/indexedDB'
-import { connection, enqueue, destroyListeners } from '../services/syncManager'
+import { cacheServerRows, connection, enqueue, destroyListeners } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
+
+// The real syncManager, with cacheServerRows wrapped so one test can hold a cache write
+vi.mock('../services/syncManager', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../services/syncManager')>()
+  return { ...real, cacheServerRows: vi.fn(real.cacheServerRows) }
+})
 
 vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -294,5 +300,102 @@ describe('the calm note does not wait for hanging saves', () => {
     connection.value = 'weak'
 
     await vi.waitFor(() => expect(store.offlineLocal).toBe(true))
+  })
+})
+
+describe('round 2', () => {
+  it('I7: an older session answer does not remove a record a refresh just brought', async () => {
+    await markPulled()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    const answer = defer()
+    api.get.mockImplementation(() => answer.promise)
+    const reloading = store.fetchSession(DATE, 'morning')
+    await vi.advanceTimersByTimeAsync(10)
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+
+    await db.milkRecords.put(row('c20', 6)) // a pull brought a partner's record
+    await store.refreshFromPhone()
+    expect(store.getRecord('c20')?.litres).toBe(6)
+    answer.resolve({ data: [] }) // read before it
+    await reloading
+
+    expect(store.getRecord('c20')?.litres).toBe(6)
+    expect(await db.milkRecords.get('rec-c20')).toBeDefined()
+  })
+
+  it('I7: the next server answer still updates a row a refresh took', async () => {
+    await markPulled()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    await db.milkRecords.put(row('c20', 6))
+    await store.refreshFromPhone()
+
+    api.get.mockResolvedValue({ data: [row('c20', 7, { updated_at: NEWER })] })
+    await store.fetchSession(DATE, 'morning')
+
+    expect(store.getRecord('c20')?.litres).toBe(7)
+  })
+
+  it('M10: a record deleted elsewhere and pulled leaves the screen on refresh', async () => {
+    await markPulled()
+    await db.milkRecords.bulkPut([row('c1', 10), row('c2', 8)])
+    api.get.mockResolvedValue({ data: [row('c1', 10), row('c2', 8)] })
+    await store.fetchSession(DATE, 'morning')
+    store.autoSave('c2', { litres: 9 }, ctx()) // typed: protected
+
+    await db.milkRecords.delete('rec-c1')
+    await db.milkRecords.delete('rec-c2')
+    await store.refreshFromPhone()
+
+    expect(store.getRecord('c1')).toBeNull()
+    expect(store.getRecord('c2')?.litres).toBe(9)
+  })
+
+  it('I8: after a clash whose record cannot be loaded, the next load shows the real values and the message stays', async () => {
+    await markPulled()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    api.post.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { error: 'exists', id: 'rec-other', recorded_by_name: 'Sipho' },
+      },
+    })
+    api.get.mockRejectedValue(new Error('Network Error'))
+    store.autoSave('c1', { litres: 12 }, ctx())
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+
+    api.get.mockResolvedValue({ data: [row('c1', 10, { id: 'rec-other' })] })
+    await store.fetchSession(DATE, 'morning')
+
+    expect(store.getRecord('c1')?.litres).toBe(10)
+    expect(store.error).toContain('Sipho')
+  })
+
+  it('M11: a session left during the cache write is not recorded as the one on screen', async () => {
+    await markPulled()
+    await db.milkRecords.put(row('cB', 5, { id: 'rec-cB', recording_date: '2026-12-17' }))
+    const gate = defer()
+    const real = vi.mocked(cacheServerRows).getMockImplementation()!
+    const spy = vi.mocked(cacheServerRows).mockImplementationOnce(async (...args) => {
+      await gate.promise
+      return real(...args)
+    })
+    api.get.mockResolvedValue({ data: [row('c1', 10)] })
+    const first = store.fetchSession(DATE, 'morning')
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+
+    connection.value = 'weak'
+    await store.fetchSession('2026-12-17', 'morning')
+    gate.resolve(undefined)
+    await first
+    spy.mockRestore()
+
+    // Another session than the one shown: the screen is cleared at once, not treated as a reload
+    const reopening = store.fetchSession(DATE, 'morning')
+    expect(store.getRecord('cB')).toBeNull()
+    await reopening
   })
 })
