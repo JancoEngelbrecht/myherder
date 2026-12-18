@@ -1,0 +1,60 @@
+// The weak-signal scenarios of scripts/weak-signal-check.cjs on the production stack,
+// per slice, with the data check made in MariaDB.
+const { check, expected, results, SCENARIOS, session } = require('../scripts/weak-signal-check.cjs')
+const { collector, phoneOptions } = require('./browser')
+const { avoidBoundary } = require('./clock')
+
+const SLICES = {
+  26.1: ['main', 'offline', 'reload', 'syncnow', 'late', 'flapping'],
+  26.2: ['open', 'merge', 'restart'],
+}
+// Longest a scenario runs (flapping waits out the two-minute hold more than once)
+const RUN_MS = 10 * 60_000
+
+async function runSlice(id, { browser, base, db, seed }) {
+  console.log(`\n── slice ${id}`)
+  expected.length = 0
+  const before = new Set((await db.rows('select id from milk_records')).map((r) => r.id))
+  for (const name of SLICES[id]) {
+    console.log(`\n── ${name}`)
+    await avoidBoundary(RUN_MS, name)
+    const watch = collector(base)
+    watch.bad = true // these scenarios cut the network on purpose
+    let s
+    try {
+      s = await session(browser, base, phoneOptions(seed.admin, watch))
+      await SCENARIOS[name](s)
+    } catch (err) {
+      check(`${name}: ran to the end`, false, err.message.split('\n')[0])
+    } finally {
+      await s?.context.close().catch(() => {})
+    }
+    check(
+      `${name}: no page errors, CSP violations or foreign requests`,
+      watch.problems.length === 0,
+      watch.problems.join(' | ')
+    )
+  }
+
+  // The server holds exactly one milking per tested cow, with the litres typed last
+  const rows = await db.rows(
+    `select mr.id, a.tag_number, mr.litres from milk_records mr join animals a on a.id = mr.animal_id`
+  )
+  const added = rows.filter((r) => !before.has(r.id))
+  for (const [tag, litres] of expected) {
+    const mine = added.filter((r) => r.tag_number === tag)
+    check(
+      `server: ${tag} has exactly one new milking, ${litres} L`,
+      mine.length === 1 && Number(mine[0].litres) === litres,
+      mine.map((r) => `${r.litres} L`).join(', ') || 'none'
+    )
+  }
+  check(
+    'server: no other milkings were added',
+    added.length === expected.length,
+    `${added.length} added`
+  )
+  return results
+}
+
+module.exports = { SLICES, runSlice }

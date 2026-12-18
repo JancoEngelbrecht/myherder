@@ -1,0 +1,36 @@
+# Phase 26.T: the production stack for the end-to-end test. Driven by
+# scripts/prod-e2e.js (`npm run test:prod-e2e`); not meant to be started by hand.
+name: mh-prod-e2e
+
+services:
+  db:
+    image: mariadb:11.4
+    # non-strict like the live database: an unknown enum value is stored as ''
+    command: --sql-mode=NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+    environment:
+      MARIADB_ROOT_PASSWORD: e2e
+      MARIADB_DATABASE: mh_e2e
+      TZ: UTC
+    ports:
+      - '127.0.0.1::3306'
+
+  app:
+    build: ./build
+    command: node dist/index.js
+    depends_on:
+      - db
+    environment:
+      TZ: UTC
+      NODE_ENV: production
+      PORT: '3000'
+      JWT_SECRET: e2e-secret-e2e-secret-e2e-secret-e2e-secret
+      ALLOWED_ORIGINS: http://localhost
+      DB_HOST: db
+      DB_USER: root
+      DB_PASSWORD: e2e
+      DB_NAME: mh_e2e
+      # production allows 10 logins per 15 minutes per address; the test logs in more often
+      LOGIN_RATE_LIMIT_MAX: '10000'
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD}
+    ports:
+      - '127.0.0.1::3000'

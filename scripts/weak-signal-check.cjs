@@ -48,6 +48,15 @@ const ROOT = path.resolve(__dirname, '..')
 const USER = process.env.WEAK_SIGNAL_USER || 'admin'
 const PASSWORD = process.env.WEAK_SIGNAL_PASSWORD || 'admin123'
 const FARM = process.env.WEAK_SIGNAL_FARM || 'DEFAULT'
+// Who logs in, where, and what the phone looks like. Started directly, the script uses the
+// defaults; the Docker test (scripts/prod-e2e.js) passes its own, plus `attach(context, page)`
+// to watch the browser and `timezoneId` for the phone's clock.
+const DEFAULT_PHONE = {
+  user: USER,
+  password: PASSWORD,
+  farm: FARM,
+  viewport: { width: 420, height: 860 },
+}
 
 const DEBOUNCE_MS = 1500 // milk screen waits this long after typing before saving
 const WRITE_TIMEOUT_MS = 8000
@@ -277,14 +286,11 @@ const indicator = async (page) =>
   (await page.locator('.sync-indicator').getAttribute('class')) || ''
 
 /**
- * Fresh browser context, logged in, first sync done, on the milk screen.
+ * What the network does to /api for this browser context.
  * `link.mode`: pass | hang (held, never answered) | healthOnly (only probes answer)
  * | down (a bare 503 page) | slow (every answer after link.delayMs; the request does reach the server).
  */
-async function session(browser, base) {
-  const context = await browser.newContext({ viewport: { width: 420, height: 860 } })
-  const page = await context.newPage()
-  page.on('pageerror', (e) => console.log('  page error:', e.message))
+async function newLink(context) {
   const link = { mode: 'pass', delayMs: 0, held: [] }
   // The context route also sees requests that pass through the service worker
   await context.route(/\/api\//, (route) => {
@@ -306,11 +312,22 @@ async function session(browser, base) {
     link.mode = 'pass'
     for (const route of link.held.splice(0)) route.abort('connectionfailed').catch(() => {})
   }
+  return link
+}
+
+/** Fresh browser context, logged in, first sync done, on the milk screen. */
+async function session(browser, base, phone = DEFAULT_PHONE) {
+  const { user, password, farm, viewport, timezoneId, attach } = { ...DEFAULT_PHONE, ...phone }
+  const context = await browser.newContext({ viewport, ...(timezoneId ? { timezoneId } : {}) })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => console.log('  page error:', e.message))
+  attach?.(context, page)
+  const link = await newLink(context)
 
   await page.goto(`${base}/login`)
-  await page.fill('.farm-code-input', FARM)
-  await page.fill('.login-form input[autocomplete="username"]', USER)
-  await page.fill('.login-form input[type="password"]', PASSWORD)
+  await page.fill('.farm-code-input', farm)
+  await page.fill('.login-form input[autocomplete="username"]', user)
+  await page.fill('.login-form input[type="password"]', password)
   await page.click('.login-form button[type="submit"]')
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 20_000 })
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30_000 })
@@ -318,7 +335,7 @@ async function session(browser, base) {
   await page.goto(`${base}/milk`)
   const cards = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))')
   await cards.first().waitFor({ timeout: 30_000 })
-  return { browser, base, context, page, link, cards }
+  return { browser, base, context, page, link, cards, phone }
 }
 
 /** [tag, litres]: the server must end with exactly one milking of that cow, with these litres. */
@@ -554,7 +571,7 @@ async function open({ base, page, link, cards }) {
   expected.push([tag, 61], [tag2, 62])
 }
 
-async function merge({ browser, base, page, link, cards }) {
+async function merge({ browser, base, page, link, cards, phone }) {
   const [typed, theirs, later] = [
     await tagOf(cards.nth(11)),
     await tagOf(cards.nth(12)),
@@ -562,7 +579,7 @@ async function merge({ browser, base, page, link, cards }) {
   ]
   const shown = (tag) => litresOf(page, tag)
   await saveMilk(cards.nth(11), 71)
-  const second = await session(browser, base)
+  const second = await session(browser, base, phone)
   try {
     await saveMilk(cardOf(second.page, theirs), 73)
 
@@ -683,15 +700,37 @@ async function run() {
   }
 }
 
-run()
-  .catch((err) => {
-    check('script ran', false, err.message)
-  })
-  .finally(() => {
-    const failed = results.filter((r) => !r.ok)
-    console.log('\nWeak-signal check')
-    console.table(
-      results.map((r) => ({ check: r.name, result: r.ok ? 'PASS' : 'FAIL', detail: r.detail }))
-    )
-    process.exitCode = failed.length ? 1 : 0
-  })
+// The Docker test (scripts/prod-e2e.js) runs these scenarios against the production stack
+module.exports = {
+  check,
+  results,
+  expected,
+  SCENARIOS,
+  session,
+  newLink,
+  saveMilk,
+  cardOf,
+  litresOf,
+  idb,
+  drained,
+  timed,
+  openFresh,
+  waitUntil,
+  indicator,
+  QUEUE_EMPTY_MAX_MS,
+}
+
+if (require.main === module) {
+  run()
+    .catch((err) => {
+      check('script ran', false, err.message)
+    })
+    .finally(() => {
+      const failed = results.filter((r) => !r.ok)
+      console.log('\nWeak-signal check')
+      console.table(
+        results.map((r) => ({ check: r.name, result: r.ok ? 'PASS' : 'FAIL', detail: r.detail }))
+      )
+      process.exitCode = failed.length ? 1 : 0
+    })
+}

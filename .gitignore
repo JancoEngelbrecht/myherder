@@ -61,3 +61,7 @@ AGENTS.md
 
 # Phase 20D push end-to-end test build context
 docker/push-e2e/build/
+
+# Phase 26.T production-stack test: build context and screenshots
+docker/prod-e2e/build/
+plans/phase-26-reports/screens/
