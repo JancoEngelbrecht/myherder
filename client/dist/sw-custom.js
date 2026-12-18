@@ -146,16 +146,30 @@ async function pushWith(db) {
     if (result.status === 'applied') {
       if (entry.action === 'delete') table?.delete(entry.id)
       else if (result.serverData && table) {
+        const later = laterChanges(queued, entry)
         // Merge: offline rows carry display fields the bare server row lacks
         const local = await idbGet(table, result.serverData.id)
-        table.put(local ? { ...local, ...result.serverData } : result.serverData)
+        if (later.some((e) => e.action === 'delete')) {
+          // A later delete is queued: the row stays gone
+        } else if (later.length) table.put(rowAfterPush(local, result.serverData, later))
+        else table.put(local ? { ...local, ...result.serverData } : result.serverData)
       }
       store.delete(entry.autoId)
       rebasePending(store, queued, entry, result.serverData)
     } else if (result.status === 'conflict') {
       // A clashing create leaves its own local row behind — remove it
       if (entry.action === 'create' && result.serverData?.id !== entry.id) table?.delete(entry.id)
-      if (result.serverData) table?.put(result.serverData)
+      if (result.serverData && table) {
+        // Another worker's record answered the clash: my later changes are not for it
+        const later = result.serverData.id === entry.id ? laterChanges(queued, entry) : []
+        if (later.some((e) => e.action === 'delete')) {
+          // A later delete is queued: the row stays gone
+        } else if (later.length) {
+          table.put(
+            rowAfterPush(await idbGet(table, result.serverData.id), result.serverData, later)
+          )
+        } else table.put(result.serverData)
+      }
       store.delete(entry.autoId)
       rebasePending(store, queued, entry, result.serverData)
       if (hasConflicts && !alreadyApplied(entry.data, result.serverData)) {
@@ -200,6 +214,26 @@ function inOrderBatch(entries) {
 
 function isBatchFault(status) {
   return status >= 400 && status < 500 && status !== 401 && status !== 429
+}
+
+/** Queued changes of the same record saved after this entry, in queue order. */
+function laterChanges(queued, entry) {
+  return queued
+    .filter(
+      (e) => e.entityType === entry.entityType && e.id === entry.id && e.autoId > entry.autoId
+    )
+    .sort((a, b) => a.autoId - b.autoId)
+}
+
+/**
+ * Mirrors rowAfterPush() in syncManager.ts: the phone's row, the server's data, then
+ * the later queued patches on top; the server's updated_at stays (the clash base).
+ */
+function rowAfterPush(local, serverData, later) {
+  const row = { ...local, ...serverData }
+  for (const change of later) Object.assign(row, change.data)
+  if (serverData?.updated_at) row.updated_at = serverData.updated_at
+  return row
 }
 
 /** Later edits of the same record were based on the old copy — move their clash base. */

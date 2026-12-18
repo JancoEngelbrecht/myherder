@@ -20,6 +20,11 @@
 //             farmer corrects it: the server ends with the correction, no clash
 //   flapping  probes get through but syncs hang: online after the hold, weak
 //             again after the failed sync, nothing lost, all sent once it is back
+//   open      screens open while nothing gets through and the app doesn't know yet:
+//             milk cards, today's litres, the withdrawal warning, another session
+//             and the herd list all show from the phone in < 1 s
+//   merge     a second phone records milk: it shows up here; a value typed before a
+//             slow server answer is kept
 // Last, the server database must hold exactly one milking per tested cow, with the
 // litres typed last. Prints a pass/fail table and exits 1 when a check fails.
 //
@@ -47,7 +52,8 @@ const WRITE_TIMEOUT_MS = 8000
 const FIRST_SAVE_MAX_MS = WRITE_TIMEOUT_MS + 2000 // + margin
 const QUICK_SAVE_MAX_MS = 1000
 const QUEUE_EMPTY_MAX_MS = 150_000 // 2-minute hold + two probes + the sync
-const COWS_NEEDED = 9 // one cow per save across all scenarios, so the end check is exact
+const SHOWN_MAX_MS = 1000 // a screen shows the phone's data within this time
+const COWS_NEEDED = 14 // one cow per save across all scenarios, so the end check is exact
 
 const results = []
 function check(name, ok, detail) {
@@ -95,6 +101,12 @@ function knexFor(file, extra = {}) {
   })
 }
 
+/** A datetime as the server stores it: MariaDB takes a Date, SQLite keeps ISO text. */
+function dbTime(offsetMs) {
+  const at = new Date(Date.now() + offsetMs)
+  return MYSQL ? at : at.toISOString()
+}
+
 /** Fills the database; returns the ids of the milkings that were there before. */
 async function prepareDb(file) {
   const source = !MYSQL && process.env.WEAK_SIGNAL_DB && path.resolve(process.env.WEAK_SIGNAL_DB)
@@ -121,9 +133,30 @@ async function prepareDb(file) {
     const ids = await knex('animals')
       .where({ farm_id: farm.id, sex: 'female', status: 'active' })
       .whereNull('deleted_at')
+      .orderBy('tag_number')
       .limit(COWS_NEEDED + 3)
       .pluck('id')
     await knex('animals').whereIn('id', ids).update({ life_phase_override: 'cow' })
+    // One cow on milk withdrawal (not one the scenarios record milk for: the last)
+    const user = await knex('users').where({ farm_id: farm.id, username: USER }).first()
+    const medication = await knex('medications').where({ farm_id: farm.id }).first()
+    await knex('treatments').insert({
+      id: require('crypto').randomUUID(),
+      farm_id: farm.id,
+      animal_id: ids[ids.length - 1],
+      medication_id: medication.id,
+      administered_by: user.id,
+      treatment_date: dbTime(-3600_000),
+      withdrawal_end_milk: dbTime(5 * 86_400_000),
+    })
+    // Production has a real DATE column; SQLite keeps the date as sent (full ISO text),
+    // so the server's lookup by date would miss milkings saved through the API
+    if (!MYSQL) {
+      await knex.raw(`CREATE TRIGGER milk_date_only AFTER INSERT ON milk_records
+        WHEN length(NEW.recording_date) > 10 BEGIN
+        UPDATE milk_records SET recording_date = substr(NEW.recording_date, 1, 10)
+        WHERE id = NEW.id; END`)
+    }
     return new Set(await knex('milk_records').pluck('id'))
   } finally {
     await knex.destroy()
@@ -209,6 +242,32 @@ async function saveMilk(card, litres) {
   return Math.max(0, Date.now() - started - DEBOUNCE_MS)
 }
 
+/** The card of one cow, whatever its place in the list. */
+const cardOf = (page, tag) =>
+  page.locator(`.milk-entry-card:has(.tag-number:text-is("${tag}"))`).first()
+
+/** Litres shown for a cow, '' when empty (MariaDB sends 61 as "61.00"). */
+async function litresOf(page, tag) {
+  const value = await cardOf(page, tag).locator('.litres-input').inputValue({ timeout: 100 })
+  return value === '' ? '' : String(Number(value))
+}
+
+/** ms until `ready` holds (checked every 25 ms), or null after `ms`. */
+async function timed(started, ready, ms = 30_000) {
+  const ok = await waitUntil(() => ready().catch(() => false), ms, 25)
+  return ok ? Date.now() - started : null
+}
+const inTime = (ms) => ms !== null && ms < SHOWN_MAX_MS
+const took = (ms) => (ms === null ? 'never' : `${ms} ms`)
+
+/** Open a page as if the app was just started and still thinks the signal is good. */
+async function openFresh(page, url) {
+  await page.evaluate(() => localStorage.removeItem('weak_since'))
+  const started = Date.now()
+  await page.goto(url, { waitUntil: 'commit' })
+  return started
+}
+
 const tagOf = async (card) => (await card.locator('.tag-number').innerText()).trim()
 const queueLen = (page) => idb(page, 'syncQueue')
 const drained = (page, ms) => waitUntil(async () => (await queueLen(page)) === 0, ms)
@@ -253,7 +312,7 @@ async function session(browser, base) {
   await page.goto(`${base}/milk`)
   const cards = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))')
   await cards.first().waitFor({ timeout: 30_000 })
-  return { context, page, link, cards }
+  return { browser, base, context, page, link, cards }
 }
 
 /** [tag, litres]: the server must end with exactly one milking of that cow, with these litres. */
@@ -322,6 +381,10 @@ async function offline({ context, page, cards }) {
   await context.setOffline(false)
   const ok = await drained(page, 30_000)
   check('offline: network back → queue sent at once (no hold)', ok, `${Date.now() - t} ms`)
+  // The reload on reconnect may be answered before the queue is sent: its answer lacks her
+  await page.waitForTimeout(3000)
+  const after = await litresOf(page, tag).catch(() => 'no card')
+  check('offline: the litres stay on screen when the network is back', after === '21', after)
   expected.push([tag, 21])
 }
 
@@ -330,14 +393,15 @@ async function reload({ page, link, cards }) {
   link.mode = 'hang'
   await saveMilk(cards.nth(3), 31)
   check('reload: weak before the reload', (await indicator(page)).includes('weak'))
+  const started = Date.now()
   await page.reload({ waitUntil: 'domcontentloaded' })
   const card = page.locator('.milk-entry-card:has(.litres-input:not([disabled]))').nth(4)
-  // Lists still wait for the server first on a weak signal (26.2 makes this instant)
   const listed = await card
     .waitFor({ timeout: 40_000 })
     .then(() => true)
     .catch(() => false)
-  check('reload: milk cows show after the reload', listed)
+  const listedMs = listed ? Date.now() - started : null
+  check('reload: milk cows show in < 1 s after the reload', inTime(listedMs), took(listedMs))
   check('reload: still weak after the reload', (await indicator(page)).includes('weak'))
   if (listed) {
     const tag2 = await tagOf(card)
@@ -418,7 +482,115 @@ async function flapping({ page, link, cards }) {
   expected.push([tags[0], 51], [tags[1], 52])
 }
 
-const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping }
+async function open({ base, page, link, cards }) {
+  const tag = await tagOf(cards.nth(9))
+  const tag2 = await tagOf(cards.nth(10))
+  await saveMilk(cards.nth(9), 61)
+  check('open: the milking is on the server first', await drained(page, 20_000))
+
+  link.mode = 'hang'
+  const litres = (t) => litresOf(page, t)
+  const milkStart = await openFresh(page, `${base}/milk`)
+  const milkMs = await timed(milkStart, async () => (await litres(tag)) === '61')
+  check("open: milk cows and today's litres show in < 1 s", inTime(milkMs), took(milkMs))
+  check('open: not because the app already knew', !(await indicator(page)).includes('weak'))
+  const banners = await page.locator('.withdrawal-banner').count()
+  check('open: the cow on withdrawal shows her warning at once', banners === 1, `${banners}`)
+
+  // Type for a cow, then look at another session while that save still hangs, and back
+  const time = page.locator('.time-input')
+  const now = await time.inputValue()
+  const other = Number(now.slice(0, 2)) < 11 ? '15:00' : '06:00'
+  await cardOf(page, tag2).locator('.litres-input').fill('62')
+  let t = Date.now()
+  await time.fill(other)
+  const empty = async () => (await litres(tag)) === '' && (await litres(tag2)) === ''
+  const otherMs = await timed(t, empty)
+  check('open: another session shows in < 1 s while a save hangs', inTime(otherMs), took(otherMs))
+  t = Date.now()
+  await time.fill(now)
+  const backMs = await timed(
+    t,
+    async () => (await litres(tag)) === '61' && (await litres(tag2)) === '62'
+  )
+  check('open: back again, the hanging save is still shown', inTime(backMs), took(backMs))
+
+  await page.locator('.sync-indicator.weak').waitFor({ timeout: 20_000 })
+  check(
+    'open: cows and litres stay when the requests fail',
+    (await litres(tag)) === '61' && (await litres(tag2)) === '62'
+  )
+  const noteStart = Date.now()
+  const noteMs = await timed(noteStart, () => page.locator('.offline-note').isVisible(), 15_000)
+  check('open: says it works from the phone', noteMs !== null, took(noteMs))
+  await waitUntil(async () => (await queueLen(page)) === 1, 20_000)
+
+  const herdStart = await openFresh(page, `${base}/animals`)
+  const herdMs = await timed(
+    herdStart,
+    async () => (await page.locator('.animal-card').count()) === 20
+  )
+  check('open: herd list shows in < 1 s', inTime(herdMs), took(herdMs))
+  t = Date.now()
+  await page.locator('.page-content input').first().fill(tag)
+  const searchMs = await timed(
+    t,
+    async () =>
+      (await page.locator('.animal-card').count()) === 1 &&
+      (await page.locator('.animal-card .animal-tag').innerText()).trim() === tag
+  )
+  check('open: herd search answers in < 1 s', inTime(searchMs), took(searchMs))
+
+  link.restore()
+  await page.click('.sync-indicator')
+  await page.click('.panel-actions .btn-primary')
+  check('open: queue drains once the signal is back', await drained(page, 30_000))
+  expected.push([tag, 61], [tag2, 62])
+}
+
+async function merge({ browser, base, page, link, cards }) {
+  const [typed, theirs, later] = [
+    await tagOf(cards.nth(11)),
+    await tagOf(cards.nth(12)),
+    await tagOf(cards.nth(13)),
+  ]
+  const shown = (tag) => litresOf(page, tag)
+  await saveMilk(cards.nth(11), 71)
+  const second = await session(browser, base)
+  try {
+    await saveMilk(cardOf(second.page, theirs), 73)
+
+    link.mode = 'slow'
+    link.delayMs = 5000
+    const started = await openFresh(page, `${base}/milk`)
+    const ms = await timed(started, async () => (await shown(typed)) === '71')
+    check("merge: the phone's litres show in < 1 s on a slow link", inTime(ms), took(ms))
+    const before = await shown(theirs).catch(() => '?')
+    check('merge: the server has not answered yet', before === '', before)
+    await cardOf(page, typed).locator('.litres-input').fill('72')
+    await cardOf(page, typed).locator('.litres-input').blur()
+    const came = await timed(started, async () => (await shown(theirs)) === '73')
+    check("merge: the second phone's milking appears when the server answers", came, took(came))
+    const kept = await shown(typed)
+    check('merge: the value typed before the answer is kept', kept === '72', kept)
+    await cardOf(page, typed).locator('.sync-badge.status-saved').waitFor({ timeout: 20_000 })
+    check('merge: and still shown once saved', (await shown(typed)) === '72', await shown(typed))
+
+    link.mode = 'pass'
+    await saveMilk(cardOf(second.page, later), 74)
+    const again = await openFresh(page, `${base}/milk`)
+    const good = await timed(again, async () => (await shown(later)) === '74')
+    check("merge: good signal: the second phone's milking shows", good !== null, took(good))
+    check('merge: queue empty', await drained(page, 30_000))
+    const clashes = await idb(page, 'syncConflicts')
+    check('merge: no clash reported', clashes === 0, `${clashes} conflicts`)
+  } finally {
+    await second.context.close().catch(() => {})
+  }
+  expected.push([typed, 72], [theirs, 73], [later, 74])
+}
+
+const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping, open, merge }
 
 async function run() {
   const pick = process.argv.slice(2)

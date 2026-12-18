@@ -159,7 +159,7 @@ Each agent writes its report to `plans/phase-26-reports/<slice>-<role>-<round>.m
 | 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17)                |
 | 26.T  | Test harness: production stack in Docker + network profiles + data-truth checks             | 26.0                  | 26.4                                           | TODO (26.1 shipped before it, proven with `test:weak-signal`) |
 | 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17)                |
-| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | IN PROGRESS (2026-12-18) |
+| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | IN PROGRESS (2026-12-18)                                      |
 | 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                                          |
 | 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                                          |
 | 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                                          |
@@ -234,10 +234,22 @@ _26.1 was built and shipped before 26.T existed: its proof is `npm run test:weak
 
 **Owns:** `client/src/services/offlineRead.ts` (new) + `client/src/tests/offlineRead.test.ts`, `client/src/stores/milkRecords.ts` (`fetchSession`, `fetchCowHistory`), `client/src/stores/animals.ts` (`fetchAll`, `fetchOne`), `client/src/views/MilkRecordingView.vue`, `client/src/components/organisms/AnimalGroupPicker.vue`, `client/src/components/molecules/AnimalSearchDropdown.vue`, their tests.
 
-- [ ] `readLocalFirst` + tests (cache first, server replaces, stale answer dropped, not online skips remote, empty cache waits)
-- [ ] Milk session merge rule (never overwrite a cow with a pending save/queued change; never clear `records`); read-only decision from the date
-- [ ] Herd full load cache first by default; herd list local page first
-- [ ] Tests for the merge rule: typed value survives a late server answer; server row for another cow is added
+- [x] `readLocalFirst` + tests (cache first, server replaces, stale answer dropped, not online skips remote, empty cache waits)
+- [x] Milk session merge rule (never overwrite a cow with a pending save/queued change; never clear `records`); read-only decision from the date
+- [x] Herd full load cache first by default; herd list local page first
+- [x] Tests for the merge rule: typed value survives a late server answer; server row for another cow is added
+
+**Notes (built 2026-12-18):**
+
+- Before → after with `/api` hanging (MariaDB): milk screen 15.1 s → 0.1 s, other session 15.1 s → 0.03 s, herd list 15.1 s → 0.1 s, herd search 15.4 s → 0.35 s.
+- Also fixes a problem in the live 26.1 version: when the network came back, the boxes on the milk screen went blank until reopened (the server's answer arrived before the queue was sent). Nothing was lost, but it invited retyping.
+- Beyond the Owns list: `applyResult`, `milkVersion` and `replaceFromServer` options in `syncManager.ts`, the same push rule in `public/sw-custom.js`, and the pure merge rules in `client/src/utils/localFirstMerge.ts`.
+- Withdrawals on the milk screen: the view adds the phone's own and queued treatments; a flag is lifted only by a good, newest server answer. 26.3 makes `fetchWithdrawal` itself local first.
+- The full herd load keeps the 15 s limit (nobody waits for it any more); all other reads use 8 s. `fetchOne` stays server first while online: a local copy refreshed behind an open edit form would overwrite someone else's change.
+- `npm run test:weak-signal` has two more scenarios, `open` and `merge`, and checks that litres stay on screen on reconnect. SQLite keeps dates as full text, so the test database cuts them like production's DATE column.
+- **Never deploy during milking:** the server is down for a short while and an online save in that window gets an error (the litres stay only on the card). Offline phones are safe: an upgrade test (live version → new version with unsent recordings) ended with every milking on the server exactly once.
+
+**Follow-ups (minor, from three Opus reviews, reports in `plans/phase-26-reports/`):** N4 a 403/404-refused edit stays on the card until cleared; N5 the clash message stays for the whole session; M12 values typed seconds before a farm switch are sent under the new farm (existed before); M13 after a clash the own failed correction stays until cleared in SyncPanel; a save answered with 502/503 (deploy) should be queued instead of shown as an error.
 
 **Verify (observable, gates A-F):** under hanging, slow and flapping: open milk screen with `/api` hanging → cows and today's records show in < 1 s; herd list shows in < 1 s. Good network: a record made on a second browser context (another phone) appears after the server answers; a value typed before a late (slow-profile) server answer is kept (gate E checks MariaDB).
 
@@ -293,3 +305,4 @@ Verdict: PASS WITH CHANGES; changes applied above.
 - 2026-12-17: 26.1 built in worktree `../myherder.worktrees/phase-26` (branch `phase-26-weak-signal`, from origin/main a9a16f42), commit 61a24342: connection state, saves queued at once when not online, 8 s write / 60 s sync timeouts, offline login first, weak indicator (en/af), `npm run test:weak-signal` (8/8 pass). Client 1351 tests, backend 1195, lint, both typechecks, build pass; knip unchanged. Not merged or pushed; /code-review next.
 - 2026-12-17: Added the sub-agent pipeline (orchestrator, builder, reviewer, tester), gates A-G (incl. MariaDB, production stack in Docker with 5 network profiles, data-truth checks) and slice 26.T (test harness) before 26.1. Phase 24 merged to main.
 - 2026-12-17: 26.1 review fixes (two Opus reviews: NEEDS FIXES → SHIP WITH NOTES, all safety notes fixed). The browser check found the retyped-milking ordering bug the unit tests missed. Final run on the merged code: weak-signal scenarios 38/38 on SQLite and 38/38 on MariaDB, client 1377, backend 1195 + 48/48 files on MariaDB, lint, typechecks, knip baseline. Pushed f82ff804; CI caught an unhandled rejection in a test mock (local summary hid it), fixed in 1469c31f and deployed; live index hash matches, health OK.
+- 2026-12-18: 26.2 built (builder, three Opus review rounds: NEEDS FIXES, NEEDS FIXES, SHIP WITH NOTES; 1 critical on withdrawal flags and 8 important findings fixed with tests). Client 1499 tests, backend 1195 + 48/48 files on MariaDB, lint, typechecks, knip baseline. Waiting for the farm to finish milking before the deploy.
