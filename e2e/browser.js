@@ -73,6 +73,8 @@ function collector(base, role = 'admin') {
       const { pathname } = new URL(r.url())
       const reason = r.failure()?.errorText ?? ''
       if (reason === 'net::ERR_ABORTED' && state.leaving) return
+      // Includes ERR_ABORTED: the app's own timeouts (8 s writes, 15 s reads) cancel a request
+      // that gets no answer, which is right on a bad network. On a good one it fails the run.
       if (state.bad && pathname.startsWith('/api/') && reason.startsWith('net::ERR_')) return
       add('request failed', `${r.method()} ${r.url()} ${reason}`)
     })

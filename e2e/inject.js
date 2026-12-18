@@ -30,15 +30,16 @@ async function inject(kind, ctx) {
     if (spec.role === 'worker') await loginWorker(phone, base, seed.worker)
     else await loginAdmin(phone, base, seed.admin)
     watch.bad = spec.bad
-    const path = spec.url.split('?')[0]
-    await phone.context.route(`**${path}*`, (route) =>
+    // Exact address (a glob `*` stops at "/" and would let a sub-path reach the real server)
+    await phone.context.route(base + spec.url, (route) =>
       route.fulfill({
         status: spec.status,
         contentType: 'application/json',
         body: '{"error":"injected"}',
       })
     )
-    await phone.page.evaluate(async (url) => (await fetch(url)).status, spec.url)
+    const body = await phone.page.evaluate(async (url) => (await fetch(url)).text(), spec.url)
+    if (!body.includes('injected')) throw new Error(`inject ${kind}: the fake answer was not used`)
     await phone.page.waitForTimeout(500)
     check(
       `inject ${kind}: the collector found nothing`,

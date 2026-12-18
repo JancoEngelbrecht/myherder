@@ -78,7 +78,7 @@ The five network profiles:
 - **offline**: the phone has no network at all.
 - **hanging**: the phone says it is online, but nothing from the server ever comes back (a signal that has dropped in a shed).
 - **slow**: every answer takes 2 seconds and the line carries 20 kbit/s.
-- **flapping**: good and hanging take turns. To make this repeatable, each screen is opened twice: once right after the signal switched from good to hanging, once right after it switched from hanging back to good. The column shows the worse of the two (the console log of the run has both).
+- **flapping**: good and hanging take turns. To make this repeatable, each screen is opened twice: once right after the signal dropped (the app still thinks it is good), once right after it came back (the app has noticed the drop and still thinks the signal is weak). The column shows the worse of the two (the console log of the run has both).
 
 ## Times
 
