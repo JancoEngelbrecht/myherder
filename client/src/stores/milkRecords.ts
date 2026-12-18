@@ -84,7 +84,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Records found deleted on the server (404 on an edit) → the new id the typed value
   // continues under: saving again makes a new milking (the server never re-creates an id)
   const renewedIds = new Map<string, string>()
-  // Records with litres typed here that the server refused so far
+  // Records with litres typed here that are not saved yet (waiting, running or refused)
   const typedLitres = new Set<string>()
   // Renewed records nobody typed litres for (only a sample number): not a milking until then
   const needsLitres = new Set<string>()
@@ -260,6 +260,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     for (const row of plan.take) {
       records[row.animal_id] = row
       savedIds.add(row.id)
+      typedLitres.delete(row.id)
       // Newer than a read (of the phone or the server) that is still out
       touched[keyOf(row.animal_id, session, date)] = ++tick
       // A refused edit is replaced by the saved record: its error mark goes with it
@@ -617,6 +618,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   })
 
   function _persist(cowId: string, pending: PendingSave): Promise<void> {
+    if (pending.litresDirty) typedLitres.add(pending.recordId)
     // The screen's copy now: once the user leaves the session it is gone, but the write
     // still needs its clash base, and a return to the session must show the save
     const shown = records[cowId]?.id === pending.recordId ? { ...records[cowId] } : null
@@ -756,7 +758,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       // Deleted on another phone: the typed litres are stored nowhere, so they stay and
       // continue as a new milking (retype or correct them to save)
       // (only when the app itself says so: a bare 404 page says nothing about the record)
-      if (p.litresDirty) typedLitres.add(recordId)
+      if (err.response?.status === 403) typedLitres.delete(recordId)
+      else if (p.litresDirty) typedLitres.add(recordId)
       if (isUpdate && err.response?.status === 404 && err.response.data?.error) {
         await _renewDeleted(cowId, recordId)
       }

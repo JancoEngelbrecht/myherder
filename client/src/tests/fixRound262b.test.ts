@@ -263,6 +263,32 @@ describe('a milking deleted on another phone never comes back by itself', () => 
     expect(api.post.mock.calls[0][1]).toMatchObject({ litres: 12, sample_number: '14' })
   })
 
+  it('litres waiting behind a sample number stay on the card when refused too', async () => {
+    await openWith(row('c1', 10))
+    const refuse = hangingPut()
+    api.post.mockRejectedValue(refusal(500))
+    await type({ sampleNumber: '1' })
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    await type({ litres: 13 })
+    refuse()
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+    expect(store.getRecord('c1')?.litres).toBe(13)
+  })
+
+  it('litres refused with 403 do not count as typed once the record is deleted', async () => {
+    await openWith(row('c1', 10))
+    api.put.mockRejectedValueOnce(refusal(403))
+    await type({ litres: 12 })
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+    await store.fetchSession(DATE, 'morning')
+    api.put.mockRejectedValue(refusal(404))
+    await type({ sampleNumber: '14' })
+    await vi.waitFor(() => expect(store.getRecord('c1')?.litres).toBeUndefined())
+    await type({ sampleNumber: '15' })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('a bare 404 page says nothing about the record: it stays on the phone', async () => {
     await openWith(row('c1', 10))
     api.put.mockRejectedValue(refusal(404, HTML))
