@@ -2,6 +2,7 @@ const express = require('express')
 const db = require('../../config/database')
 const { formatDate } = require('../../services/reportService')
 const { generateReport } = require('./shared')
+const { sessionOrderSql, sessionLabel } = require('../../helpers/milkSessions')
 
 const router = express.Router()
 
@@ -39,7 +40,8 @@ async function getDiscardedMilkData(from, to, farmId) {
       'c.name as animal_name',
       'u.full_name as recorded_by_name'
     )
-    .orderBy([{ column: 'mr.recording_date', order: 'asc' }, { column: 'mr.session' }])
+    .orderBy('mr.recording_date', 'asc')
+    .orderByRaw(sessionOrderSql('mr.session'))
 
   let totalLitres = 0
   const rows = records.map((r) => {
@@ -47,7 +49,7 @@ async function getDiscardedMilkData(from, to, farmId) {
     totalLitres += litres
     return {
       date: formatDate(r.recording_date),
-      session: r.session,
+      session: sessionLabel(r.session),
       tag_number: r.tag_number,
       cow_name: r.animal_name || '—',
       litres: litres.toFixed(2),
@@ -87,6 +89,7 @@ const milkProductionColumns = [
   { header: 'Days Recorded', key: 'days_recorded', width: 1.2 },
   { header: 'Avg Daily Litres', key: 'avg_daily', width: 1.3 },
   { header: 'Morning Avg', key: 'morning_avg', width: 1 },
+  { header: 'Late Morning Avg', key: 'late_morning_avg', width: 1.2 },
   { header: 'Afternoon Avg', key: 'afternoon_avg', width: 1 },
   { header: 'Evening Avg', key: 'evening_avg', width: 1 },
 ]
@@ -108,6 +111,10 @@ async function getMilkProductionData(from, to, farmId) {
       db.raw('COUNT(DISTINCT mr.recording_date) as days_recorded'),
       db.raw("SUM(CASE WHEN mr.session = 'morning' THEN mr.litres ELSE 0 END) as morning_total"),
       db.raw("SUM(CASE WHEN mr.session = 'morning' THEN 1 ELSE 0 END) as morning_count"),
+      db.raw(
+        "SUM(CASE WHEN mr.session = 'late_morning' THEN mr.litres ELSE 0 END) as late_morning_total"
+      ),
+      db.raw("SUM(CASE WHEN mr.session = 'late_morning' THEN 1 ELSE 0 END) as late_morning_count"),
       db.raw(
         "SUM(CASE WHEN mr.session = 'afternoon' THEN mr.litres ELSE 0 END) as afternoon_total"
       ),
@@ -131,6 +138,7 @@ async function getMilkProductionData(from, to, farmId) {
       days_recorded: daysRecorded,
       avg_daily: daysRecorded > 0 ? (totalLitres / daysRecorded).toFixed(2) : '—',
       morning_avg: sessionAvg(r.morning_total, r.morning_count),
+      late_morning_avg: sessionAvg(r.late_morning_total, r.late_morning_count),
       afternoon_avg: sessionAvg(r.afternoon_total, r.afternoon_count),
       evening_avg: sessionAvg(r.evening_total, r.evening_count),
     }
@@ -154,6 +162,8 @@ async function getMilkProductionData(from, to, farmId) {
   // Session herd averages: avg litres per record across all cows (matches original sum/count)
   const herdMorningTotal = cowRows.reduce((s, r) => s + Number(r.morning_total), 0)
   const herdMorningCount = cowRows.reduce((s, r) => s + Number(r.morning_count), 0)
+  const herdLateMorningTotal = cowRows.reduce((s, r) => s + Number(r.late_morning_total), 0)
+  const herdLateMorningCount = cowRows.reduce((s, r) => s + Number(r.late_morning_count), 0)
   const herdAfternoonTotal = cowRows.reduce((s, r) => s + Number(r.afternoon_total), 0)
   const herdAfternoonCount = cowRows.reduce((s, r) => s + Number(r.afternoon_count), 0)
   const herdEveningTotal = cowRows.reduce((s, r) => s + Number(r.evening_total), 0)
@@ -167,6 +177,7 @@ async function getMilkProductionData(from, to, farmId) {
       days_recorded: `${cowRows.length} cows`,
       avg_daily: herdAvgDaily,
       morning_avg: sessionAvg(herdMorningTotal, herdMorningCount),
+      late_morning_avg: sessionAvg(herdLateMorningTotal, herdLateMorningCount),
       afternoon_avg: sessionAvg(herdAfternoonTotal, herdAfternoonCount),
       evening_avg: sessionAvg(herdEveningTotal, herdEveningCount),
     },
@@ -213,9 +224,7 @@ async function getMilkSamplesData(from, to, farmId) {
     // by length first so "9" comes before "10". Characters, not bytes: MySQL's LENGTH
     // counts bytes, so a non-ASCII sample would sort differently than on SQLite
     .orderBy('mr.recording_date', 'asc')
-    .orderByRaw(
-      "CASE mr.session WHEN 'morning' THEN 1 WHEN 'afternoon' THEN 2 WHEN 'evening' THEN 3 ELSE 4 END"
-    )
+    .orderByRaw(sessionOrderSql('mr.session'))
     .orderByRaw(`${charLength()}(mr.sample_number)`)
     .orderBy('mr.sample_number', 'asc')
 
@@ -225,7 +234,7 @@ async function getMilkSamplesData(from, to, farmId) {
     totalLitres += litres
     return {
       date: formatDate(r.recording_date),
-      session: r.session,
+      session: sessionLabel(r.session),
       tag_number: r.tag_number,
       litres: litres.toFixed(2),
       sample_number: r.sample_number,

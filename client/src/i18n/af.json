@@ -736,6 +736,7 @@
     "offlineNotice": "Vanlyn: wys die rekords wat op hierdie foon gestoor is. Hulle sal sinkroniseer sodra jy weer aanlyn is.",
     "title": "Melk Optekening",
     "morning": "Oggend",
+    "late_morning": "Laatoggend",
     "afternoon": "Middag",
     "evening": "Aand",
     "date": "Datum",
@@ -756,6 +757,13 @@
       "male": "Manlik"
     },
     "sessionTime": "Melktyd",
+    "sessionMoved": "Nuwe melking: teken nou {session}, {date} aan",
+    "sessionStarted": "{current} het begin. Jy teken nog {session}, {date} aan.",
+    "sessionSwitch": "Gaan na {current}",
+    "sessionKeep": "Hou {session}",
+    "sessionBack": "Terug na {session}",
+    "sessionLose": "Sommige inskrywings hier is nie gestoor nie: die bediener het dit geweier, of 'n monsternr. het nog nie liters nie. Dit gaan verlore as jy wissel.",
+    "sessionSwitchAnyway": "Wissel nogtans",
     "viewHistory": "Sien rekords",
     "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
     "sampleNumber": "Monsternr.",
@@ -775,6 +783,7 @@
     "confirmDelete": "Skrap die {litres} L-rekord van {tag} ({session}, {date})? Dit kan nie ontdoen word nie.",
     "deleted": "Rekord geskrap",
     "morning": "Oggend",
+    "late_morning": "Laatoggend",
     "afternoon": "Middag",
     "evening": "Aand",
     "searchPlaceholder": "Soek koei, opnemer of monsternr...",
@@ -1359,10 +1368,10 @@
       "recording-milk": {
         "title": "Melkaantekening",
         "what": "Teken aan hoeveel liter elke koei by elke melksessie produseer.",
-        "when": "Elke keer as jy jou koeie melk — tipies twee keer per dag (oggend- en middagsessies).",
+        "when": "Elke keer as jy jou koeie melk — gewoonlik twee of drie keer per dag.",
         "flow": {
           "openMilk": "Maak die Melk-bladsy oop",
-          "selectSession": "Kies sessie (VM of NM)",
+          "selectSession": "Kyk na die optekentyd",
           "selectCow": "Soek en kies 'n koei",
           "enterLitres": "Voer liter geproduseer in",
           "withdrawalCheck": "Is koei op onttrekking?",
@@ -1371,7 +1380,7 @@
         },
         "steps": [
           "Tik 'Melk' in die onderste navigasie om die melkaantekeningbladsy oop te maak.",
-          "Kies die sessie — VM vir oggendmelk, NM vir middag. Die app onthou vandag se datum outomaties.",
+          "Kyk na die datum en optekentyd. Die tyd bepaal die sessie: Oggend (voor 09:00), Laatoggend (09:00 tot 11:59), Middag (12:00 tot 17:59) of Aand (vanaf 18:00). Teken jy 'n melking later aan? Stel eers die tyd waarop daar gemelk is.",
           "Soek 'n koei volgens oormerknommer of naam met die soek-afrolkieslys.",
           "Voer die aantal liter in wat die koei geproduseer het. As die melk weggegooi moet word (bv. onttrekking), merk die weggooi-blokkie.",
           "Tik 'Stoor'. As die koei op medikasie-onttrekking is, waarsku die app jou sodat jy weet die melk is dalk nie veilig om te verkoop nie.",
@@ -1720,7 +1729,7 @@
         },
         "steps": [
           "Vanaf die Melk-bladsy, tik 'Geskiedenis' om die melkgeskiedenis-aansig oop te maak.",
-          "Gebruik die filterskyfies om resultate te verfyn — filter volgens datumreeks, sessie (VM/NM), spesifieke koei, of wie dit aangeteken het.",
+          "Gebruik die filterskyfies om resultate te verfyn — filter volgens datumreeks, sessie, spesifieke koei, of wie dit aangeteken het.",
           "Blaai deur rekords in die lys. Elke kaart wys die koei, liter, sessie, datum, en wie dit aangeteken het.",
           "Tik op kolomopskrifte om te sorteer volgens aantekeningsdatum, liter, of oormerknommer.",
           "Gebruik die soekbalk om rekords te vind volgens koei se oormerknommer, koeinaam, of aantekener se naam."

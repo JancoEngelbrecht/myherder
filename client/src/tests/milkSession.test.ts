@@ -10,15 +10,15 @@ describe('deriveSession', () => {
     expect(deriveSession('06:00')).toBe('morning')
   })
 
-  it('returns morning at 10:59 (just before the afternoon boundary)', () => {
-    expect(deriveSession('10:59')).toBe('morning')
+  it('returns morning at 08:59 (just before the late morning boundary)', () => {
+    expect(deriveSession('08:59')).toBe('morning')
   })
 
-  it('returns afternoon at 11:00 (boundary)', () => {
-    expect(deriveSession('11:00')).toBe('afternoon')
+  it.each(['09:00', '10:00', '11:59'])('returns late_morning at %s', (time) => {
+    expect(deriveSession(time)).toBe('late_morning')
   })
 
-  it('returns afternoon at 12:00', () => {
+  it('returns afternoon at 12:00 (boundary)', () => {
     expect(deriveSession('12:00')).toBe('afternoon')
   })
 
@@ -28,6 +28,11 @@ describe('deriveSession', () => {
 
   it('returns evening at 18:00 (boundary)', () => {
     expect(deriveSession('18:00')).toBe('evening')
+  })
+
+  it('gives three milkings at 04:00, 10:00 and 15:00 a session each', () => {
+    const sessions = ['04:00', '10:00', '15:00'].map(deriveSession)
+    expect(sessions).toEqual(['morning', 'late_morning', 'afternoon'])
   })
 
   it('returns evening at 20:00', () => {

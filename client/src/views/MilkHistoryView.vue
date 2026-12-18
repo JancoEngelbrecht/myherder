@@ -182,13 +182,14 @@ import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
 import { offlineWindowFrom } from '../services/syncManager'
 import { formatDate } from '../utils/format'
+import { DERIVED_SESSIONS } from '../utils/milkSession'
 
 const { t } = useI18n()
 const toast = useToast()
 const authStore = useAuthStore()
 const milkStore = useMilkRecordsStore()
 
-const sessions = ['morning', 'afternoon', 'evening']
+const sessions = DERIVED_SESSIONS
 
 // Default: 3 months ago (1st of that month) → today
 function defaultFrom() {

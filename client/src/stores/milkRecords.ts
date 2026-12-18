@@ -967,6 +967,29 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     return syncStatus[cowId] ?? 'idle'
   }
 
+  /**
+   * Typed values that exist only on screen and go when it shows another session: refused by
+   * the server, or a sample number still without litres. (A waiting save is sent first.)
+   */
+  function wouldLose(): boolean {
+    return (
+      unsaved.size > 0 || Object.values(records).some((r) => r.litres == null && !!r.sample_number)
+    )
+  }
+
+  /**
+   * Something in the session on screen is not settled: not stored yet, or it shows an error
+   * the worker may not have seen (e.g. another worker's record won, 409).
+   */
+  function hasUnsaved(): boolean {
+    return (
+      Object.keys(pendingData).length > 0 ||
+      Object.keys(writing).length > 0 ||
+      Object.values(syncStatus).includes('error') ||
+      wouldLose()
+    )
+  }
+
   return {
     records,
     syncStatus,
@@ -984,5 +1007,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     deleteById,
     getRecord,
     getStatus,
+    hasUnsaved,
+    wouldLose,
   }
 })

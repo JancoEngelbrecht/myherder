@@ -171,7 +171,10 @@ router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
 
     const round = (n) => Math.round(n * 100) / 100
     const empty = () => ({ total: 0, discarded: 0, count: 0 })
-    const summary = { morning: empty(), afternoon: empty(), evening: empty(), day: empty() }
+    const summary = {
+      ...Object.fromEntries(VALID_SESSIONS.map((s) => [s, empty()])),
+      day: empty(),
+    }
 
     for (const row of rows) {
       const total = Number(row.total) || 0

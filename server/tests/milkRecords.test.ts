@@ -597,3 +597,67 @@ describe("PUT /api/milk-records/:id — someone else's record", () => {
     expect(res.status).toBe(403)
   })
 })
+
+// ── Late morning session (Phase 30) ──────────────────────────────────────────
+
+describe('late_morning session', () => {
+  const recording_date = '2026-02-20'
+  const post = (body) =>
+    request(app).post('/api/milk-records').set('Authorization', adminToken()).send(body)
+
+  it('keeps the 04:00, 10:00 and 15:00 milkings of one cow apart', async () => {
+    const animal_id = await createAnimal()
+    const milkings = [
+      { session: 'morning', session_time: '04:00', litres: 12 },
+      { session: 'late_morning', session_time: '10:00', litres: 8 },
+      { session: 'afternoon', session_time: '15:00', litres: 6 },
+    ]
+    for (const milking of milkings) {
+      expect((await post({ animal_id, recording_date, ...milking })).status).toBe(201)
+    }
+    expect((await post({ animal_id, recording_date, ...milkings[1] })).status).toBe(409)
+  })
+
+  it('has its own list and its own total in the day summary', async () => {
+    const animal_id = await createAnimal()
+    const date = '2026-02-21'
+    await createRecord(animal_id, { recording_date: date, session: 'morning', litres: 12 })
+    await createRecord(animal_id, { recording_date: date, session: 'late_morning', litres: 8 })
+    await createRecord(animal_id, { recording_date: date, session: 'afternoon', litres: 6 })
+
+    const list = await request(app)
+      .get(`/api/milk-records?date=${date}&session=late_morning`)
+      .set('Authorization', adminToken())
+    expect(list.body.map((r) => Number(r.litres))).toEqual([8])
+
+    const { body } = await request(app)
+      .get(`/api/milk-records/summary?date=${date}`)
+      .set('Authorization', adminToken())
+    expect(body.sessions.late_morning).toEqual({ total: 8, discarded: 0, count: 1 })
+    expect(body.sessions.evening).toEqual({ total: 0, discarded: 0, count: 0 })
+    expect(body.sessions.day.total).toBe(26)
+  })
+
+  it('accepts it from a phone (sync push)', async () => {
+    const id = randomUUID()
+    const data = {
+      id,
+      animal_id: await createAnimal(),
+      recording_date,
+      session: 'late_morning',
+      session_time: '10:15',
+      litres: 7,
+    }
+    const res = await request(app)
+      .post('/api/sync/push')
+      .set('Authorization', adminToken())
+      .send({
+        deviceId: randomUUID(),
+        changes: [{ entityType: 'milkRecords', action: 'create', id, data }],
+      })
+    expect(res.body.results[0].status).toBe('applied')
+    expect(await db('milk_records').where({ id }).first('session')).toEqual({
+      session: 'late_morning',
+    })
+  })
+})

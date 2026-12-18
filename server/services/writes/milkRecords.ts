@@ -12,6 +12,7 @@ const {
 } = require('./lookups')
 const { recordTombstone } = require('./tombstones')
 const { audit } = require('./audit')
+const { MILK_SESSIONS } = require('../../helpers/milkSessions')
 import type { WriteContext } from './context'
 
 export const entityType = 'milkRecords'
@@ -28,7 +29,7 @@ export const pullWindow = { column: 'recording_date', days: MILK_PULL_WINDOW_DAY
 
 const PERMISSION = 'can_record_milk'
 const AUDIT_TYPE = 'milk_record'
-export const VALID_SESSIONS = ['morning', 'afternoon', 'evening']
+export const VALID_SESSIONS: string[] = MILK_SESSIONS
 
 export const createSchema = Joi.object({
   id: Joi.string().uuid(),

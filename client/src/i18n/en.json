@@ -736,6 +736,7 @@
     "offlineNotice": "Offline: showing the records saved on this phone. They will sync when you are back online.",
     "title": "Milk Recording",
     "morning": "Morning",
+    "late_morning": "Late morning",
     "afternoon": "Afternoon",
     "evening": "Evening",
     "date": "Date",
@@ -756,6 +757,13 @@
       "male": "Male"
     },
     "sessionTime": "Recording time",
+    "sessionMoved": "New milking: now recording {session}, {date}",
+    "sessionStarted": "{current} has started. You are still recording {session}, {date}.",
+    "sessionSwitch": "Switch to {current}",
+    "sessionKeep": "Keep {session}",
+    "sessionBack": "Back to {session}",
+    "sessionLose": "Some entries here are not saved: the server refused them, or a sample no. has no litres yet. They will be lost if you switch.",
+    "sessionSwitchAnyway": "Switch anyway",
     "viewHistory": "View records",
     "withdrawalDiscard": "Medication withdrawal until {date}",
     "sampleNumber": "Sample no.",
@@ -775,6 +783,7 @@
     "confirmDelete": "Delete the {litres} L record of {tag} ({session}, {date})? This can't be undone.",
     "deleted": "Record deleted",
     "morning": "Morning",
+    "late_morning": "Late morning",
     "afternoon": "Afternoon",
     "evening": "Evening",
     "searchPlaceholder": "Search cow, recorder or sample no...",
@@ -1359,10 +1368,10 @@
       "recording-milk": {
         "title": "Recording Milk",
         "what": "Record how many litres each cow produces at each milking session.",
-        "when": "Every time you milk your cows — typically twice daily (morning and afternoon sessions).",
+        "when": "Every time you milk your cows — usually two or three times a day.",
         "flow": {
           "openMilk": "Open the Milk page",
-          "selectSession": "Select session (AM or PM)",
+          "selectSession": "Check the recording time",
           "selectCow": "Search and select a cow",
           "enterLitres": "Enter litres produced",
           "withdrawalCheck": "Is cow on withdrawal?",
@@ -1371,7 +1380,7 @@
         },
         "steps": [
           "Tap 'Milk' in the bottom navigation to open the milk recording page.",
-          "Select the session — AM for morning milking, PM for afternoon. The app remembers today's date automatically.",
+          "Check the date and recording time. The time sets the session: Morning (before 09:00), Late morning (09:00 to 11:59), Afternoon (12:00 to 17:59) or Evening (from 18:00). Entering a milking later? Set the time it was milked first.",
           "Search for a cow by tag number or name using the search dropdown.",
           "Enter the number of litres the cow produced. If the milk must be discarded (e.g. withdrawal), tick the discard box.",
           "Tap 'Save'. If the cow is on medication withdrawal, the app warns you so you know the milk may not be safe to sell.",
@@ -1397,7 +1406,7 @@
         },
         "steps": [
           "From the Milk page, tap 'History' to open the milk history view.",
-          "Use the filter chips to narrow results — filter by date range, session (AM/PM), specific cow, or who recorded it.",
+          "Use the filter chips to narrow results — filter by date range, session, specific cow, or who recorded it.",
           "Browse records in the list. Each card shows the cow, litres, session, date, and who recorded it.",
           "Tap column headers to sort by recording date, litres, or tag number.",
           "Use the search bar to find records by cow tag number, cow name, or recorder name."

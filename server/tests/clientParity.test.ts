@@ -31,6 +31,14 @@ describe('withdrawal rules: client copy matches server', () => {
   })
 })
 
+describe('milk sessions: client copy matches server', () => {
+  it('same sessions, same order', () => {
+    const { MILK_SESSIONS } = require('../helpers/milkSessions')
+    const { DERIVED_SESSIONS } = require('../../client/src/utils/milkSession')
+    expect([...DERIVED_SESSIONS]).toEqual(MILK_SESSIONS)
+  })
+})
+
 describe('code slug: client copy matches server', () => {
   const { toCode: serverToCode } = require('../helpers/constants')
   const { toCode: clientToCode } = require('../../client/src/utils/code')

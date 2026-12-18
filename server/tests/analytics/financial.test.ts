@@ -406,3 +406,48 @@ describe('GET /api/analytics/bottom-producers', () => {
     expect(res.body).toEqual([])
   })
 })
+
+// ─── Three milkings a day (Phase 30) ─────────────────────────────────────────
+
+describe('a cow milked at 04:00, 10:00 and 15:00', () => {
+  const RANGE = 'from=2019-03-01&to=2019-03-31'
+  let animalId
+
+  beforeAll(async () => {
+    animalId = await createAnimal()
+    for (const recording_date of ['2019-03-01', '2019-03-02', '2019-03-03']) {
+      await createMilkRecord(animalId, { recording_date, session: 'morning', litres: 12 })
+      await createMilkRecord(animalId, {
+        recording_date,
+        session: 'late_morning',
+        litres: 8,
+        milk_discarded: recording_date === '2019-03-03',
+      })
+      await createMilkRecord(animalId, { recording_date, session: 'afternoon', litres: 6 })
+    }
+  })
+
+  const get = async (name) =>
+    (await request(app).get(`/api/analytics/${name}?${RANGE}`).set('Authorization', adminToken()))
+      .body
+
+  it('counts all three in the litres, but one cow and one day', async () => {
+    expect((await get('litres-per-cow')).months[0]).toMatchObject({
+      avg_litres_per_cow_per_day: 26,
+      cow_count: 1,
+    })
+    expect((await get('milk-trends')).months[0]).toMatchObject({
+      total_litres: 78,
+      avg_per_cow: 78,
+    })
+    for (const list of ['top-producers', 'bottom-producers']) {
+      expect((await get(list))[0]).toMatchObject({
+        id: animalId,
+        total_litres: 78,
+        days_recorded: 3,
+        avg_daily_litres: 26,
+      })
+    }
+    expect((await get('wasted-milk')).total_discarded).toBe(8)
+  })
+})
