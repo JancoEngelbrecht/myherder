@@ -200,13 +200,15 @@ function openPicker() {
       >
         <AppIcon name="calendar" :size="18" />
       </button>
-      <!-- Hidden native picker: only its calendar is used, never its text -->
+      <!-- Hidden native picker: only its calendar is used, never its text.
+           On touch screens it lies over the button and takes the tap itself (see CSS) -->
       <input
         ref="picker"
         type="date"
         class="date-input-native"
         tabindex="-1"
         aria-hidden="true"
+        :disabled="disabled"
         :value="state.iso"
         :min="min || undefined"
         :max="max || undefined"
@@ -277,6 +279,37 @@ function openPicker() {
   pointer-events: none;
   border: 0;
   padding: 0;
+}
+
+/* Phones: showPicker() can do nothing without an error (iOS Safari), so the button's
+   script can't be trusted there. A tap on the real date input always opens the calendar. */
+@media (pointer: coarse) {
+  .date-input-native {
+    top: 0;
+    right: 0;
+    width: 44px;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    font-size: 16px; /* smaller makes iOS zoom in on focus */
+    appearance: none;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .date-input-native:disabled {
+    pointer-events: none;
+  }
+
+  /* Chrome/Edge on touch laptops open the calendar only from this icon: fill the field with it */
+  .date-input-native::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
 }
 
 .date-input-error {

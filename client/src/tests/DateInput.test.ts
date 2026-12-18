@@ -129,6 +129,11 @@ describe('DateInput', () => {
     expect(nativeInput(wrapper).attributes('max')).toBe('2026-12-15')
   })
 
+  it('disables the native picker with the field (on phones it takes the tap itself)', () => {
+    const wrapper = mountInput({ disabled: true })
+    expect(nativeInput(wrapper).attributes('disabled')).toBeDefined()
+  })
+
   it('opens the native picker with showPicker()', async () => {
     const wrapper = mountInput()
     const el = nativeInput(wrapper).element as HTMLInputElement
