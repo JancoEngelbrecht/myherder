@@ -8,6 +8,7 @@
 //   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1 + 26.2, baseline
 //   npm run test:prod-e2e -- --smoke       gate F: the main screens + one milking checked in MariaDB
 //   npm run test:prod-e2e -- --data-truth  gate E: milkings under flapping / offline, read from MariaDB
+//   npm run test:prod-e2e -- --inject <kind>  a fault injection that the collector must catch (exit 1), see e2e/inject.js
 //   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1 or 26.2), data check in MariaDB
 //   npm run test:prod-e2e -- --profile slow   the baseline for one network profile only
 //   --dist <folder>   test a ready client build instead of building from the source
@@ -31,6 +32,7 @@ const { smoke } = require('../e2e/smoke')
 const { dataTruth } = require('../e2e/dataTruth')
 const { SLICES, runSlice } = require('../e2e/slices')
 const { baseline } = require('../e2e/baseline')
+const { inject } = require('../e2e/inject')
 const { PROFILES } = require('../e2e/profiles')
 const { writeBaseline } = require('../e2e/report')
 const { phoneDate } = require('../e2e/clock')
@@ -47,6 +49,7 @@ function parseArgs(argv) {
     const arg = argv[i]
     if (arg === '--smoke') opts.smoke = true
     else if (arg === '--data-truth') opts.dataTruth = true
+    else if (arg === '--inject') opts.inject = value()
     else if (arg === '--slice') opts.slices.push(value())
     else if (arg === '--profile') opts.profiles.push(value())
     else if (arg === '--dist') opts.dist = path.resolve(value())
@@ -64,7 +67,8 @@ function parseArgs(argv) {
   if (opts.seed !== undefined && !Number.isInteger(opts.seed))
     throw new Error('--seed needs a whole number')
   opts.flapSeed = opts.seed ?? Math.floor(Math.random() * 1e6)
-  const picked = opts.smoke || opts.dataTruth || opts.slices.length || opts.profiles.length
+  const picked =
+    opts.smoke || opts.dataTruth || opts.inject || opts.slices.length || opts.profiles.length
   opts.all = !picked
   return opts
 }
@@ -87,6 +91,7 @@ async function waitForApp(base) {
 }
 
 async function steps(opts, ctx) {
+  if (opts.inject) await inject(opts.inject, ctx)
   if (opts.smoke || opts.all) await smoke(ctx)
   if (opts.dataTruth || opts.all) await dataTruth(ctx)
   for (const id of opts.all ? Object.keys(SLICES) : opts.slices) await runSlice(id, ctx)

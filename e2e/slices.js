@@ -20,6 +20,8 @@ async function runSlice(id, { browser, base, db, seed }) {
     await avoidBoundary(RUN_MS, name)
     const watch = collector(base)
     watch.bad = true // these scenarios cut the network on purpose
+    // the server being down (a bare 503 page) is what `restart` is about
+    if (name === 'restart') watch.allowStatus = [503]
     let s
     try {
       s = await session(browser, base, phoneOptions(seed.admin, watch))

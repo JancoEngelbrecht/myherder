@@ -4,7 +4,7 @@ const fs = require('fs')
 const { check, waitUntil, saveMilk, cardOf, drained } = require('../scripts/weak-signal-check.cjs')
 const { SCREENS } = require('./screens')
 const { newPhone, loginAdmin, loginWorker, collector, screenshot } = require('./browser')
-const { phoneDate, phoneSession } = require('./clock')
+const { phoneDate, phoneSession, avoidBoundary } = require('./clock')
 
 const WORKER_COW = { tag: 'C051', litres: 13.5 }
 
@@ -59,7 +59,9 @@ async function adminScreens({ browser, base, seed, shotDir }) {
 }
 
 async function workerMilking({ browser, base, db, seed, shotDir }) {
-  const watch = collector(base)
+  // A session change between the save and the check would fail it for no reason
+  await avoidBoundary(2 * 60_000, 'smoke: the worker milking')
+  const watch = collector(base, 'worker')
   const phone = await newPhone(browser, watch)
   const { page } = phone
   try {

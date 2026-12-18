@@ -5,16 +5,21 @@ const { newLink, waitUntil, idb } = require('../scripts/weak-signal-check.cjs')
 const { ZONE } = require('./clock')
 
 const VIEWPORT = { width: 412, height: 915 }
-// What a failing request looks like in the console; allowed on a bad network only
-const NETWORK_NOISE = /net::ERR|Failed to load resource|Network Error|timeout|aborted|cancel/i
+// A request that got no answer shows in the console like this; allowed on a bad network only
+const NO_ANSWER = /net::ERR|Network Error|timeout/i
+// An HTTP error answer: the response listener judges these (it also sees the service worker)
+const ANSWER_LINE = /Failed to load resource: the server responded with a status/
 
 // App bugs found by this harness and not fixed here (26.T changes no app code). Each one is
-// let through by name and counted, and every run prints the count; when the app is fixed the
-// entry goes. Nothing else is let through on a good network.
+// let through by name, narrowly (who, which request, which status) and counted; every run
+// prints the count, and when the app is fixed the entry goes.
 const KNOWN_APP_BUGS = [
   {
     id: 'worker-403-animals',
-    pattern: /status of 403.*\/api\/animals/,
+    role: 'worker',
+    method: 'GET',
+    pathname: '/api/animals', // the list, query string allowed, no sub-path
+    status: 403,
     text: 'A worker without can_manage_animals gets 403 on GET /api/animals when a screen loads the herd (the milk screen does), although sync pull gives every user the animals (readPermission null in server/services/writes/animals.ts)',
   },
 ]
@@ -22,12 +27,15 @@ const knownHits = {}
 
 /**
  * Watches one browser context. Fails the run on: page errors, CSP violations, a request to
- * another host, console errors. On a bad network profile failed /api requests (and the
- * console lines they cause) are allowed; on `good` nothing is.
+ * another host, console errors, and any HTTP 4xx/5xx answer from the app on every profile
+ * (the response listener also sees what the service worker asks). On a bad network profile
+ * only requests that got no answer (net::ERR_*) on /api, and the console lines they cause,
+ * are allowed. A scenario that makes an error answer on purpose lists it in `allowStatus`.
+ * `role` is who is logged in: the known bug is let through for the worker only.
  */
-function collector(base) {
+function collector(base, role = 'admin') {
   const host = new URL(base).host
-  const state = { bad: false, problems: [] }
+  const state = { bad: false, role, leaving: false, allowStatus: [], problems: [] }
   const add = (kind, text) => state.problems.push(`${kind}: ${String(text).slice(0, 240)}`)
   state.attach = (context, page) => {
     page.addInitScript(() => {
@@ -35,19 +43,26 @@ function collector(base) {
         console.error(`[csp-violation] ${e.violatedDirective} ${e.blockedURI}`)
       })
     })
+    // Leaving a page cancels what still loads: that is the test's doing, not the app's
+    for (const method of ['goto', 'reload']) {
+      const original = page[method].bind(page)
+      page[method] = async (...args) => {
+        state.leaving = true
+        try {
+          return await original(...args)
+        } finally {
+          setTimeout(() => (state.leaving = false), 500)
+        }
+      }
+    }
     page.on('pageerror', (e) => add('page error', e.message))
     page.on('console', (m) => {
       if (m.type() !== 'error') return
       const text = m.text()
       if (/csp-violation|Content Security Policy/i.test(text)) return add('CSP', text)
-      const full = `${text} (${m.location().url})`
-      const known = KNOWN_APP_BUGS.find((b) => b.pattern.test(full))
-      if (known) {
-        knownHits[known.id] = (knownHits[known.id] || 0) + 1
-        return
-      }
-      if (state.bad && NETWORK_NOISE.test(text)) return
-      add('console error', full)
+      if (ANSWER_LINE.test(text)) return // judged by the response listener
+      if (state.bad && NO_ANSWER.test(text)) return
+      add('console error', `${text} (${m.location().url})`)
     })
     context.on('request', (r) => {
       const url = new URL(r.url())
@@ -57,10 +72,27 @@ function collector(base) {
     context.on('requestfailed', (r) => {
       const { pathname } = new URL(r.url())
       const reason = r.failure()?.errorText ?? ''
-      // The test leaves a page as soon as its screen has shown, which cancels what still loads
-      if (reason === 'net::ERR_ABORTED') return
-      if (state.bad && pathname.startsWith('/api/')) return
+      if (reason === 'net::ERR_ABORTED' && state.leaving) return
+      if (state.bad && pathname.startsWith('/api/') && reason.startsWith('net::ERR_')) return
       add('request failed', `${r.method()} ${r.url()} ${reason}`)
+    })
+    context.on('response', (r) => {
+      const status = r.status()
+      const url = new URL(r.url())
+      if (status < 400 || url.host !== host) return
+      const known = KNOWN_APP_BUGS.find(
+        (b) =>
+          b.role === state.role &&
+          b.method === r.request().method() &&
+          b.pathname === url.pathname &&
+          b.status === status
+      )
+      if (known) {
+        knownHits[known.id] = (knownHits[known.id] || 0) + 1
+        return
+      }
+      if (state.allowStatus.includes(status) && url.pathname.startsWith('/api/')) return
+      add('error answer', `${status} ${r.request().method()} ${r.url()}`)
     })
   }
   return state

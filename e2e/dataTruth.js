@@ -46,8 +46,9 @@ async function breakData(db, rows) {
   return rows.slice(1)
 }
 
-async function flappingTen({ browser, base, db, seed, flapSeed }) {
-  const watch = collector(base)
+// `profileName: 'good'` is a fault injection: nothing gets queued, so the run must fail
+async function flappingTen({ browser, base, db, seed, flapSeed, profileName = 'flapping' }) {
+  const watch = collector(base, 'worker')
   watch.bad = true
   const phone = await newPhone(browser, watch)
   const { page } = phone
@@ -59,15 +60,24 @@ async function flappingTen({ browser, base, db, seed, flapSeed }) {
     await page.goto(`${base}/milk`)
     await page.locator('.milk-entry-card').first().waitFor({ timeout: 30_000 })
     let flips = 0
-    const profile = await startProfile(phone, 'flapping', {
+    // Starts hanging, so the first save is held for certain; random 5-20 s stretches after
+    const profile = await startProfile(phone, profileName, {
       seed: flapSeed,
       onSwitch: () => flips++,
+      firstHang: true,
     })
+    let maxQueue = 0
     for (const [tag, litres] of TEN) {
       await saveMilk(cardOf(page, tag), litres)
+      maxQueue = Math.max(maxQueue, await idb(page, 'syncQueue'))
       await page.waitForTimeout(3000) // spread over time, so the signal really flaps meanwhile
     }
     await profile.stop()
+    check(
+      'data truth: saves really went through the queue',
+      maxQueue >= 1,
+      `longest queue ${maxQueue}`
+    )
     check(
       'data truth: the signal flapped while the cows were recorded',
       flips >= 3,
@@ -105,7 +115,7 @@ async function flappingTen({ browser, base, db, seed, flapSeed }) {
 }
 
 async function twoSessionsOffline({ browser, base, db, seed }) {
-  const watch = collector(base)
+  const watch = collector(base, 'worker')
   watch.bad = true
   const phone = await newPhone(browser, watch)
   const { page, context } = phone
@@ -132,6 +142,9 @@ async function twoSessionsOffline({ browser, base, db, seed }) {
       'data truth: both offline milkings are sent when the network is back',
       await drained(page, 60_000)
     )
+    check('data truth: the queue is empty', (await idb(page, 'syncQueue')) === 0)
+    const clashes = await idb(page, 'syncConflicts')
+    check('data truth: no clash reported (sessions)', clashes === 0, `${clashes} conflicts`)
     const rows = await breakData(db, await newRows(db, before))
     const mine = rows.filter((r) => r.tag_number === TWO_SESSIONS.tag)
     check('data truth: the same cow has two milkings', mine.length === 2, `${mine.length} rows`)
@@ -157,7 +170,7 @@ async function dataTruth(ctx) {
   console.log('\n── data truth')
   await avoidBoundary(8 * 60_000, 'data truth: ten cows under flapping')
   await flappingTen(ctx)
-  await twoSessionsOffline(ctx)
+  if (ctx.only !== 'flapping') await twoSessionsOffline(ctx)
 }
 
 module.exports = { dataTruth }

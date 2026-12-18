@@ -18,7 +18,7 @@ function seeded(seed) {
  * Puts the phone ({ context, page, link }) on a profile. `stop()` gives the signal back
  * (held requests die, as on a real phone).
  */
-async function startProfile({ context, page, link }, name, { seed, onSwitch }) {
+async function startProfile({ context, page, link }, name, { seed, onSwitch, firstHang }) {
   const timers = new Set()
   let cdp = null
   let stopped = false
@@ -56,7 +56,7 @@ async function startProfile({ context, page, link }, name, { seed, onSwitch }) {
       uploadThroughput: (20 * 1000) / 8,
     })
   } else if (name === 'flapping') {
-    // Good, then hanging, every 5-20 s
+    // Good and hanging take turns every 5-20 s (`firstHang`: starts hanging, so the first save is held)
     const random = seeded(seed)
     const flip = (good) => {
       if (stopped) return
@@ -70,7 +70,7 @@ async function startProfile({ context, page, link }, name, { seed, onSwitch }) {
       }, delay)
       timers.add(t)
     }
-    flip(random() < 0.5)
+    flip(firstHang ? false : random() < 0.5)
   } else {
     throw new Error(`Unknown profile: ${name}`)
   }

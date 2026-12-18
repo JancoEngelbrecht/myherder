@@ -14,6 +14,27 @@ const show = (ms) =>
         ? `${ms} ms`
         : `${(ms / 1000).toFixed(1)} s`
 
+const secs = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
+
+/** One line per screen: where it is slower than a second, or never shows. */
+function sayings(results, columns) {
+  const lines = []
+  for (const screen of SCREENS) {
+    const row = results[screen.name]
+    const slow = columns.filter((c) => row[c] === null || row[c] >= 1000)
+    const times = columns.filter((c) => row[c] !== null && row[c] !== undefined).map((c) => row[c])
+    if (!slow.length) {
+      lines.push(
+        `- **${screen.name}**: under a second on every profile (slowest ${secs(Math.max(...times))}).`
+      )
+      continue
+    }
+    const parts = slow.map((c) => `${c}: ${row[c] === null ? 'never' : secs(row[c])}`)
+    lines.push(`- **${screen.name}**: slower than a second on ${parts.join('; ')}.`)
+  }
+  return lines
+}
+
 function baselineMarkdown({ results, columns, seed, flapSeed, date, dist }) {
   const dirty = git(
     'status',
@@ -40,7 +61,7 @@ Measured by \`npm run test:prod-e2e\` (baseline step). Only numbers from that ru
 - Date: ${date}
 - Commit: ${git('rev-parse', 'HEAD')}${dirty}
 - Client build: ${dist ? `ready build from \`${dist}\`` : 'built fresh from the source of that commit'}
-- Flapping seed: ${flapSeed} (repeat the same flapping with \`--seed ${flapSeed}\`)
+- Flapping seed of the random flapping used by the data-truth step: ${flapSeed} (repeat with \`--seed ${flapSeed}\`); the baseline's own flapping column has no randomness
 - Stack: the compiled server with \`NODE_ENV=production\`, MariaDB 11.4, Node 24, in Docker; Chromium at 412 x 915 on Africa/Johannesburg time, service worker on
 - Data: ${seed.herdTotal} animals (${seed.inMilk} in milk), ${seed.milkRows} milk records over 30 days, ${seed.openIssues} open health issues, ${seed.withdrawalCount} cow on milk withdrawal
 - Logged in as the farm admin
@@ -57,7 +78,7 @@ The five network profiles:
 - **offline**: the phone has no network at all.
 - **hanging**: the phone says it is online, but nothing from the server ever comes back (a signal that has dropped in a shed).
 - **slow**: every answer takes 2 seconds and the line carries 20 kbit/s.
-- **flapping**: good and hanging take turns, every 5 to 20 seconds (random, with the seed above).
+- **flapping**: good and hanging take turns. To make this repeatable, each screen is opened twice: once right after the signal switched from good to hanging, once right after it switched from hanging back to good. The column shows the worse of the two (the console log of the run has both).
 
 ## Times
 
@@ -65,6 +86,12 @@ ${head}
 ${rows.join('\n')}
 
 Milk recording and the herd list must show in under 1 second on every profile (they are phone-first since 26.2): the run fails otherwise. The other screens are only listed; slice 26.3 turns their limit on.
+
+## What the numbers say
+
+(Generated from the table above.)
+
+${sayings(results, columns).join('\n')}
 
 ## When is a screen "shown"?
 
