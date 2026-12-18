@@ -63,7 +63,9 @@ import { useI18n } from 'vue-i18n'
 import { useSpeciesTerms } from '../../composables/useSpeciesTerms'
 import api from '../../services/api'
 import db from '../../db/indexedDB'
-import { isOfflineError } from '../../services/syncManager'
+import { connection } from '../../services/syncManager'
+import { readLocalFirst } from '../../services/offlineRead'
+import { filterAnimals } from '../../utils/animalListFilter'
 import AppIcon from '../atoms/AppIcon.vue'
 
 const { icon: speciesIcon } = useSpeciesTerms()
@@ -90,47 +92,52 @@ let debounceTimer = null
 let searchGeneration = 0
 let loadGeneration = 0
 
-// If initial value set, load the animal (with IndexedDB fallback)
+// If initial value set, load the animal: from the phone at once, then the server's copy
 watch(
   () => props.modelValue,
   async (id) => {
-    if (id && !selectedAnimal.value) {
-      const gen = ++loadGeneration
-      try {
-        const r = await api.get(`/animals/${id}`)
-        if (gen !== loadGeneration) return
-        selectedAnimal.value = r.data
-        query.value = ''
-      } catch (err) {
-        if (gen !== loadGeneration) return
-        if (isOfflineError(err)) {
-          try {
-            const local = await db.animals.get(id)
-            if (gen !== loadGeneration) return
-            if (local && !local.deleted_at) {
-              selectedAnimal.value = local
-              query.value = ''
-            }
-          } catch {
-            /* IndexedDB not ready */
-          }
-        }
-      }
+    if (!id || selectedAnimal.value) return
+    const gen = ++loadGeneration
+    const show = (animal) => {
+      // The user may have picked or cleared something else meanwhile
+      if (props.modelValue !== id) return
+      selectedAnimal.value = animal
+      query.value = ''
     }
+    await readLocalFirst({
+      isLatest: () => gen === loadGeneration,
+      tryServerWithoutLocal: true,
+      local: async () => {
+        const local = await db.animals.get(id)
+        return local && !local.deleted_at ? local : null
+      },
+      remote: async (config) => (await api.get(`/animals/${id}`, config)).data,
+      apply: show,
+    })
   },
   { immediate: true }
 )
 
 function onInput() {
   selectedAnimal.value = null
+  loadGeneration++
   emit('update:modelValue', null)
 
   clearTimeout(debounceTimer)
   if (query.value.length < 2) {
+    // An answer still on its way must not open the list for a shorter term
+    searchGeneration++
+    searching.value = false
     results.value = []
     showDropdown.value = false
     return
   }
+  // The phone's matches show at once; the server's replace them after the debounce
+  searching.value = connection.value === 'online'
+  showDropdown.value = true
+  searchIndexedDB(query.value, props.sexFilter, props.includeDead).then((rows) => {
+    if (!results.value.length && query.value.length >= 2) results.value = rows
+  })
   debounceTimer = setTimeout(search, 300)
 }
 
@@ -150,51 +157,43 @@ function onBlur() {
 
 async function search() {
   const gen = ++searchGeneration
+  const term = query.value
   searching.value = true
   showDropdown.value = true
+  const params: Record<string, unknown> = { search: term }
+  if (props.sexFilter) params.sex = props.sexFilter
+  if (!props.includeDead) params.exclude_status = 'dead'
   try {
-    const params: Record<string, unknown> = { search: query.value }
-    if (props.sexFilter) params.sex = props.sexFilter
-    if (!props.includeDead) params.exclude_status = 'dead'
-    const r = await api.get('/animals', { params })
-    if (gen !== searchGeneration) return
-    results.value = r.data.slice(0, 8)
-  } catch (err) {
-    if (gen !== searchGeneration) return
-    if (isOfflineError(err)) {
-      const offline = await searchIndexedDB(query.value, props.sexFilter, props.includeDead)
-      if (gen !== searchGeneration) return
-      results.value = offline
-    } else {
-      results.value = []
-    }
+    // Not online: the phone's matches only, no request
+    await readLocalFirst<any[]>({
+      isLatest: () => gen === searchGeneration,
+      local: () => searchIndexedDB(term, props.sexFilter, props.includeDead),
+      remote: async (config) => (await api.get('/animals', { params, ...config })).data.slice(0, 8),
+      apply: (rows) => {
+        results.value = rows
+      },
+    })
   } finally {
     if (gen === searchGeneration) searching.value = false
   }
 }
 
-async function searchIndexedDB(term, sexFilter, includeDead) {
+/** The phone's matches, in the same order and number as the server's. */
+async function searchIndexedDB(term, sexFilter, includeDead): Promise<any[]> {
   try {
-    const lowerTerm = term.toLowerCase()
-    let all = await db.animals.toArray()
-    if (sexFilter) {
-      all = all.filter((c) => c.sex === sexFilter)
-    }
-    return all
-      .filter(
-        (c) =>
-          !c.deleted_at &&
-          (includeDead || c.status !== 'dead') &&
-          ((c.tag_number && c.tag_number.toLowerCase().includes(lowerTerm)) ||
-            (c.name && c.name.toLowerCase().includes(lowerTerm)))
-      )
-      .slice(0, 8)
+    const params: Record<string, unknown> = { search: term }
+    if (sexFilter) params.sex = sexFilter
+    if (!includeDead) params.exclude_status = 'dead'
+    return filterAnimals(await db.animals.toArray(), params, {
+      lifePhaseOf: () => null,
+    }).rows.slice(0, 8)
   } catch {
     return []
   }
 }
 
 function select(animal) {
+  loadGeneration++
   selectedAnimal.value = animal
   query.value = ''
   showDropdown.value = false
@@ -202,6 +201,7 @@ function select(animal) {
 }
 
 function clear() {
+  loadGeneration++
   selectedAnimal.value = null
   query.value = ''
   emit('update:modelValue', null)

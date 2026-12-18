@@ -415,6 +415,8 @@ describe('useAuthStore', () => {
 
     it('pushes the queue first when online, never on a weak signal (no waiting on the link)', async () => {
       vi.mocked(pushChanges).mockClear()
+      // A background herd load of an earlier test may have marked the (mocked) link weak
+      connection.value = 'online'
       const store = useAuthStore()
       store.token = 'abc'
       await store.logout()

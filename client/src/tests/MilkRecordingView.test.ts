@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
+const mockPhoneTreatments: any[] = []
+
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
 vi.mock('vue-router', () => ({
@@ -42,6 +44,7 @@ vi.mock('../services/syncManager', async () => {
     cacheServerRows: vi.fn().mockResolvedValue(undefined),
     replaceFromServer: vi.fn().mockResolvedValue(undefined),
     offlineWindowFrom: vi.fn().mockResolvedValue(null),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
   }
 })
 
@@ -60,9 +63,16 @@ vi.mock('../db/indexedDB', () => ({
         }),
       }),
     },
-    treatments: { toArray: vi.fn().mockResolvedValue([]) },
+    // Treatments kept on this phone: the view reads active milk withdrawals from them
+    treatments: {
+      toArray: vi.fn().mockResolvedValue([]),
+      filter: vi.fn((fn: (t: any) => boolean) => ({
+        toArray: async () => mockPhoneTreatments.filter(fn),
+      })),
+    },
     featureFlags: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn() },
     syncQueue: { toArray: vi.fn().mockResolvedValue([]) },
+    syncMeta: { get: vi.fn().mockResolvedValue({ value: '2026-12-17T10:00:00Z' }), put: vi.fn() },
   },
 }))
 
@@ -763,5 +773,106 @@ describe('MilkRecordingView — a phone that never finished downloading the herd
     vi.mocked(db.animals.toArray).mockResolvedValue([])
     delete anyDb.syncMeta
     wrapper.unmount()
+  })
+})
+
+describe('MilkRecordingView — a cow on withdrawal never looks clean (phone first)', () => {
+  const cow = {
+    id: 'cow-2',
+    tag_number: '002',
+    sex: 'female',
+    status: 'active',
+    life_phase_override: 'cow',
+  }
+  const future = new Date(Date.now() + 86400000 * 5).toISOString()
+  const card = (wrapper: any) => wrapper.findComponent(stubs.MilkEntryCard)
+
+  function hangServer() {
+    api.get.mockImplementation(() => new Promise(() => {})) // every /api request hangs
+  }
+
+  beforeEach(() => {
+    connection.value = 'online'
+    vi.mocked(isOfflineError).mockReturnValue(false)
+    // An earlier test swapped in a phone that never finished a pull: this one has finished
+    ;(db as any).syncMeta = {
+      get: vi.fn().mockResolvedValue({ value: '2026-12-17T10:00:00Z' }),
+      put: vi.fn(),
+    }
+    // Drop gated one-time answers an earlier test may have left queued
+    vi.mocked(db.animals.toArray).mockReset()
+    vi.mocked(db.animals.toArray).mockResolvedValue([cow])
+    mockPhoneTreatments.length = 0
+  })
+
+  it("lists the cow from the phone and flags her from the phone's treatments while the server hangs", async () => {
+    mockPhoneTreatments.push({ id: 't1', animal_id: 'cow-2', withdrawal_end_milk: future })
+    hangServer()
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    expect(card(wrapper).exists()).toBe(true)
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+  })
+
+  it("keeps the cards hidden until the phone's withdrawals are read", async () => {
+    mockPhoneTreatments.push({ id: 't1', animal_id: 'cow-2', withdrawal_end_milk: future })
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    vi.mocked(db.treatments.filter).mockImplementationOnce(((fn: (t: any) => boolean) => ({
+      toArray: async () => {
+        await gate
+        return mockPhoneTreatments.filter(fn)
+      },
+    })) as any)
+    hangServer()
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+    expect(card(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.spinner').exists()).toBe(true)
+
+    release()
+    await flushPromises()
+    expect(card(wrapper).exists()).toBe(true)
+    expect(card(wrapper).props('onWithdrawal')).toBe(true)
+  })
+
+  it('an expired withdrawal on the phone does not flag her', async () => {
+    mockPhoneTreatments.push({
+      id: 't1',
+      animal_id: 'cow-2',
+      withdrawal_end_milk: new Date(Date.now() - 86400000).toISOString(),
+    })
+    hangServer()
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    expect(card(wrapper).props('onWithdrawal')).toBe(false)
+  })
+
+  it("uses the server's list once it has answered (a withdrawal lifted elsewhere clears)", async () => {
+    mockPhoneTreatments.push({ id: 't1', animal_id: 'cow-2', withdrawal_end_milk: future })
+    api.get.mockImplementation((url) =>
+      url === '/treatments/withdrawal' ? Promise.resolve({ data: [] }) : new Promise(() => {})
+    )
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    expect(card(wrapper).props('onWithdrawal')).toBe(false)
+  })
+
+  it('shows the loading state, not "no cows", while the herd is not on the phone yet', async () => {
+    vi.mocked(db.animals.toArray).mockResolvedValue([])
+    hangServer()
+
+    const wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.spinner').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('milkRecording.noActiveCows')
   })
 })

@@ -50,6 +50,9 @@ vi.mock('../services/syncManager', () => {
     isOfflineError: vi.fn().mockReturnValue(false),
     enqueue: vi.fn(),
     dequeueByEntityId: vi.fn(),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    replaceFromServer: vi.fn().mockResolvedValue(undefined),
   }
 })
 
@@ -550,7 +553,7 @@ describe('LogBreedingView', () => {
         event_date: '2026-06-01T08:00:00.000Z',
       })
       await flushPromises()
-      expect(api.get).toHaveBeenCalledWith('/animals/cow-x')
+      expect(api.get).toHaveBeenCalledWith('/animals/cow-x', { timeout: 8000 })
     })
   })
 })

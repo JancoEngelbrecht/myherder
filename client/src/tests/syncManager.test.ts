@@ -55,6 +55,7 @@ import {
   offlineWindowFrom,
   animalsVersion,
   requestFullPull,
+  rowAfterPush,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -442,6 +443,114 @@ describe('syncManager — pushChanges', () => {
     const [entry] = await db.syncQueue.toArray()
     expect(entry).toMatchObject({ sent: true, attempts: 0 })
     expect(entry.pushingSince).toBeUndefined()
+  })
+
+  describe('a later change of the record is still queued when the server answers', () => {
+    const serverRow = (extra = {}) => ({
+      id: 'm-1',
+      animal_id: 'c1',
+      litres: 10,
+      server_only: 'x',
+      updated_at: '2026-12-18T06:00:00.000Z',
+      ...extra,
+    })
+
+    /** Round 1 answers the sent create; round 2 shows what the phone holds by then. */
+    async function pushTwoRounds(first: object) {
+      let rowBetweenRounds: any = null
+      api.post.mockImplementation(async (_url, body) => {
+        if (api.post.mock.calls.length === 1) return { data: { results: [first] } }
+        rowBetweenRounds = await db.milkRecords.get('m-1')
+        return {
+          data: {
+            results: body.changes.map((c) => ({
+              id: c.id,
+              entityType: c.entityType,
+              status: 'applied',
+            })),
+          },
+        }
+      })
+      await pushChanges()
+      return rowBetweenRounds
+    }
+
+    it("the phone's newer value stays on top of the server's older row (server updated_at kept)", async () => {
+      await db.milkRecords.put({ id: 'm-1', animal_id: 'c1', litres: 12, display: 'kept' })
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 10 }, { sent: true })
+      await enqueue('milkRecords', 'update', 'm-1', { litres: 12 }, { baseUpdatedAt: 'old' })
+
+      const row = await pushTwoRounds({
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'applied',
+        serverData: serverRow(),
+      })
+
+      expect(row).toMatchObject({
+        litres: 12,
+        server_only: 'x',
+        display: 'kept',
+        updated_at: '2026-12-18T06:00:00.000Z',
+      })
+    })
+
+    it('a delete queued after it keeps the row gone', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 10 }, { sent: true })
+      await enqueue('milkRecords', 'delete', 'm-1', { id: 'm-1' })
+
+      const row = await pushTwoRounds({
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'applied',
+        serverData: serverRow(),
+      })
+
+      expect(row).toBeUndefined()
+    })
+
+    it("the conflict branch also keeps the phone's later change on top", async () => {
+      await db.milkRecords.put({ id: 'm-1', animal_id: 'c1', litres: 12 })
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 11 }, { sent: true })
+      await enqueue('milkRecords', 'update', 'm-1', { litres: 12 }, { baseUpdatedAt: 'old' })
+
+      const row = await pushTwoRounds({
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'conflict',
+        serverData: serverRow({ id: 'm-1', litres: 10 }),
+      })
+
+      expect(row).toMatchObject({
+        litres: 12,
+        server_only: 'x',
+        updated_at: '2026-12-18T06:00:00.000Z',
+      })
+    })
+
+    it('with nothing queued behind it the server row is stored as before', async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 10 })
+      api.post.mockResolvedValue({
+        data: {
+          results: [
+            { id: 'm-1', entityType: 'milkRecords', status: 'applied', serverData: serverRow() },
+          ],
+        },
+      })
+
+      await pushChanges()
+
+      expect(await db.milkRecords.get('m-1')).toMatchObject({ litres: 10, server_only: 'x' })
+    })
+
+    it('rowAfterPush lays the later patches on the server row in queue order', () => {
+      const row = rowAfterPush(
+        { id: 'a', local_only: 1, litres: 1 },
+        { id: 'a', litres: 2, updated_at: 'S' },
+        [{ data: { litres: 3, note: 'n' } }, { data: { litres: 4 } }]
+      )
+      expect(row).toEqual({ id: 'a', local_only: 1, litres: 4, note: 'n', updated_at: 'S' })
+    })
   })
 
   it('sends pending items to POST /sync/push with correct payload', async () => {

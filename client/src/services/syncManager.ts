@@ -346,60 +346,98 @@ async function rebasePending(entry, serverData) {
     .modify({ baseUpdatedAt: serverData.updated_at })
 }
 
+/**
+ * The row to store after the server answered an entry, when later changes of the same
+ * record are still queued: the phone's row, the server's data, then the queued patches
+ * in queue order (the farmer's newer values win). The server's updated_at is kept: it
+ * is the clash base of those queued changes. Mirrored in public/sw-custom.js (swParity).
+ */
+function rowAfterPush(local, serverData, later) {
+  const row = { ...local, ...serverData }
+  for (const change of later) Object.assign(row, change.data)
+  if (serverData?.updated_at) row.updated_at = serverData.updated_at
+  return row
+}
+
+/** Queued changes of the same record saved after this entry, in queue order. */
+async function laterChanges(entry) {
+  return (await db.syncQueue.where({ entityType: entry.entityType, id: entry.id }).toArray())
+    .filter((e) => e.autoId > entry.autoId)
+    .sort((a, b) => a.autoId - b.autoId)
+}
+
+/**
+ * Store the server's row after an applied/conflicting push. With later changes still
+ * queued, the phone's newer values stay on top of it; a queued delete keeps the row gone.
+ */
+async function storeAnswerRow(table, entry, serverData, replace: boolean) {
+  const later = await laterChanges(entry)
+  if (later.some((e) => e.action === 'delete')) return
+  if (!later.length) {
+    if (replace) await table.put(serverData)
+    else await putServerRow(table, serverData)
+    return
+  }
+  await table.put(rowAfterPush(await table.get(serverData.id), serverData, later))
+}
+
 async function applyResult(entry, result) {
   const table = db.table(tableFor(entry.entityType))
-  if (result.status === 'applied') {
-    if (entry.action === 'delete') await table.delete(entry.id)
-    else if (result.serverData) await putServerRow(table, result.serverData)
-    await dequeue(entry.autoId)
-    await rebasePending(entry, result.serverData)
-    return
-  }
-  if (result.status === 'conflict') {
-    // A create that clashed with an existing record (e.g. the same cow/session/
-    // day milk recorded on another phone) leaves its own local row behind
-    if (entry.action === 'create' && result.serverData?.id !== entry.id) {
-      await table.delete(entry.id)
-    }
-    if (result.serverData) await table.put(result.serverData)
-    await dequeue(entry.autoId)
-    await rebasePending(entry, result.serverData)
-    // A retry of a change the server already applied (e.g. a timed-out request)
-    // is not a real clash — only record it when the farmer's values were not kept.
-    if (!alreadyApplied(entry.data, result.serverData)) {
-      await db.syncConflicts.add({
-        entityType: entry.entityType,
-        entityId: entry.id,
-        action: entry.action,
-        data: entry.data,
-        serverData: result.serverData || null,
-        error: result.error || null,
-        code: result.code || null,
-        at: new Date().toISOString(),
-      })
-    }
-    return
-  }
-  // A create refused because the record was deleted, while this phone itself has a
-  // delete for it queued (e.g. an undo tapped while the create was being sent):
-  // nothing was lost, so drop the create quietly instead of reporting a failure
-  if (entry.action === 'create' && result.code === 'DELETED') {
-    const ownDelete = await db.syncQueue
-      .where({ entityType: entry.entityType, id: entry.id })
-      .filter((e) => e.action === 'delete')
-      .count()
-    if (ownDelete) {
-      await table.delete(entry.id)
+  // One transaction with the queue: a change queued at this moment is seen, never missed
+  await db.transaction('rw', table, db.syncQueue, db.syncConflicts, async () => {
+    if (result.status === 'applied') {
+      if (entry.action === 'delete') await table.delete(entry.id)
+      else if (result.serverData) await storeAnswerRow(table, entry, result.serverData, false)
       await dequeue(entry.autoId)
+      await rebasePending(entry, result.serverData)
       return
     }
-  }
-  // Permanent errors (validation, permission) go straight to the failed list
-  // with their reason; only transient ones are retried automatically.
-  await db.syncQueue.update(entry.autoId, {
-    attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
-    lastError: result.error || 'Unknown error',
-    lastCode: result.code ?? null,
+    if (result.status === 'conflict') {
+      // A create that clashed with an existing record (e.g. the same cow/session/
+      // day milk recorded on another phone) leaves its own local row behind
+      if (entry.action === 'create' && result.serverData?.id !== entry.id) {
+        await table.delete(entry.id)
+      }
+      if (result.serverData) await storeAnswerRow(table, entry, result.serverData, true)
+      await dequeue(entry.autoId)
+      await rebasePending(entry, result.serverData)
+      // A retry of a change the server already applied (e.g. a timed-out request)
+      // is not a real clash — only record it when the farmer's values were not kept.
+      if (!alreadyApplied(entry.data, result.serverData)) {
+        await db.syncConflicts.add({
+          entityType: entry.entityType,
+          entityId: entry.id,
+          action: entry.action,
+          data: entry.data,
+          serverData: result.serverData || null,
+          error: result.error || null,
+          code: result.code || null,
+          at: new Date().toISOString(),
+        })
+      }
+      return
+    }
+    // A create refused because the record was deleted, while this phone itself has a
+    // delete for it queued (e.g. an undo tapped while the create was being sent):
+    // nothing was lost, so drop the create quietly instead of reporting a failure
+    if (entry.action === 'create' && result.code === 'DELETED') {
+      const ownDelete = await db.syncQueue
+        .where({ entityType: entry.entityType, id: entry.id })
+        .filter((e) => e.action === 'delete')
+        .count()
+      if (ownDelete) {
+        await table.delete(entry.id)
+        await dequeue(entry.autoId)
+        return
+      }
+    }
+    // Permanent errors (validation, permission) go straight to the failed list
+    // with their reason; only transient ones are retried automatically.
+    await db.syncQueue.update(entry.autoId, {
+      attempts: result.retryable === false ? MAX_ATTEMPTS : entry.attempts + 1,
+      lastError: result.error || 'Unknown error',
+      lastCode: result.code ?? null,
+    })
   })
 }
 
@@ -585,16 +623,28 @@ async function pendingAmong(tableName: string, ids: string[]): Promise<Set<strin
  * Store one chunk of server rows. The queue is checked in the same transaction,
  * so an edit made while the pull is being written is never overwritten.
  */
-async function putChunk(tableName: string, rows: any[]) {
+async function putChunk(tableName: string, rows: any[], onlyNewer = false) {
   const table = db.table(tableName)
   await db.transaction('rw', table, db.syncQueue, async () => {
     const pending = await pendingAmong(
       tableName,
       rows.map((r) => r.id)
     )
-    const fresh = pending.size ? rows.filter((row) => !pending.has(row.id)) : rows
+    let fresh = pending.size ? rows.filter((row) => !pending.has(row.id)) : rows
+    if (onlyNewer && fresh.length) {
+      // A row saved here while a screen's request was out is newer than its answer
+      const local = await table.bulkGet(fresh.map((r) => r.id))
+      fresh = fresh.filter((row, i) => !isNotNewer(row, local[i]))
+    }
     if (fresh.length) await table.bulkPut(fresh)
   })
+}
+
+/** The server row is not newer than the one kept on the phone (compared by updated_at). */
+function isNotNewer(serverRow, localRow): boolean {
+  const have = Date.parse(localRow?.updated_at)
+  const sent = Date.parse(serverRow?.updated_at)
+  return !Number.isNaN(have) && !Number.isNaN(sent) && have >= sent
 }
 
 /**
@@ -619,8 +669,27 @@ async function deleteChunk(tableName: string, ids: string[], keep?: (row: any) =
  * local edits are not replaced. Rows older than the pull window are pruned by
  * the next pull (old milk sessions are read-only offline anyway).
  */
-async function cacheServerRows(tableName: string, rows: any[]) {
-  await inChunks(rows, (chunk) => putChunk(tableName, chunk))
+async function cacheServerRows(
+  tableName: string,
+  rows: any[],
+  options: { onlyNewer?: boolean } = {}
+) {
+  await inChunks(rows, (chunk) => putChunk(tableName, chunk, options.onlyNewer))
+}
+
+/**
+ * Ids of `tableName` with unsent changes, and those among them with a queued delete.
+ * A screen takes it before a read and again when the answer arrives: a change queued
+ * or pushed in between means the answer is older than the phone.
+ */
+async function queuedChanges(
+  tableName: string
+): Promise<{ ids: Set<string>; deleted: Set<string> }> {
+  const entries = (await db.syncQueue.toArray()).filter((e) => tableFor(e.entityType) === tableName)
+  return {
+    ids: new Set(entries.map((e) => e.id)),
+    deleted: new Set(entries.filter((e) => e.action === 'delete').map((e) => e.id)),
+  }
 }
 
 /** Start date (YYYY-MM-DD) of the history this phone keeps for a table, or null if unlimited. */
@@ -1119,7 +1188,9 @@ export {
 
   // Helpers for stores
   cacheServerRows,
+  queuedChanges,
   replaceFromServer,
+  rowAfterPush,
   offlineWindowFrom,
 
   // Constants

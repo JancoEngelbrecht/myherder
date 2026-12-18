@@ -4,6 +4,7 @@ import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.v
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
+import { connection } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -24,6 +25,9 @@ vi.mock('../db/indexedDB', () => ({
 }))
 
 vi.mock('../services/syncManager', () => ({
+  connection: { value: 'online' },
+  noteUnreachable: vi.fn(),
+  queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
   isOfflineError: vi.fn((err) => !err.response),
 }))
 
@@ -63,6 +67,7 @@ describe('AnimalSearchDropdown', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/animals', {
       params: { search: 'TA', exclude_status: 'dead' },
+      timeout: 8000,
     })
   })
 
@@ -72,7 +77,10 @@ describe('AnimalSearchDropdown', () => {
     await wrapper.find('input').setValue('TA')
     vi.runAllTimers()
     await flushPromises()
-    expect(api.get).toHaveBeenCalledWith('/animals', { params: { search: 'TA' } })
+    expect(api.get).toHaveBeenCalledWith('/animals', {
+      params: { search: 'TA' },
+      timeout: 8000,
+    })
   })
 
   it('leaves dead animals out of the offline search unless includeDead', async () => {
@@ -152,6 +160,7 @@ describe('AnimalSearchDropdown', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/animals', {
       params: { search: '00', sex: 'female', exclude_status: 'dead' },
+      timeout: 8000,
     })
     const items = wrapper.findAll('.dropdown-item')
     expect(items).toHaveLength(1)
@@ -263,7 +272,7 @@ describe('AnimalSearchDropdown', () => {
     expect(wrapper.findAll('.dropdown-item')).toHaveLength(0)
   })
 
-  it('does not show results from a 500 server error via IndexedDB fallback', async () => {
+  it('a refused search (500) shows nothing the server did not confirm when the phone has no match', async () => {
     const serverErr = new Error('Internal Server Error')
     ;(serverErr as any).response = { status: 500 }
     api.get.mockRejectedValue(serverErr)
@@ -273,7 +282,77 @@ describe('AnimalSearchDropdown', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    expect(db.animals.toArray).not.toHaveBeenCalled()
     expect(wrapper.findAll('.dropdown-item')).toHaveLength(0)
+  })
+
+  describe('the phone first', () => {
+    const phone = [
+      { id: 'p1', tag_number: 'TAG-001', name: 'Phone Bessie', sex: 'female', status: 'active' },
+    ]
+    beforeEach(() => {
+      ;(connection as any).value = 'online'
+      ;(db.animals.toArray as any).mockResolvedValue(phone)
+    })
+
+    it("lists the phone's matches before the debounce, then the server's replace them", async () => {
+      let answer: (v: unknown) => void = () => {}
+      api.get.mockImplementation(() => new Promise((r) => (answer = r)))
+      const wrapper = mount(AnimalSearchDropdown)
+
+      await wrapper.find('input').setValue('TA')
+      await flushPromises() // before the 300 ms debounce: no request yet
+      expect(api.get).not.toHaveBeenCalled()
+      expect(wrapper.findAll('.dropdown-item').map((i) => i.text())).toEqual([
+        expect.stringContaining('TAG-001'),
+      ])
+
+      vi.runAllTimers()
+      await flushPromises()
+      answer({ data: MOCK_ANIMALS })
+      await flushPromises()
+      expect(wrapper.findAll('.dropdown-item')).toHaveLength(2)
+    })
+
+    it('says "no results" only once the server has answered, not while it is still asked', async () => {
+      ;(db.animals.toArray as any).mockResolvedValue([])
+      let answer: (v: unknown) => void = () => {}
+      api.get.mockImplementation(() => new Promise((r) => (answer = r)))
+      const wrapper = mount(AnimalSearchDropdown)
+
+      await wrapper.find('input').setValue('ZZ')
+      vi.runAllTimers()
+      await flushPromises()
+      expect(wrapper.find('.dropdown-empty').exists()).toBe(false)
+
+      answer({ data: [] })
+      await flushPromises()
+      expect(wrapper.find('.dropdown-empty').exists()).toBe(true)
+    })
+
+    it("not online: the phone's matches only, no request", async () => {
+      ;(connection as any).value = 'weak'
+      const wrapper = mount(AnimalSearchDropdown)
+
+      await wrapper.find('input').setValue('TA')
+      vi.runAllTimers()
+      await flushPromises()
+
+      expect(api.get).not.toHaveBeenCalled()
+      expect(wrapper.findAll('.dropdown-item')).toHaveLength(1)
+    })
+
+    it("the animal of an initial modelValue shows from the phone at once, then the server's copy", async () => {
+      ;(db.animals.get as any).mockResolvedValue(phone[0])
+      let answer: (v: unknown) => void = () => {}
+      api.get.mockImplementation(() => new Promise((r) => (answer = r)))
+      const wrapper = mount(AnimalSearchDropdown, { props: { modelValue: 'p1' } })
+
+      await flushPromises()
+      expect(wrapper.find('.selected-animal').text()).toContain('TAG-001')
+
+      answer({ data: { ...phone[0], tag_number: 'TAG-001', name: 'Server Bessie' } })
+      await flushPromises()
+      expect(wrapper.find('.selected-animal').text()).toContain('Server Bessie')
+    })
   })
 })

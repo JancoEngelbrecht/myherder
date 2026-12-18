@@ -43,6 +43,7 @@ const herd = [
 function mountPicker(animals: any[] = herd, props: { modelValue: string[] } = { modelValue: [] }) {
   const animalsStore = useAnimalsStore()
   animalsStore.animals = animals
+  animalsStore.fullHerd = true
   animalsStore.fetchAll = vi.fn()
   const breedTypesStore = useBreedTypesStore()
   breedTypesStore.fetchActive = vi.fn()
@@ -199,5 +200,35 @@ describe('AnimalGroupPicker', () => {
     await chip(wrapper, 'animalGroup.phases.ewe').trigger('click')
     await chip(wrapper, 'animalGroup.status.milk').trigger('click')
     expect(lastSelection(wrapper)).toEqual(['e1'])
+  })
+
+  it('never lists a leftover herd-list page as the whole herd', async () => {
+    const wrapper = mountPicker([a('p1'), a('p2')])
+    const animalsStore = useAnimalsStore()
+    animalsStore.fullHerd = false
+    animalsStore.loading = true
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-test="pick-p1"]').exists()).toBe(false)
+    expect(wrapper.find('.pick-empty').text()).toBe('common.loading')
+
+    // The whole herd arrives (the phone's copy, then the server's)
+    animalsStore.animals = herd
+    animalsStore.fullHerd = true
+    animalsStore.loading = false
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-test="pick-c1"]').exists()).toBe(true)
+  })
+
+  it("hand ticks survive the server's answer replacing the herd", async () => {
+    const wrapper = mountPicker()
+    await chip(wrapper, 'animalGroup.phases.cow').trigger('click')
+    await wrapper.find('[data-test="pick-c1"]').setValue(false) // untick a group member
+    await wrapper.find('[data-test="pick-h1"]').setValue(true) // tick an outsider
+
+    useAnimalsStore().animals = herd.map((x) => ({ ...x })) // the server's copy of the same herd
+    await wrapper.vm.$nextTick()
+
+    expect(lastSelection(wrapper)).toEqual(['c2', 'c3', 'c4', 'c5', 'h1'])
   })
 })

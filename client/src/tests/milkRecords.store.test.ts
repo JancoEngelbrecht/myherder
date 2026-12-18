@@ -19,6 +19,15 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../db/indexedDB', () => ({
   default: {
+    // Pulled once: an empty session on this phone is a valid answer
+    syncMeta: { get: vi.fn().mockResolvedValue(undefined) },
+    syncQueue: {
+      where: vi.fn(() => ({ equals: vi.fn(() => ({ count: vi.fn().mockResolvedValue(0) })) })),
+    },
+    transaction: vi.fn(async (_mode: string, ..._rest: any[]) => {
+      const fn = _rest[_rest.length - 1]
+      return fn()
+    }),
     milkRecords: {
       bulkPut: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue(undefined),
@@ -42,6 +51,7 @@ vi.mock('../services/syncManager', () => ({
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
   cacheServerRows: vi.fn().mockResolvedValue(undefined),
+  queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
   offlineWindowFrom: vi.fn().mockResolvedValue(null),
 }))
 
@@ -65,6 +75,7 @@ describe('useMilkRecordsStore', () => {
 
   afterEach(async () => {
     vi.useRealTimers()
+    api.get.mockReset()
     const { isOfflineError } = await import('../services/syncManager')
     vi.mocked(isOfflineError).mockReturnValue(false)
   })
@@ -80,6 +91,7 @@ describe('useMilkRecordsStore', () => {
 
       expect(api.get).toHaveBeenCalledWith('/milk-records', {
         params: { date: '2026-02-22', session: 'morning' },
+        timeout: 8000,
       })
       expect(store.getRecord('cow-1')).toEqual(RECORD)
       expect(store.currentDate).toBe('2026-02-22')
@@ -263,12 +275,15 @@ describe('useMilkRecordsStore', () => {
       vi.mocked(offlineWindowFrom).mockReturnValueOnce(
         new Promise((resolve) => (releaseWindow = resolve))
       )
-      api.get.mockRejectedValueOnce(new Error('Network Error'))
+      // Only the old session's read fails
+      api.get.mockImplementation(async (_url: string, config: any) => {
+        if (config?.params?.date === '2025-08-01') throw new Error('Network Error')
+        return { data: [] }
+      })
 
       const store = useMilkRecordsStore()
       const oldFetch = store.fetchSession('2025-08-01', 'morning')
       await vi.advanceTimersByTimeAsync(0)
-      api.get.mockResolvedValueOnce({ data: [] })
       await store.fetchSession('2026-02-22', 'morning')
       releaseWindow('2025-11-24')
       await oldFetch
@@ -282,14 +297,16 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       // Session A loads slowly
       let answerA: (v: unknown) => void = () => {}
-      api.get.mockReturnValueOnce(new Promise((resolve) => (answerA = resolve)))
+      const slowA = new Promise((resolve) => (answerA = resolve))
+      api.get.mockImplementation((_url: string, config: any) =>
+        config?.params?.date === '2026-02-21' ? slowA : Promise.resolve({ data: [] })
+      )
       const fetchA = store.fetchSession('2026-02-21', 'morning')
       await vi.advanceTimersByTimeAsync(0)
       // A pending save keeps B in flushPending
       let finishSave: (v: unknown) => void = () => {}
       api.post.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)))
       store.autoSave('cow-9', { litres: 5 }, { session: 'morning', date: '2026-02-21' })
-      api.get.mockResolvedValueOnce({ data: [] })
       const fetchB = store.fetchSession('2026-02-22', 'morning')
       await vi.advanceTimersByTimeAsync(0)
 
@@ -954,7 +971,10 @@ describe('useMilkRecordsStore', () => {
       const store = useMilkRecordsStore()
       const result = await store.fetchCowHistory('cow-1')
 
-      expect(api.get).toHaveBeenCalledWith('/milk-records', { params: { animal_id: 'cow-1' } })
+      expect(api.get).toHaveBeenCalledWith('/milk-records', {
+        params: { animal_id: 'cow-1' },
+        timeout: 8000,
+      })
       expect(result).toEqual([RECORD])
     })
 

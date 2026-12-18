@@ -426,8 +426,8 @@ describe('animalsStore.fetchAll — integration', () => {
       await store.fetchAll()
 
       expect((await db.animals.get('a1')).name).toBe('Local edit')
-      // The screen still shows what the server sent
-      expect(store.animals[0].name).toBe('Server')
+      // …and so does the screen: the phone's change is newer than the server's answer
+      expect(store.animals[0].name).toBe('Local edit')
     })
 
     it('a filtered fetch never removes cached animals', async () => {
@@ -459,6 +459,7 @@ describe('animalsStore.fetchAll — integration', () => {
     let resolveFull
     api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
     const full = store.fetchAll()
+    await vi.waitFor(() => expect(resolveFull).toBeDefined())
 
     api.get.mockResolvedValueOnce({ data: [{ id: 'page-1' }], headers: { 'x-total-count': '50' } })
     await store.fetchAll({ page: 1, limit: 20 })
@@ -470,7 +471,7 @@ describe('animalsStore.fetchAll — integration', () => {
     expect(store.fullHerd).toBe(false)
   })
 
-  describe('cacheFirst', () => {
+  describe('phone first (default)', () => {
     const cached = [
       { id: 'c1', tag_number: '001', sex: 'female', status: 'active' },
       { id: 'c2', tag_number: '002', sex: 'female', status: 'dead' },
@@ -486,15 +487,17 @@ describe('animalsStore.fetchAll — integration', () => {
       store.animals = [{ id: 'page-1' }] // a leftover herd-list page
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll({}, { cacheFirst: true })
+      const full = store.fetchAll()
 
-      await vi.waitFor(() => expect(store.fullHerd).toBe(true))
-      expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2'])
-      expect(store.loading).toBe(true)
-
-      resolveFull({ data: [{ id: 's1', tag_number: '001' }] })
+      // The promise ends when the phone's herd is on screen, without the server's answer
       await full
-      expect(store.animals.map((a) => a.id)).toEqual(['s1'])
+      expect(store.fullHerd).toBe(true)
+      expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2'])
+      expect(store.loading).toBe(false)
+
+      await vi.waitFor(() => expect(resolveFull).toBeDefined())
+      resolveFull({ data: [{ id: 's1', tag_number: '001' }] })
+      await vi.waitFor(() => expect(store.animals.map((a) => a.id)).toEqual(['s1']))
       expect(store.fullHerd).toBe(true)
     })
 
@@ -504,7 +507,8 @@ describe('animalsStore.fetchAll — integration', () => {
       const store = useAnimalsStore()
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll({}, { cacheFirst: true })
+      const full = store.fetchAll()
+      await vi.waitFor(() => expect(resolveFull).toBeDefined())
 
       api.get.mockResolvedValueOnce({
         data: [{ id: 'page-1' }],
@@ -525,7 +529,7 @@ describe('animalsStore.fetchAll — integration', () => {
       store.animals = [{ id: 'page-1' }]
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll({}, { cacheFirst: true })
+      const full = store.fetchAll()
       await new Promise((r) => setTimeout(r, 20))
       expect(store.fullHerd).toBe(false)
 
@@ -541,7 +545,7 @@ describe('animalsStore.fetchAll — integration', () => {
       expect((await db.syncMeta.get('herdSavedAt'))?.value).toBeTruthy()
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll({}, { cacheFirst: true })
+      const full = store.fetchAll()
       store.animals = []
       await vi.waitFor(() => expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2']))
       resolveFull({ data: cached })
@@ -569,26 +573,13 @@ describe('animalsStore.fetchAll — integration', () => {
       store.animals = [{ id: 'page-1' }]
       let resolveFull
       api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll({}, { cacheFirst: true })
+      const full = store.fetchAll()
       await new Promise((r) => setTimeout(r, 20))
       expect(store.fullHerd).toBe(false)
 
       resolveFull({ data: [{ id: 's1' }] })
       await full
       expect(store.animals.map((a) => a.id)).toEqual(['s1'])
-    })
-
-    it('without cacheFirst nothing changes until the server answers', async () => {
-      await db.animals.bulkPut(cached)
-      const store = useAnimalsStore()
-      store.animals = [{ id: 'page-1' }]
-      let resolveFull
-      api.get.mockImplementationOnce(() => new Promise((r) => (resolveFull = r)))
-      const full = store.fetchAll()
-      await new Promise((r) => setTimeout(r, 20))
-      expect(store.animals.map((a) => a.id)).toEqual(['page-1'])
-      resolveFull({ data: [{ id: 's1' }] })
-      await full
     })
   })
 })
@@ -979,5 +970,243 @@ describe('animalsStore.batchDelete', () => {
 
     // State is unchanged — API error thrown before filter runs
     expect(store.animals).toHaveLength(3)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// Phase 26.2: the phone's herd first, the server's answer never reverts the phone
+// ═══════════════════════════════════════════════════════════════
+
+describe('animalsStore — saved data first', () => {
+  const OLD = '2026-01-01T00:00:00.000Z'
+  const herd = [
+    { id: 'c1', tag_number: '001', name: 'One', sex: 'female', status: 'active', updated_at: OLD },
+    { id: 'c2', tag_number: '002', name: 'Two', sex: 'female', status: 'active', updated_at: OLD },
+  ]
+  const markDownloaded = () =>
+    db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-12-17T10:00:00Z' })
+  const hang = () => {
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    return {
+      answer: async (v: unknown) => {
+        await vi.waitFor(() => expect(release).toBeDefined())
+        release(v)
+      },
+    }
+  }
+
+  it("the returned promise ends when the phone's herd is on screen, not when the server answers", async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    const server = hang()
+    const store = useAnimalsStore()
+
+    await store.fetchAll()
+
+    expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2'])
+    expect(store.fullHerd).toBe(true)
+    expect(store.loading).toBe(false)
+    await server.answer({ data: [herd[0]] })
+    await vi.waitFor(() => expect(store.animals.map((a) => a.id)).toEqual(['c1']))
+  })
+
+  it("a filtered list shows the phone's page at once; the server's page replaces it, with no spinner in between", async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    const server = hang()
+    const store = useAnimalsStore()
+    const loadingSeen: boolean[] = []
+
+    await store.fetchAll({ page: 1, limit: 20, status: 'active' })
+    loadingSeen.push(store.loading)
+    expect(store.animals.map((a) => a.id)).toEqual(['c1', 'c2'])
+    expect(store.fullHerd).toBe(false)
+
+    await server.answer({ data: [herd[1]], headers: { 'x-total-count': '7' } })
+    await vi.waitFor(() => expect(store.total).toBe(7))
+    loadingSeen.push(store.loading)
+    expect(store.animals.map((a) => a.id)).toEqual(['c2'])
+    expect(loadingSeen).toEqual([false, false])
+  })
+
+  it('a filter only the server can apply waits for the server while online', async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    const server = hang()
+    const store = useAnimalsStore()
+    store.animals = [{ id: 'old-page' }]
+
+    const done = store.fetchAll({ page: 1, limit: 20, dim_min: 10 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.loading).toBe(true)
+    expect(store.animals.map((a) => a.id)).toEqual(['old-page'])
+
+    await server.answer({ data: [herd[0]], headers: { 'x-total-count': '1' } })
+    await done
+    expect(store.animals.map((a) => a.id)).toEqual(['c1'])
+  })
+
+  it("not online: the phone's herd, no request", async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    connection.value = 'weak'
+    const store = useAnimalsStore()
+
+    await store.fetchAll()
+
+    expect(api.get).not.toHaveBeenCalled()
+    expect(store.animals).toHaveLength(2)
+    expect(store.partialHerd).toBe(false)
+  })
+
+  it('not online with an empty phone: still tries the server', async () => {
+    connection.value = 'weak'
+    api.get.mockResolvedValue({ data: [herd[0]] })
+    const store = useAnimalsStore()
+
+    await store.fetchAll()
+
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(store.animals.map((a) => a.id)).toEqual(['c1'])
+  })
+
+  it('a late answer does not revert an animal saved here while the request was out (screen and IndexedDB)', async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    const server = hang()
+    const store = useAnimalsStore()
+    await store.fetchAll()
+
+    api.put.mockResolvedValue({
+      data: { ...herd[0], name: 'Renamed', updated_at: '2026-12-18T07:00:00Z' },
+    })
+    await store.update('c1', { name: 'Renamed' })
+    await server.answer({ data: herd }) // read before the save
+
+    await vi.waitFor(() => expect(store.loading).toBe(false))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.animals.find((a) => a.id === 'c1')?.name).toBe('Renamed')
+    expect((await db.animals.get('c1'))?.name).toBe('Renamed')
+  })
+
+  it('a late answer does not bring back an animal deleted here, nor drop one created here', async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    const server = hang()
+    const store = useAnimalsStore()
+    await store.fetchAll()
+
+    api.delete.mockResolvedValue({ data: {} })
+    await store.remove('c2')
+    api.post.mockResolvedValue({
+      data: { id: 'n1', tag_number: '003', updated_at: '2026-12-18T07:00:00Z' },
+    })
+    await store.create({ tag_number: '003' })
+    await server.answer({ data: herd }) // knows neither
+
+    await new Promise((r) => setTimeout(r, 50))
+    expect(store.animals.map((a) => a.id).sort()).toEqual(['c1', 'n1'])
+    expect((await db.animals.toArray()).map((a) => a.id).sort()).toEqual(['c1', 'n1'])
+  })
+
+  it('an animal created offline (queued) is kept when the server does not list it yet', async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    connection.value = 'weak'
+    api.get.mockResolvedValue({ data: herd })
+    const store = useAnimalsStore()
+    await store.create({ tag_number: '009' }) // queued at once
+    connection.value = 'online'
+
+    await store.fetchAll()
+    await vi.waitFor(() => expect(store.animals).toHaveLength(3))
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(store.animals.some((a) => a.tag_number === '009')).toBe(true)
+    expect((await db.animals.toArray()).some((a) => a.tag_number === '009')).toBe(true)
+  })
+
+  it("a queued animal edit keeps the phone's version on screen when the server answers", async () => {
+    await db.animals.bulkPut(herd)
+    await markDownloaded()
+    await db.animals.put({ ...herd[0], name: 'Phone edit' })
+    await db.syncQueue.add({
+      id: 'c1',
+      entityType: 'animals',
+      action: 'update',
+      data: { name: 'Phone edit' },
+      attempts: 0,
+      createdAt: OLD,
+    })
+    api.get.mockResolvedValue({ data: herd })
+    const store = useAnimalsStore()
+
+    await store.fetchAll()
+    await vi.waitFor(() => expect(store.loading).toBe(false))
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(store.animals.find((a) => a.id === 'c1')?.name).toBe('Phone edit')
+    expect((await db.animals.get('c1'))?.name).toBe('Phone edit')
+  })
+})
+
+describe('animalsStore.fetchOne — saved data first', () => {
+  it('online: asks the server with the short timeout', async () => {
+    api.get.mockResolvedValue({ data: { id: 'a1', name: 'Server' } })
+    await useAnimalsStore().fetchOne('a1')
+    expect(api.get).toHaveBeenCalledWith('/animals/a1', { timeout: 8000 })
+  })
+
+  it("not online: the phone's copy at once, no request", async () => {
+    await db.animals.put({ id: 'a1', name: 'Phone' })
+    connection.value = 'weak'
+    const result = await useAnimalsStore().fetchOne('a1')
+    expect(result.name).toBe('Phone')
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it('not online and not on the phone: the server is tried', async () => {
+    connection.value = 'weak'
+    api.get.mockResolvedValue({ data: { id: 'a1', name: 'Server' } })
+    expect((await useAnimalsStore().fetchOne('a1')).name).toBe('Server')
+  })
+
+  it("an animal with unsent changes is not replaced by the server's copy", async () => {
+    await db.animals.put({ id: 'a1', name: 'Phone edit', updated_at: '2026-01-01T00:00:00Z' })
+    await db.syncQueue.add({
+      id: 'a1',
+      entityType: 'animals',
+      action: 'update',
+      data: { name: 'Phone edit' },
+      attempts: 0,
+      createdAt: 'x',
+    })
+    api.get.mockResolvedValue({
+      data: { id: 'a1', name: 'Server', updated_at: '2026-02-01T00:00:00Z' },
+    })
+
+    const result = await useAnimalsStore().fetchOne('a1')
+
+    expect(result.name).toBe('Phone edit')
+    expect((await db.animals.get('a1'))?.name).toBe('Phone edit')
+  })
+
+  it('a copy saved here while the request was out is not replaced by the older answer', async () => {
+    await db.animals.put({ id: 'a1', name: 'Old', updated_at: '2026-01-01T00:00:00Z' })
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    const store = useAnimalsStore()
+
+    const reading = store.fetchOne('a1')
+    await vi.waitFor(() => expect(release).toBeDefined())
+    api.put.mockResolvedValue({
+      data: { id: 'a1', name: 'Saved', updated_at: '2026-12-18T07:00:00Z' },
+    })
+    await store.update('a1', { name: 'Saved' })
+    release({ data: { id: 'a1', name: 'Old', updated_at: '2026-01-01T00:00:00Z' } })
+
+    expect((await reading).name).toBe('Saved')
+    expect((await db.animals.get('a1'))?.name).toBe('Saved')
   })
 })

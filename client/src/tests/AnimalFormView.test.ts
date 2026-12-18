@@ -56,6 +56,9 @@ vi.mock('../services/syncManager', () => {
     isOfflineError: vi.fn().mockReturnValue(false),
     enqueue: vi.fn(),
     dequeueByEntityId: vi.fn(),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    replaceFromServer: vi.fn().mockResolvedValue(undefined),
   }
 })
 

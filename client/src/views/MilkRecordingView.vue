@@ -45,7 +45,7 @@
         v-if="milkStore.offlineUnavailable"
         type="button"
         class="btn-secondary retry-btn"
-        @click="loadRecords"
+        @click="loadRecords({ force: true })"
       >
         {{ t('common.retry') }}
       </button>
@@ -67,7 +67,7 @@
     </div>
 
     <!-- Loading (the session, or the whole herd: never list cows from a partial herd) -->
-    <div v-if="milkStore.loading || herdLoading" class="empty-state">
+    <div v-if="milkStore.loading || herdLoading || !withdrawalReady" class="empty-state">
       <span class="spinner" />
       <p>{{ t('common.loading') }}</p>
     </div>
@@ -140,6 +140,7 @@ import { resolveError } from '../utils/apiError'
 import { deriveSession } from '../utils/milkSession'
 import { formatDate } from '../utils/format'
 import { isOnline, animalsVersion } from '../services/syncManager'
+import db from '../db/indexedDB'
 
 const { t } = useI18n()
 
@@ -233,11 +234,49 @@ const notInMilkMatches = computed(() => {
 
 // ── Withdrawal helpers ────────────────────────────────────────────────────────
 
+// The cards show before the server's withdrawal list answers (a slow link). Until it does,
+// the milk withdrawals kept on this phone count too, so a cow on withdrawal never looks
+// clean and her milk is never saved as fit for the tank.
+const localWithdrawal = ref<Record<string, any>>({})
+const localWithdrawalRead = ref(false)
+const withdrawalAnswered = ref(false)
+// The cards stay hidden until one of the two is known
+const withdrawalReady = computed(() => withdrawalAnswered.value || localWithdrawalRead.value)
+
+const endsAfter = (a: any, b: any) =>
+  !b?.withdrawal_end_milk || new Date(a.withdrawal_end_milk) > new Date(b.withdrawal_end_milk)
+
+async function readLocalWithdrawal() {
+  try {
+    const now = Date.now()
+    const rows = await db.treatments
+      .filter(
+        (t: any) =>
+          !t.deleted_at &&
+          !!t.withdrawal_end_milk &&
+          new Date(t.withdrawal_end_milk).getTime() > now
+      )
+      .toArray()
+    const latest: Record<string, any> = {}
+    for (const t of rows) if (endsAfter(t, latest[t.animal_id])) latest[t.animal_id] = t
+    localWithdrawal.value = latest
+    localWithdrawalRead.value = true
+  } catch (e) {
+    // Unreadable: the cards wait for the server's list instead
+    console.warn('[milk] local withdrawals unavailable', e)
+  }
+}
+
 // O(1) lookup: indexed by animal_id (backend returns animal_id, not cow_id)
 const withdrawalMap = computed(() => {
   const map = {}
   for (const w of treatmentsStore.withdrawalCows) {
     map[w.animal_id] = w
+  }
+  if (!withdrawalAnswered.value) {
+    for (const [animalId, w] of Object.entries(localWithdrawal.value)) {
+      if (endsAfter(w, map[animalId])) map[animalId] = w
+    }
   }
   return map
 })
@@ -332,11 +371,20 @@ function onDateChange(value: string) {
   selectedTime.value = isToday.value ? roundToQuarter() : '06:00'
 }
 
-async function loadRecords() {
-  // Refresh withdrawal status on every session/date change so stale data doesn't linger
+let withdrawalLoad = 0
+
+/** `force`: the farmer tapped Retry, so the server is asked even on a weak signal. */
+async function loadRecords(opts: { force?: boolean } = {}) {
+  // Refresh withdrawal status on every session/date change so stale data doesn't linger.
+  // It is not waited for: the phone's own withdrawals cover the cards until it answers.
+  const load = ++withdrawalLoad
+  withdrawalAnswered.value = false
+  treatmentsStore.fetchWithdrawal().finally(() => {
+    if (load === withdrawalLoad) withdrawalAnswered.value = true
+  })
   await Promise.all([
-    milkStore.fetchSession(selectedDate.value, selectedSession.value),
-    treatmentsStore.fetchWithdrawal(),
+    readLocalWithdrawal(),
+    milkStore.fetchSession(selectedDate.value, selectedSession.value, opts),
   ])
 }
 
@@ -346,10 +394,10 @@ onMounted(async () => {
   // The phone's herd shows at once; the server's copy replaces it when it arrives.
   // The session's records load alongside (not after a slow herd request), so a
   // listed cow never looks unrecorded or off withdrawal while the herd still loads
-  await Promise.all([animalsStore.fetchAll({}, { cacheFirst: true }), loadRecords()])
+  await Promise.all([animalsStore.fetchAll(), loadRecords()])
 })
 
-watch([selectedDate, selectedSession], loadRecords)
+watch([selectedDate, selectedSession], () => loadRecords())
 
 // A session that was read-only without the server loads properly once back online
 watch(isOnline, (online) => {
@@ -358,7 +406,7 @@ watch(isOnline, (online) => {
 
 // A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the
 // cow list so no one records milk on an animal that is gone. Entries are untouched.
-watch(animalsVersion, () => animalsStore.fetchAll({}, { cacheFirst: true }))
+watch(animalsVersion, () => animalsStore.fetchAll())
 </script>
 
 <style scoped>

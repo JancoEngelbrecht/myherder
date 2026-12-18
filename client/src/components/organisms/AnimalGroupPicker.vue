@@ -41,7 +41,8 @@
       </span>
     </div>
 
-    <div v-if="!visible.length" class="pick-empty">{{ t('animalGroup.empty') }}</div>
+    <div v-if="herdLoading" class="pick-empty">{{ t('common.loading') }}</div>
+    <div v-else-if="!visible.length" class="pick-empty">{{ t('animalGroup.empty') }}</div>
     <ul v-else class="pick-list">
       <li v-for="entry in visible" :key="entry.animal.id">
         <label class="pick-row">
@@ -102,18 +103,24 @@ const added = ref<Set<string>>(new Set(props.modelValue))
 onMounted(() => {
   // The unfiltered list (cached in IndexedDB, so it works offline); the phone's copy
   // shows at once instead of a leftover herd-list page while the server answers
-  animalsStore.fetchAll({}, { cacheFirst: true })
+  animalsStore.fetchAll()
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive()
 })
 
+// The store may still hold a herd-list page (or a filtered set) until the whole herd
+// arrives: a group picked from it would leave animals out
+const herdLoading = computed(() => !animalsStore.fullHerd && animalsStore.loading)
+
 const entries = computed(() =>
-  classifyAnimals(animalsStore.animals, (animal) =>
-    phaseFor(
-      animal,
-      animal.breed_type_id ? breedTypesStore.getById(animal.breed_type_id) : null,
-      speciesStore.lifePhasesFor(animal)
-    )
-  )
+  animalsStore.fullHerd
+    ? classifyAnimals(animalsStore.animals, (animal) =>
+        phaseFor(
+          animal,
+          animal.breed_type_id ? breedTypesStore.getById(animal.breed_type_id) : null,
+          speciesStore.lifePhasesFor(animal)
+        )
+      )
+    : []
 )
 
 const phaseCodes = computed(() => phaseChipCodes(lifePhasesConfig.value))

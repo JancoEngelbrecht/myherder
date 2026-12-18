@@ -3,10 +3,12 @@ import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { isOfflineError, replaceFromServer } from '../services/syncManager'
+import { cacheServerRows, connection, replaceFromServer } from '../services/syncManager'
+import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
 import { filterAnimals } from '../utils/animalListFilter'
+import { mergeHerd } from '../utils/localFirstMerge'
 import { computeLifePhase } from '../utils/lifePhase'
 import { useBreedTypesStore } from './breedTypes'
 import { useSpeciesStore } from './species'
@@ -104,81 +106,164 @@ export const useAnimalsStore = defineStore('animals', () => {
     })
   }
 
+  // What this phone did to animals while a read was out (value of tick): a read's answer
+  // is older than these, so it must not put them back
+  let tick = 0
+  const touchedAt = new Map<string, number>()
+  const removedAt = new Map<string, number>()
+  const touch = (id: string) => touchedAt.set(id, ++tick)
+  const touchRemoved = (id: string) => removedAt.set(id, ++tick)
+  const idsSince = (log: Map<string, number>, startTick: number) =>
+    [...log].filter(([, at]) => at > startTick).map(([id]) => id)
+
+  interface HerdRead {
+    rows: any[]
+    total: number
+    skipped: string[]
+  }
+
+  /** The phone's herd for these params; `usable` when it may be shown before the server answers. */
+  async function readPhoneHerd(params: Record<string, any>) {
+    const all = await db.animals.toArray()
+    const whole = await phoneHasWholeHerd()
+    const read = localHerd(all, params)
+    // A phone that is empty (first login) or never finished downloading the herd waits
+    // for the server; so do filters only the server can apply (while it can be asked)
+    const usable =
+      all.length > 0 && whole && !(read.skipped.length && connection.value === 'online')
+    return { read, whole, usable }
+  }
+
   /**
-   * opts.cacheFirst (full loads only): show the herd kept on this phone at once, so a
-   * screen that needs every animal never waits on a slow signal or shows a leftover
-   * herd-list page; the server's herd replaces it when it arrives.
+   * Load the herd (no params) or a filtered/paged list. The phone's copy shows at once
+   * and the server's answer replaces it quietly. The returned promise resolves as soon as
+   * something is on screen (the phone's data, or the server's when the phone has none);
+   * the server's answer may still be on its way, so wait for `loading` to see the end.
+   * Animals created, edited or deleted on this phone meanwhile are never reverted.
    */
-  async function fetchAll(params: Record<string, any> = {}, opts: { cacheFirst?: boolean } = {}) {
+  function fetchAll(params: Record<string, any> = {}): Promise<void> {
+    return new Promise((resolve) => {
+      loadHerd(params, resolve)
+        .catch((e) => console.warn('[animals] load failed', e))
+        .finally(resolve)
+    })
+  }
+
+  async function loadHerd(params: Record<string, any>, shown: () => void) {
     const seq = ++fetchSeq
+    const isLatest = () => seq === fetchSeq
+    const sameDb = sameFarmDb()
     const isFull = Object.keys(params).length === 0
+    const startTick = tick
     loading.value = true
     error.value = null
-    let answered = false
-    if (isFull && opts.cacheFirst) {
-      db.animals
-        .toArray()
-        .then(async (local) => {
-          // An empty phone (first login), or one whose first download was cut off,
-          // waits for the server rather than show part of the herd as all of it
-          if (!local.length || !(await phoneHasWholeHerd())) return
-          // Only while this is still the latest load and the server hasn't answered
-          if (seq !== fetchSeq || answered) return
-          const { rows, total: count } = localHerd(local, {})
-          animals.value = rows
-          total.value = count
-          fullHerd.value = true
-          offlineSkippedFilters.value = []
-          partialHerd.value = false
-        })
-        .catch((e) => console.warn('[animals] cached herd unavailable', e))
+
+    const state: { phone: Awaited<ReturnType<typeof readPhoneHerd>> | null } = { phone: null }
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+    // The herd response carries no server time, so the phone clock marks when the load
+    // started; the margin covers clock drift (see SNAPSHOT_MARGIN_MS)
+    let snapshotAt = ''
+
+    const show = (read: HerdRead, full: boolean, partial: boolean) => {
+      animals.value = read.rows
+      total.value = read.total
+      fullHerd.value = full
+      offlineSkippedFilters.value = read.skipped
+      partialHerd.value = partial
     }
-    try {
-      if (!isFull) {
-        // Filtered/paginated fetch — don't mirror to IndexedDB
-        const response = await api.get('/animals', { params })
-        if (seq !== fetchSeq) return
-        animals.value = response.data
-        total.value = parseInt(response.headers['x-total-count'], 10) || 0
-        fullHerd.value = false
-        offlineSkippedFilters.value = []
-        partialHerd.value = false
-      } else {
-        // Full fetch — the whole herd, so the phone's copy is replaced by it: animals
-        // deleted or merged elsewhere must not stay in the offline list
-        const snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
-        const { data } = await api.get('/animals')
-        answered = true
-        // Best-effort: a caching failure must not hide the herd the server sent
-        await replaceFromServer('animals', data, snapshotAt)
+
+    /** The phone's own version of animals the answer lists, for those not on screen. */
+    async function phoneVersions(rows: any[], protectedIds: Set<string>) {
+      const onScreen = new Set(animals.value.map((a) => a.id))
+      const wanted = rows
+        .filter((r) => protectedIds.has(r.id) && !onScreen.has(r.id))
+        .map((r) => r.id)
+      if (!wanted.length) return []
+      return (await db.animals.bulkGet(wanted)).filter((a) => a && !a.deleted_at)
+    }
+
+    async function applyServer({ rows, total: count }: HerdRead) {
+      const queued = await queuedNow!()
+      if (!isLatest() || !sameDb()) return
+      const sinceStart = () => ({
+        protectedIds: new Set([...queued.ids, ...idsSince(touchedAt, startTick)]),
+        removedIds: new Set([...queued.deleted, ...idsSince(removedAt, startTick)]),
+      })
+      if (isFull) {
+        // The whole herd replaces the phone's copy: animals deleted or merged elsewhere
+        // must not stay in the offline list. Best-effort: a caching failure must not hide
+        // the herd the server sent. Animals changed here since are left out of it.
+        const { protectedIds, removedIds } = sinceStart()
+        const toStore = rows.filter((r) => !protectedIds.has(r.id) && !removedIds.has(r.id))
+        await replaceFromServer('animals', toStore, snapshotAt)
           // The whole herd is on the phone now (offline it can be trusted as complete)
           .then(() => db.syncMeta.put({ key: HERD_SAVED_KEY, value: new Date().toISOString() }))
           .catch((e) => console.warn('[animals] offline cache failed', e))
-        if (seq !== fetchSeq) return
-        animals.value = data
-        fullHerd.value = true
-        offlineSkippedFilters.value = []
-        partialHerd.value = false
+        if (!isLatest() || !sameDb()) return
       }
-    } catch (err) {
-      answered = true
-      if (seq !== fetchSeq) return
-      if (isOfflineError(err)) {
-        const local = await db.animals.toArray()
-        if (seq !== fetchSeq) return
-        // The same filters, sort and paging as the server, so the herd list (search
-        // included) works offline as it does online
-        const { rows, total: count, skipped } = localHerd(local, params)
-        animals.value = rows
-        total.value = count
-        fullHerd.value = isFull
-        offlineSkippedFilters.value = skipped
-        partialHerd.value = !(await phoneHasWholeHerd())
-      } else {
-        error.value = extractApiError(err)
+      const { protectedIds, removedIds } = sinceStart()
+      const known = await phoneVersions(rows, protectedIds)
+      if (!isLatest() || !sameDb()) return
+      const { rows: merged, phoneOnly } = mergeHerd({
+        server: rows,
+        current: [...animals.value, ...known],
+        protectedIds,
+        removedIds,
+      })
+      if (isFull) {
+        show({ rows: [...phoneOnly, ...merged], total: count, skipped: [] }, true, false)
+        return
+      }
+      // A page: animals made here and not on the server yet are added where they match
+      const filters = { ...params }
+      delete filters.page
+      delete filters.limit
+      const extra = phoneOnly.length ? localHerd(phoneOnly, filters).rows : []
+      show({ rows: [...extra, ...merged], total: count + extra.length, skipped: [] }, false, false)
+    }
+
+    const outcome = await readLocalFirst<HerdRead>({
+      isLatest,
+      tryServerWithoutLocal: true,
+      local: async () => {
+        state.phone = await readPhoneHerd(params)
+        return state.phone.usable ? state.phone.read : null
+      },
+      remote: async (config) => {
+        queuedNow = await watchQueued('animals')
+        snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
+        const response = await api.get('/animals', isFull ? config : { params, ...config })
+        return {
+          rows: response.data,
+          total: isFull
+            ? response.data.length
+            : parseInt(response.headers['x-total-count'], 10) || 0,
+          skipped: [],
+        }
+      },
+      apply: async (read, { fromCache }) => {
+        if (!fromCache) {
+          await applyServer(read)
+          return
+        }
+        show(read, isFull, false)
+        loading.value = false
+        shown()
+      },
+    })
+    try {
+      if (outcome.stale || !isLatest()) return
+      if (outcome.source === 'server') return
+      if (outcome.error && !outcome.noAnswer) {
+        error.value = extractApiError(outcome.error)
+        return
+      }
+      // No answer (or not asked): the phone's data, with what it could not apply said
+      if (outcome.source === 'none' && state.phone) {
+        show(state.phone.read, isFull, !state.phone.whole)
       }
     } finally {
-      if (seq === fetchSeq) loading.value = false
+      if (isLatest()) loading.value = false
     }
   }
 
@@ -209,13 +294,36 @@ export const useAnimalsStore = defineStore('animals', () => {
     }
   }
 
+  /**
+   * One animal for a screen that is about to edit it: the server's copy when it answers
+   * (the clash base of the edit), else the phone's. The phone's copy is never refreshed
+   * behind an open form, and never replaced by an answer older than this phone's own
+   * changes (unsent, or saved while the request was out).
+   */
   async function fetchOne(id: string) {
+    const sameDb = sameFarmDb()
+    const startTick = tick
+    const phoneRow = async () => {
+      const local = await db.animals.get(id)
+      return local && !local.deleted_at ? local : null
+    }
+    // Not online: the phone's copy at once; the server only when the phone doesn't have her
+    if (connection.value !== 'online') {
+      const local = await phoneRow()
+      if (local) return local
+    }
     try {
-      const { data: animal } = await api.get(`/animals/${id}`)
-      await db.animals.put(animal)
+      const queuedNow = await watchQueued('animals')
+      const { data: animal } = await api.get(`/animals/${id}`, { timeout: READ_TIMEOUT_MS })
+      if (!sameDb()) return animal
+      const newerHere = (await queuedNow()).ids.has(id) || (touchedAt.get(id) ?? 0) > startTick
+      if (newerHere) return (await phoneRow()) ?? animal
+      await cacheServerRows('animals', [animal], { onlyNewer: true }).catch((e) =>
+        console.warn('[animals] offline cache failed', e)
+      )
       return animal
     } catch (err) {
-      const local = await db.animals.get(id)
+      const local = await phoneRow()
       if (local) return local
       throw err
     }
@@ -233,6 +341,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     })
     const animal = queued ? { ...payload, created_at: now, updated_at: now } : result
     await db.animals.put(animal)
+    touch(animal.id)
     animals.value.unshift(animal)
     return animal
   }
@@ -252,6 +361,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     // Offline: local copy keeps the server updated_at (still the clash base)
     const animal = queued ? { ...existing, ...patch, id } : result
     await db.animals.put(animal)
+    touch(id)
     const idx = animals.value.findIndex((a) => a.id === String(id))
     if (idx !== -1) animals.value[idx] = animal
     return animal
@@ -260,6 +370,7 @@ export const useAnimalsStore = defineStore('animals', () => {
   async function remove(id: string) {
     const backup = animals.value.find((a) => a.id === id)
     animals.value = animals.value.filter((a) => a.id !== id)
+    touchRemoved(id)
     try {
       await writeThrough({
         entityType: 'animals',
@@ -270,6 +381,7 @@ export const useAnimalsStore = defineStore('animals', () => {
       })
       await db.animals.delete(id)
     } catch (err) {
+      removedAt.delete(id)
       if (backup) animals.value.unshift(backup)
       throw err
     }
@@ -279,12 +391,14 @@ export const useAnimalsStore = defineStore('animals', () => {
     const { data } = await api.post('/animals/batch', payload)
     const plainAnimals = data.animals.map((a: any) => ({ ...a }))
     await db.animals.bulkPut(plainAnimals)
+    plainAnimals.forEach((a: any) => touch(a.id))
     animals.value.push(...plainAnimals)
     return data
   }
 
   async function batchDelete(ids: string[]) {
     await api.post('/animals/batch-delete', { ids })
+    ids.forEach(touchRemoved)
     animals.value = animals.value.filter((a) => !ids.includes(a.id))
     await db.animals.bulkDelete(ids)
   }

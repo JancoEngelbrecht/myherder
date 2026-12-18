@@ -4,7 +4,9 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import { cacheServerRows, offlineWindowFrom, isOfflineError } from '../services/syncManager'
+import { cacheServerRows, connection, offlineWindowFrom } from '../services/syncManager'
+import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
+import { planSessionMerge } from '../utils/localFirstMerge'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -38,6 +40,9 @@ interface PendingSave {
   litresDirty: boolean
   sampleDirty: boolean
 }
+
+/** A date as YYYY-MM-DD: SQLite answers a created record with a full timestamp, MariaDB without. */
+const day = (value: unknown) => String(value ?? '').slice(0, 10)
 
 /** Trimmed, in capitals, max 20 chars (same as the server stores it); blank → null. */
 function normaliseSample(value: string | null | undefined): string | null {
@@ -74,6 +79,24 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // carrying one were typed against a record that will never exist, so they are dropped
   const replacedIds = new Set<string>()
 
+  // What the phone did per cow and session (key: cow|session|date), so a server read that
+  // was out meanwhile can tell what is newer than its answer
+  let tick = 0
+  // When a cow's milking was last typed, saved or removed (value of tick)
+  const touched: Record<string, number> = {}
+  // Saves and deletes running or waiting in a cow's chain
+  const writing: Record<string, number> = {}
+  // What the screen shows for a cow whose write is not stored yet (null: she is being
+  // removed). A write continues after the user left the session; coming back (A → B → A)
+  // must show it again, under the same record id, or it would be typed in twice.
+  const inFlight = new Map<
+    string,
+    { token: number; animalId: string; session: string; date: string; record: any | null }
+  >()
+  let nextToken = 0
+  const keyOf = (animalId: string, session: string, date: string) =>
+    `${animalId}|${session}|${day(date)}`
+
   const loading = ref(false)
   const error = ref<string | null>(null)
   // Offline and the session is older than the history kept on this phone:
@@ -86,104 +109,252 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Track the active session/date so _persist can guard against stale UI updates
   const currentSession = ref<string | null>(null)
   const currentDate = ref<string | null>(null)
+  // The session whose records are on screen (set once something is shown)
+  let shownKey: string | null = null
 
   // ── Fetch ───────────────────────────────────────────────────────────────────
 
   // Incremented per fetchSession call: only the latest call may touch the screen state
   let fetchSeq = 0
 
-  async function fetchSession(date: string, session: string) {
+  /** Whether this phone ever finished a pull: only then is an empty session really empty. */
+  async function pulledOnce(): Promise<boolean> {
+    try {
+      return !!(await db.syncMeta.get('lastPullTimestamp'))?.value
+    } catch {
+      return false
+    }
+  }
+
+  /** The session's records kept on this phone, with saves not stored yet laid over them. */
+  async function readLocalSession(date: string, session: string): Promise<any[]> {
+    const unstored = () =>
+      [...inFlight.values()].filter((e) => e.session === session && day(e.date) === day(date))
+    // A save that ends while the read runs is in the first list, one that starts in the second
+    const before = unstored()
+    const rows = await db.milkRecords
+      .where('session')
+      .equals(session)
+      .and((r: any) => day(r.recording_date) === day(date))
+      .toArray()
+    const byCow = new Map<string, any>(rows.map((r: any) => [r.animal_id, r]))
+    for (const e of [...before, ...unstored()]) {
+      if (e.record) byCow.set(e.animalId, { ...e.record })
+      else byCow.delete(e.animalId)
+    }
+    return [...byCow.values()]
+  }
+
+  function showRows(rows: any[]) {
+    const unstored = new Set([...inFlight.values()].map((e) => e.record?.id))
+    for (const row of rows) {
+      records[row.animal_id] = row
+      if (unstored.has(row.id)) syncStatus[row.animal_id] = 'saving'
+      else savedIds.add(row.id)
+    }
+  }
+
+  /** Typed sample number, no saved record: it only becomes a record together with litres. */
+  function isDraft(animalId: string, session: string, date: string): boolean {
+    const r = records[animalId]
+    return (
+      !!r &&
+      r.litres == null &&
+      !savedIds.has(r.id) &&
+      !pendingData[animalId] &&
+      !writing[keyOf(animalId, session, date)]
+    )
+  }
+
+  /** The phone holds something newer for this cow than a read that started at `startTick`. */
+  function isNewerHere(
+    animalId: string,
+    recordIds: string[],
+    startTick: number,
+    queued: Set<string>,
+    session: string,
+    date: string
+  ): boolean {
+    const key = keyOf(animalId, session, date)
+    return (
+      !!pendingData[animalId] ||
+      !!debounceTimers[animalId] ||
+      !!writing[key] ||
+      (touched[key] ?? 0) > startTick ||
+      recordIds.some((id) => queued.has(id))
+    )
+  }
+
+  /** Remove rows from the phone's copy, except ones that gained unsent changes by now. */
+  async function dropLocalRows(ids: string[]) {
+    try {
+      await db.transaction('rw', db.milkRecords, db.syncQueue, async () => {
+        for (const id of ids) {
+          if (!(await db.syncQueue.where('id').equals(id).count())) await db.milkRecords.delete(id)
+        }
+      })
+    } catch (e) {
+      console.warn('[milk] could not drop local rows', e)
+    }
+  }
+
+  /**
+   * Show the session from the phone at once, then let the server's answer update it.
+   * `force`: ask the server even when the connection is weak (the farmer tapped Retry).
+   * Reloading the session already on screen keeps its records, drafts and statuses.
+   */
+  async function fetchSession(date: string, session: string, opts: { force?: boolean } = {}) {
     const seq = ++fetchSeq
     const isLatest = () => seq === fetchSeq
-    // Show loading immediately so the animal list is hidden during flush + fetch
-    loading.value = true
-    error.value = null
-    offlineUnavailable.value = false
-    offlineLocal.value = false
+    const sameDb = sameFarmDb()
+    const key = `${date}|${session}`
+    const same = shownKey === key
 
-    // Cancel all outstanding debounce timers before switching context so no
-    // stale writes fire after the session clears.
-    Object.values(debounceTimers).forEach(clearTimeout)
-    Object.keys(debounceTimers).forEach((k) => delete debounceTimers[k])
+    let flushed: Promise<void> = Promise.resolve()
+    if (!same) {
+      loading.value = true
+      error.value = null
+      offlineUnavailable.value = false
+      offlineLocal.value = false
+      // Outstanding debounce timers end here: their saves start now (not awaited: the
+      // phone's data shows without waiting on a hanging link), and the server read below
+      // waits for them so a record just removed cannot come back
+      Object.values(debounceTimers).forEach(clearTimeout)
+      Object.keys(debounceTimers).forEach((k) => delete debounceTimers[k])
+      flushed = flushPending()
+      currentSession.value = session
+      currentDate.value = date
+      Object.keys(records).forEach((k) => delete records[k])
+      Object.keys(syncStatus).forEach((k) => delete syncStatus[k])
+      shownKey = null
+    }
+    const settled = Promise.allSettled([flushed, ...Object.values(persistChains)])
 
-    // Flush any remaining pending writes BEFORE switching context and querying.
-    // currentDate/currentSession still hold the OLD values here, so _persist's
-    // second guard will match and correctly update records for the old context
-    // (which we're about to clear anyway).
-    await flushPending()
-    // A delete (or save) still running must land before the server is read, or a
-    // record just removed would come back from the server for a moment
-    await Promise.all(Object.values(persistChains))
-    // A newer call started while this one was flushing saves — it owns the screen now
+    // Older than the history kept on this phone: other cows' records may exist on the
+    // server, so until it answers the session is read-only (entries would duplicate)
+    const keptFrom = await offlineWindowFrom('milkRecords')
     if (!isLatest()) return
+    const tooOld = !!keptFrom && date < keptFrom
+    if (same && tooOld) loading.value = true
 
-    currentSession.value = session
-    currentDate.value = date
+    let startTick = 0
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+    let localShown = false
 
-    // Clear stale records/status from previous session
-    Object.keys(records).forEach((k) => delete records[k])
-    Object.keys(syncStatus).forEach((k) => delete syncStatus[k])
-
-    try {
-      const { data } = await api.get('/milk-records', { params: { date, session } })
-      // A late answer for a session the user already left must not fill this one
-      if (!isLatest()) return
-      for (const row of data) {
+    // The server's rows meet what the phone shows: typed, saved, removed or queued
+    // values stay; everything else becomes the server's
+    async function mergeServerRows(rows: any[]) {
+      const queued = await queuedNow!()
+      if (!isLatest() || !sameDb()) return
+      const shown: Record<string, any> = {}
+      for (const [animalId, row] of Object.entries(records)) shown[animalId] = { ...row }
+      const plan = planSessionMerge({
+        shown,
+        server: rows,
+        isDraft: (animalId) => isDraft(animalId, session, date),
+        isProtected: (animalId, ids) =>
+          isNewerHere(animalId, ids, startTick, queued.ids, session, date),
+      })
+      const toCache = [...plan.take]
+      for (const row of plan.take) {
         records[row.animal_id] = row
         savedIds.add(row.id)
       }
-      // Awaited so it cannot land after (and overwrite) a later save; best-effort,
-      // a caching failure must not look like being offline. A session older than the
-      // kept history is not cached: the next pull would prune it, and pulls never refresh it.
-      const keptFrom = await offlineWindowFrom('milkRecords')
-      if (!keptFrom || date >= keptFrom) {
-        await cacheServerRows('milkRecords', data).catch((e) =>
+      for (const { animalId, row, sample } of plan.attach) {
+        // The cow already has a record on the server: the typed sample becomes an update of it
+        savedIds.add(row.id)
+        records[animalId] = row
+        toCache.push(row)
+        if (sample && sample !== (row.sample_number ?? null)) {
+          autoSave(animalId, { sampleNumber: sample }, { session, date })
+        }
+      }
+      const gone: string[] = []
+      for (const animalId of plan.remove) {
+        gone.push(records[animalId].id)
+        savedIds.delete(records[animalId].id)
+        delete records[animalId]
+        delete syncStatus[animalId]
+      }
+      shownKey = key
+      // Awaited so it cannot land after (and overwrite) a later save, and only rows the
+      // screen took: a row saved here meanwhile keeps its newer copy. Best-effort, a
+      // caching failure must not look like being offline. A session older than the kept
+      // history is not cached: the next pull would prune it, and pulls never refresh it.
+      if (!tooOld) {
+        await cacheServerRows('milkRecords', toCache, { onlyNewer: true }).catch((e) =>
           console.warn('[milk] offline cache failed', e)
         )
       }
-    } catch (err) {
-      // Offline fallback — use compound filter on indexed fields
-      const local = await db.milkRecords
-        .where('session')
-        .equals(session)
-        .and((r: any) => r.recording_date === date)
-        .toArray()
-      // Older than the history kept on this phone: other cows' records may exist on
-      // the server, so without the server the session is read-only (entries would duplicate)
-      const keptFrom = await offlineWindowFrom('milkRecords')
-      // The user may have switched session meanwhile — only touch the current one
-      if (!isLatest()) return
-      for (const row of local) {
-        records[row.animal_id] = row
-        savedIds.add(row.id)
+      if (gone.length) await dropLocalRows(gone)
+    }
+
+    try {
+      const outcome = await readLocalFirst<any[]>({
+        isLatest,
+        force: opts.force,
+        // A phone that never finished a pull has no trustworthy milk data: it waits for the server
+        local: async () =>
+          same || tooOld || !(await pulledOnce()) ? null : readLocalSession(date, session),
+        remote: async (config) => {
+          await settled
+          startTick = tick
+          queuedNow = await watchQueued('milkRecords')
+          const { data } = await api.get('/milk-records', { params: { date, session }, ...config })
+          return data
+        },
+        apply: async (rows, { fromCache }) => {
+          if (!fromCache) return mergeServerRows(rows)
+          showRows(rows)
+          localShown = true
+          shownKey = key
+          loading.value = false
+        },
+      })
+      if (outcome.stale || !isLatest()) return
+      if (outcome.source === 'server') {
+        error.value = null
+        offlineLocal.value = false
+        offlineUnavailable.value = false
+        return
       }
-      if (keptFrom && date < keptFrom) {
-        offlineUnavailable.value = true
-        // Offline: explain the missing history; otherwise show the real error (still read-only)
-        error.value = isOfflineError(err) ? 'errors.milkOfflineTooOld' : extractApiError(err)
-      } else if (isOfflineError(err)) {
-        offlineLocal.value = true
-      } else {
-        error.value = extractApiError(err)
+      // No answer from the server: work from the phone's data
+      if (!localShown && !same) {
+        const rows = await readLocalSession(date, session)
+        if (!isLatest() || !sameDb()) return
+        showRows(rows)
       }
+      shownKey = key
+      const refused = outcome.error != null && !outcome.noAnswer
+      offlineUnavailable.value = tooOld
+      offlineLocal.value = !tooOld && !refused
+      if (tooOld)
+        error.value = refused ? extractApiError(outcome.error) : 'errors.milkOfflineTooOld'
+      else error.value = refused ? extractApiError(outcome.error) : null
     } finally {
       if (isLatest()) loading.value = false
     }
   }
 
   async function fetchCowHistory(cowId: string) {
+    const local = () => db.milkRecords.where('animal_id').equals(cowId).toArray()
+    // Not online: the phone's rows at once, no request
+    if (connection.value !== 'online') return local()
     try {
-      const { data } = await api.get('/milk-records', { params: { animal_id: cowId } })
+      const { data } = await api.get('/milk-records', {
+        params: { animal_id: cowId },
+        timeout: READ_TIMEOUT_MS,
+      })
       // Only rows the phone keeps — older ones would be pruned by the next pull
       const keptFrom = await offlineWindowFrom('milkRecords')
       const keep = keptFrom ? data.filter((r: any) => (r.recording_date || '') >= keptFrom) : data
-      await cacheServerRows('milkRecords', keep).catch((e) =>
+      await cacheServerRows('milkRecords', keep, { onlyNewer: true }).catch((e) =>
         console.warn('[milk] offline cache failed', e)
       )
       return data
     } catch (err) {
       error.value = extractApiError(err)
-      return db.milkRecords.where('animal_id').equals(cowId).toArray()
+      return local()
     }
   }
 
@@ -194,6 +365,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       syncStatus[cowId] = 'error'
       return
     }
+    touched[keyOf(cowId, ctx.session, ctx.date)] = ++tick
     const discarded = ctx.discarded ?? false
     const discardReason = ctx.discardReason ?? null
     const hasLitres = fields.litres !== undefined
@@ -282,17 +454,45 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   }
 
   function _persist(cowId: string, pending: PendingSave): Promise<void> {
-    return _chain(cowId, () => _write(cowId, pending))
+    // The screen's copy now: once the user leaves the session it is gone, but the write
+    // still needs its clash base, and a return to the session must show the save
+    const shown = records[cowId]?.id === pending.recordId ? { ...records[cowId] } : null
+    const identity = {
+      id: pending.recordId,
+      animal_id: cowId,
+      session: pending.session,
+      recording_date: pending.date,
+    }
+    return _chain(cowId, pending.session, pending.date, () => _write(cowId, pending, shown), {
+      record: shown ?? withPending(identity, pending),
+    })
   }
 
-  /** Run one cow's writes strictly one after another (a delete waits for her create). */
-  function _chain(cowId: string, step: () => Promise<void>): Promise<void> {
-    const run = (persistChains[cowId] || Promise.resolve()).then(step)
+  /**
+   * Run one cow's writes strictly one after another (a delete waits for her create).
+   * `shows`: what the session's screen shows for her until the write is stored.
+   */
+  function _chain(
+    cowId: string,
+    session: string,
+    date: string,
+    step: () => Promise<void>,
+    shows: { record: any | null }
+  ): Promise<void> {
+    const key = keyOf(cowId, session, date)
+    const token = ++nextToken
+    writing[key] = (writing[key] ?? 0) + 1
+    inFlight.set(key, { token, animalId: cowId, session, date: day(date), record: shows.record })
+    const run = (persistChains[cowId] || Promise.resolve()).then(step).finally(() => {
+      if (--writing[key] === 0) delete writing[key]
+      if (inFlight.get(key)?.token === token) inFlight.delete(key)
+      touched[key] = ++tick
+    })
     persistChains[cowId] = run.catch(() => {})
     return run
   }
 
-  async function _write(cowId: string, p: PendingSave) {
+  async function _write(cowId: string, p: PendingSave, shown: Record<string, any> | null) {
     const { recordId, session, date } = p
     if (replacedIds.has(recordId)) return
     const isUpdate = savedIds.has(recordId)
@@ -320,7 +520,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const body = isUpdate ? payload : createData
     // The cached copy may have been pruned (older than the sync window) — fall back
     // to the record this screen loaded from the server, so clash detection keeps its base
-    const loaded = records[cowId]?.id === recordId ? { ...records[cowId] } : null
+    const loaded = shown ?? (records[cowId]?.id === recordId ? { ...records[cowId] } : null)
     const cached = isUpdate ? ((await db.milkRecords.get(recordId)) ?? loaded) : null
     const isCurrent = () => session === currentSession.value && date === currentDate.value
 
@@ -350,11 +550,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         const waiting = pendingData[cowId]?.recordId === recordId ? pendingData[cowId] : null
         records[cowId] = waiting ? withPending(saved, waiting) : saved
         syncStatus[cowId] = waiting ? 'saving' : 'saved'
-      } else if (!isCurrent()) {
-        syncStatus[cowId] = 'idle'
       }
     } catch (err: any) {
-      syncStatus[cowId] = 'error'
+      // The session may have changed since: its cards must not show this cow's failure
+      if (isCurrent()) syncStatus[cowId] = 'error'
       // 409 — someone already recorded this cow/session/day
       if (err.response?.status === 409) {
         const recorder = err.response.data?.recorded_by_name
@@ -422,6 +621,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   function removeRecord(cowId: string): Promise<void> {
     const rec = records[cowId]
     if (!rec) return Promise.resolve()
+    touched[keyOf(cowId, rec.session, rec.recording_date)] = ++tick
     if (debounceTimers[cowId]) {
       clearTimeout(debounceTimers[cowId])
       delete debounceTimers[cowId]
@@ -443,29 +643,35 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     syncStatus[cowId] = 'saving'
 
     const { session, recording_date: date } = rec
-    const isCurrent = () => session === currentSession.value && date === currentDate.value
+    const isCurrent = () => session === currentSession.value && day(date) === currentDate.value
     // What the screen shows now: put the record back only if nothing was typed since
     const untouched = () =>
       isCurrent() && records[cowId]?.id === draft?.id && records[cowId]?.litres == null
 
-    const run = _chain(cowId, async () => {
-      // Never reached the server or the queue (only a draft, or its create failed).
-      // After a 409 the create never existed either: the other worker's record stays.
-      if (!savedIds.has(rec.id)) {
-        if (untouched()) syncStatus[cowId] = 'removed'
-        return
-      }
-      try {
-        await _delete(rec.id)
-        if (untouched()) syncStatus[cowId] = 'removed'
-      } catch (err) {
-        if (untouched()) {
-          records[cowId] = rec
-          syncStatus[cowId] = 'error'
+    const run = _chain(
+      cowId,
+      session,
+      date,
+      async () => {
+        // Never reached the server or the queue (only a draft, or its create failed).
+        // After a 409 the create never existed either: the other worker's record stays.
+        if (!savedIds.has(rec.id)) {
+          if (untouched()) syncStatus[cowId] = 'removed'
+          return
         }
-        error.value = extractApiError(err)
-      }
-    })
+        try {
+          await _delete(rec.id)
+          if (untouched()) syncStatus[cowId] = 'removed'
+        } catch (err) {
+          if (untouched()) {
+            records[cowId] = rec
+            syncStatus[cowId] = 'error'
+          }
+          error.value = extractApiError(err)
+        }
+      },
+      { record: draft }
+    )
     return run
   }
 
@@ -473,14 +679,25 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
    * Delete one saved milk record (Milk History). Runs after any save of the same cow
    * still in flight. Throws on a refusal (e.g. 403) so the screen can say so.
    */
-  function deleteById(record: { id: string; animal_id: string }): Promise<void> {
-    return _chain(record.animal_id, async () => {
-      await _delete(record.id)
-      if (records[record.animal_id]?.id === record.id) {
-        delete records[record.animal_id]
-        delete syncStatus[record.animal_id]
-      }
-    })
+  function deleteById(record: {
+    id: string
+    animal_id: string
+    session?: string
+    recording_date?: string
+  }): Promise<void> {
+    return _chain(
+      record.animal_id,
+      record.session ?? '',
+      record.recording_date ?? '',
+      async () => {
+        await _delete(record.id)
+        if (records[record.animal_id]?.id === record.id) {
+          delete records[record.animal_id]
+          delete syncStatus[record.animal_id]
+        }
+      },
+      { record: null }
+    )
   }
 
   /** @private Delete on the server (or queue it offline) and drop the local copy. */
