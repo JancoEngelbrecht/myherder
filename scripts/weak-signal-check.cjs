@@ -456,7 +456,7 @@ async function late({ page, link, cards }) {
   await page.click('.panel-actions .btn-primary')
   check('late: queue drains', await drained(page, 30_000))
   await page.keyboard.press('Escape').catch(() => {})
-  const shown = await card.locator('.litres-input').inputValue()
+  const shown = await litresOf(page, tag)
   check('late: the phone still shows the correction', shown === '14', shown)
   const clashes = await idb(page, 'syncConflicts')
   check('late: no clash reported', clashes === 0, `${clashes} conflicts`)
