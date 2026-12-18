@@ -472,6 +472,45 @@ describe('useMilkRecordsStore', () => {
       expect(store.getRecord('cow-1')).toMatchObject({ id: 'server-rec', litres: 9 })
     })
 
+    it('hasUnsaved: from typing until stored, and while a refusal shows; wouldLose: only lost values', async () => {
+      const ctx = { session: 'morning', date: '2026-02-22' }
+      api.get.mockResolvedValue({ data: [] })
+      api.post.mockResolvedValueOnce({ data: RECORD })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      expect(store.hasUnsaved()).toBe(false)
+
+      store.autoSave('cow-1', { litres: 12 }, ctx)
+      expect(store.hasUnsaved()).toBe(true)
+      await vi.runAllTimersAsync()
+      expect(store.hasUnsaved()).toBe(false)
+
+      // Another worker's record won: nothing to lose, but the worker must see it
+      api.post.mockRejectedValueOnce(
+        Object.assign(new Error('Conflict'), { response: { status: 409, data: {} } })
+      )
+      store.autoSave('cow-2', { litres: 9 }, ctx)
+      await vi.runAllTimersAsync()
+      expect(store.hasUnsaved()).toBe(true)
+      expect(store.wouldLose()).toBe(false)
+
+      api.post.mockRejectedValueOnce(
+        Object.assign(new Error('Bad'), { response: { status: 400, data: { error: 'no' } } })
+      )
+      store.autoSave('cow-3', { litres: 7 }, ctx)
+      await vi.runAllTimersAsync()
+      expect(store.wouldLose()).toBe(true)
+    })
+
+    it('hasUnsaved: a sample number still without litres', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      const store = useMilkRecordsStore()
+      await store.fetchSession('2026-02-22', 'morning')
+      store.autoSave('cow-1', { sampleNumber: 'B7' }, { session: 'morning', date: '2026-02-22' })
+      expect(store.hasUnsaved()).toBe(true)
+      expect(store.wouldLose()).toBe(true)
+    })
+
     it('a queued update without a cached copy does not invent the milking time', async () => {
       const { isOfflineError } = await import('../services/syncManager')
       api.get.mockResolvedValue({ data: [{ ...RECORD, session_time: '05:30' }] })

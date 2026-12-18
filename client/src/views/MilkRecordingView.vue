@@ -20,13 +20,39 @@
       <!-- Time picker — drives the derived session badge -->
       <div class="time-row">
         <label class="control-label">{{ t('milkRecording.sessionTime') }}</label>
-        <input v-model="selectedTime" type="time" class="form-input time-input" />
+        <input
+          :value="selectedTime"
+          type="time"
+          class="form-input time-input"
+          @input="chooseTime(($event.target as HTMLInputElement).value)"
+        />
         <span class="derived-session-badge"> → {{ t(`milkRecording.${selectedSession}`) }} </span>
       </div>
 
       <!-- Search -->
       <div>
         <SearchInput v-model="searchQuery" :placeholder="t('milkRecording.search')" />
+      </div>
+    </div>
+
+    <!-- A new session started while this one is still open: stays until the worker decides -->
+    <div v-if="startedSession" class="session-notice" role="alert" data-session-choice>
+      <p>
+        {{
+          t('milkRecording.sessionStarted', {
+            current: t(`milkRecording.${startedSession}`),
+            session: t(`milkRecording.${selectedSession}`),
+            date: formatDate(selectedDate),
+          })
+        }}
+      </p>
+      <div class="session-notice-actions">
+        <button type="button" class="btn-primary" @click="onSwitch">
+          {{ t('milkRecording.sessionSwitch', { current: t(`milkRecording.${startedSession}`) }) }}
+        </button>
+        <button type="button" class="btn-secondary" @click="keepSession">
+          {{ t('milkRecording.sessionKeep', { session: t(`milkRecording.${selectedSession}`) }) }}
+        </button>
       </div>
     </div>
 
@@ -108,6 +134,16 @@
       />
     </div>
 
+    <ConfirmDialog
+      :show="confirmSwitch"
+      :message="t('milkRecording.sessionLose')"
+      :confirm-label="t('milkRecording.sessionSwitchAnyway')"
+      :cancel-label="t('common.cancel')"
+      data-session-choice
+      @confirm="switchNow"
+      @cancel="confirmSwitch = false"
+    />
+
     <!-- Summary footer -->
     <div v-if="!milkStore.loading && qualifyingCows.length > 0" class="summary-footer">
       {{
@@ -130,6 +166,7 @@ import AppIcon from '../components/atoms/AppIcon.vue'
 import MilkEntryCard from '../components/molecules/MilkEntryCard.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
+import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import { useAnimalsStore, computeLifePhase } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
 import { useBreedTypesStore } from '../stores/breedTypes'
@@ -137,42 +174,66 @@ import { isInMilkPhase } from '../utils/inMilk'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
-import { deriveSession } from '../utils/milkSession'
+import { useMilkSessionClock } from '../composables/useMilkSessionClock'
+import { useToast } from '../composables/useToast'
 import { formatDate } from '../utils/format'
+import { deriveSession } from '../utils/milkSession'
 import { isOnline, animalsVersion, milkVersion, queuedChanges } from '../services/syncManager'
 import { watchQueued } from '../services/offlineRead'
 import db from '../db/indexedDB'
 
 const { t } = useI18n()
+const toast = useToast()
 
 const animalsStore = useAnimalsStore()
 const treatmentsStore = useTreatmentsStore()
 const milkStore = useMilkRecordsStore()
 
-function roundToQuarter() {
-  const now = new Date()
-  const mins = Math.round(now.getMinutes() / 15) * 15
-  let h = mins === 60 ? now.getHours() + 1 : now.getHours()
-  let m = mins === 60 ? 0 : mins
-  if (h >= 24) {
-    h = 23
-    m = 45
-  }
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-}
-
-// Local calendar date (toISOString is UTC: before 02:00 in SA it gives yesterday)
-const now = new Date()
-const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-const selectedDate = ref(today)
-const selectedTime = ref(roundToQuarter())
 const searchQuery = ref('')
 
-// Derived from selectedTime — a change in the time input that crosses an 11:00
-// or 18:00 boundary automatically triggers the loadRecords watcher below.
-const selectedSession = computed(() => deriveSession(selectedTime.value))
+// A change of date or session (e.g. the time crosses a boundary, see deriveSession)
+// triggers the loadRecords watcher below
+const {
+  today,
+  selectedDate,
+  selectedTime,
+  selectedSession,
+  startedSession,
+  choose,
+  chooseTime,
+  chooseDate,
+  switchToCurrent,
+  keepSession,
+  noteEntry,
+} = useMilkSessionClock({
+  hasUnsaved: () => milkStore.hasUnsaved(),
+  onMoved: (from) =>
+    toast.show(
+      t('milkRecording.sessionMoved', {
+        session: t(`milkRecording.${selectedSession.value}`),
+        date: formatDate(selectedDate.value),
+      }),
+      'info',
+      15000,
+      {
+        label: t('milkRecording.sessionBack', {
+          session: t(`milkRecording.${deriveSession(from.time)}`),
+        }),
+        onClick: () => choose(from.date, from.time),
+      }
+    ),
+})
 
-const isToday = computed(() => selectedDate.value === today)
+// Values the server refused, or a sample number without litres, go with the session
+const confirmSwitch = ref(false)
+function onSwitch() {
+  if (milkStore.wouldLose()) confirmSwitch.value = true
+  else switchNow()
+}
+function switchNow() {
+  confirmSwitch.value = false
+  switchToCurrent()
+}
 
 // ── Qualifying cows: every animal in milk ("Melk") ───────────────────────────
 // Calved cows / ewes that are active, pregnant or sick (not dry, sold or dead):
@@ -361,11 +422,13 @@ const duplicateSamples = computed(() => {
 
 /** litres null = the box was cleared: the cow has no milking this session. */
 function handleUpdate(cowId, litres: number | null) {
+  noteEntry()
   if (litres === null) milkStore.removeRecord(cowId)
   else milkStore.autoSave(cowId, { litres }, saveContext(cowId))
 }
 
 function handleSampleUpdate(cowId, sampleNumber: string) {
+  noteEntry()
   milkStore.autoSave(cowId, { sampleNumber }, saveContext(cowId))
 }
 
@@ -388,14 +451,13 @@ function saveContext(cowId) {
 // The date box is empty or half typed: entries would land on the previous date
 // while the box shows something else, so the cards are read-only until it's valid
 const dateFieldEmpty = ref(false)
+// The date changed without the box (a new milking day): the box shows it, so it is valid
+watch(selectedDate, () => (dateFieldEmpty.value = false))
 
 function onDateChange(value: string) {
   dateFieldEmpty.value = !value
   if (!value || value === selectedDate.value) return
-  selectedDate.value = value
-  // Reset to a sensible default time for the newly chosen date. The computed
-  // selectedSession will recompute automatically and the watcher handles reload.
-  selectedTime.value = isToday.value ? roundToQuarter() : '06:00'
+  chooseDate(value)
 }
 
 let withdrawalLoad = 0
@@ -472,6 +534,48 @@ watch(milkVersion, () => {
   width: auto;
   margin: 8px auto 0;
   padding: 6px 16px;
+}
+
+/* Floats below the header: seen far down the list, and the cards never shift under a finger */
+.session-notice {
+  position: fixed;
+  top: calc(var(--header-height) + 8px);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-width: 600px;
+  margin: 0 auto;
+  width: calc(100% - 2rem);
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--warning);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.session-notice p {
+  margin: 0 0 8px;
+}
+
+.session-notice-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.session-notice-actions button {
+  flex: 1;
+  width: auto;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+}
+
+.session-notice-actions .btn-secondary {
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid var(--primary);
 }
 
 /* Same inset as the error banner on this screen */

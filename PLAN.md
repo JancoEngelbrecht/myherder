@@ -1146,6 +1146,14 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
+### Phase 30: Late Morning Milk Session — BUILT (review and deploy pending)
+
+A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning session. New session Late morning (09:00-11:59) for every farm; Afternoon starts at 12:00. Migration 046.
+
+> Sub-plan: [plans/late-morning-session.md](plans/late-morning-session.md)
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |

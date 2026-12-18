@@ -316,6 +316,11 @@ describe('GET /api/reports/milk-production', () => {
       litres: 12,
     })
     await seedMilkRecord(animalProd, {
+      recording_date: '2025-04-01',
+      session: 'late_morning',
+      litres: 9,
+    })
+    await seedMilkRecord(animalProd, {
       recording_date: '2025-04-02',
       session: 'morning',
       litres: 14,
@@ -351,7 +356,26 @@ describe('GET /api/reports/milk-production', () => {
     const res = await request(app)
       .get('/api/reports/milk-production?from=2025-04-01&to=2025-04-30&format=xlsx')
       .set('Authorization', adminToken())
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks = []
+        r.on('data', (c) => chunks.push(c))
+        r.on('end', () => cb(null, Buffer.concat(chunks)))
+      })
     expect(res.status).toBe(200)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(res.body)
+    const rows = []
+    wb.worksheets[0].eachRow((row) => rows.push(row.values.slice(1)))
+    const header = rows.find((r) => r[0] === 'Tag #')
+    const cow = rows.find((r) => r[0] === 'MP001')
+    const total = rows.find((r) => r[0] === 'TOTAL')
+    const value = (row, title) => row[header.indexOf(title)]
+    expect(value(cow, 'Total Litres')).toBe('50.00')
+    expect(value(cow, 'Morning Avg')).toBe('14.50')
+    expect(value(cow, 'Late Morning Avg')).toBe('9.00')
+    expect(value(cow, 'Afternoon Avg')).toBe('12.00')
+    expect(value(total, 'Late Morning Avg')).toBe('9.00')
   })
 })
 
@@ -422,6 +446,12 @@ describe('GET /api/reports/milk-samples', () => {
       litres: 7,
       sample_number: '2',
     })
+    await seedMilkRecord(b, {
+      recording_date: '2025-06-10',
+      session: 'late_morning',
+      litres: 5,
+      sample_number: '20',
+    })
     // No sample number → left out
     await seedMilkRecord(b, { recording_date: '2025-06-11', session: 'morning', litres: 13 })
     // Deleted animal → left out
@@ -439,6 +469,7 @@ describe('GET /api/reports/milk-samples', () => {
     expect(data.map((r) => [r[1], r[2], r[4]])).toEqual([
       ['morning', 'MS-B', '9'],
       ['morning', 'MS-A', '10'],
+      ['late morning', 'MS-B', '20'],
       ['afternoon', 'MS-A', '2'],
       ['evening', 'MS-B', '1'],
       ['morning', 'MS-A', '3'],
@@ -451,8 +482,8 @@ describe('GET /api/reports/milk-samples', () => {
     const rows = await xlsxRows(RANGE)
     const summary = rows[rows.length - 1]
     expect(summary[0]).toBe('TOTAL')
-    expect(summary[3]).toBe('44.00')
-    expect(summary[4]).toBe('5 samples')
+    expect(summary[3]).toBe('49.00')
+    expect(summary[4]).toBe('6 samples')
   })
 
   it('no sample numbers in the range → a "no records" line, no summary of zeros', async () => {

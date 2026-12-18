@@ -219,6 +219,15 @@ describe('MilkRecordingView', () => {
     await flushPromises()
     const morningText = wrapper.find('.derived-session-badge').text()
 
+    await timeInput.setValue('10:00')
+    await flushPromises()
+    const lateMorningText = wrapper.find('.derived-session-badge').text()
+    // Its own records are loaded, never the morning's
+    expect(api.get).toHaveBeenLastCalledWith(
+      '/milk-records',
+      expect.objectContaining({ params: expect.objectContaining({ session: 'late_morning' }) })
+    )
+
     await timeInput.setValue('14:00')
     await flushPromises()
     const afternoonText = wrapper.find('.derived-session-badge').text()
@@ -227,8 +236,8 @@ describe('MilkRecordingView', () => {
     await flushPromises()
     const eveningText = wrapper.find('.derived-session-badge').text()
 
-    // The three time buckets must produce three distinct badge values.
-    expect(new Set([morningText, afternoonText, eveningText]).size).toBe(3)
+    // The four time buckets must produce four distinct badge values.
+    expect(new Set([morningText, lateMorningText, afternoonText, eveningText]).size).toBe(4)
   })
 
   it('renders view history link', async () => {
@@ -496,6 +505,77 @@ describe('MilkRecordingView', () => {
       await flushPromises()
       expect(wrapper.find('.session-date input[type="date"]').attributes('max')).toBe('2026-01-15')
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('left open with an empty date box: the new day unlocks the cards', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 18, 0))
+    const wrapper = createWrapper()
+    try {
+      await flushPromises()
+      await wrapper.find('.session-date .date-input-text').setValue('')
+      expect((wrapper.vm as any).dateFieldEmpty).toBe(true)
+      vi.setSystemTime(new Date(2026, 0, 16, 4, 0))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect((wrapper.vm as any).dateFieldEmpty).toBe(false)
+      expect((wrapper.find('.session-date .date-input-text').element as any).value).toBe(
+        '16/01/2026'
+      )
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('a new session while litres were just typed: a notice with a switch button', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 8, 50))
+    const wrapper = createWrapper()
+    try {
+      await flushPromises()
+      expect(wrapper.find('.session-notice').exists()).toBe(false)
+      vi.setSystemTime(new Date(2026, 0, 15, 9, 5))
+      document.dispatchEvent(new Event('pointerdown'))
+      await flushPromises()
+      expect(wrapper.find('.derived-session-badge').text()).toContain('milkRecording.morning')
+      await wrapper.find('.session-notice .btn-primary').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.derived-session-badge').text()).toContain('late_morning')
+      expect(wrapper.find('.session-notice').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('switching asks first when unsaved values would be lost', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 8, 50))
+    const wrapper = createWrapper()
+    try {
+      await flushPromises()
+      const { useMilkRecordsStore } = await import('../stores/milkRecords')
+      useMilkRecordsStore().autoSave(
+        'cow-1',
+        { sampleNumber: 'B7' },
+        { session: 'morning', date: '2026-01-15' }
+      )
+      vi.setSystemTime(new Date(2026, 0, 15, 9, 5))
+      document.dispatchEvent(new Event('pointerdown'))
+      await flushPromises()
+      await wrapper.find('.session-notice .btn-primary').trigger('click')
+      const badge = () => wrapper.find('.derived-session-badge').text()
+      expect(badge()).toContain('milkRecording.morning')
+      const dialog = wrapper.findComponent({ name: 'ConfirmDialog' })
+      expect(dialog.props('show')).toBe(true)
+      dialog.vm.$emit('confirm')
+      await flushPromises()
+      expect(badge()).toContain('late_morning')
+    } finally {
+      wrapper.unmount()
       vi.useRealTimers()
     }
   })
