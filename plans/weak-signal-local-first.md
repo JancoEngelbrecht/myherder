@@ -1,6 +1,6 @@
 # Phase 26: Weak Signal: Show Saved Data First, Don't Wait on a Bad Connection
 
-> Status: PLANNED (2026-12-17). Audited 2026-12-17 (PASS WITH CHANGES, applied). 26.0 (fonts) is deployed. 26.1 can start once Phase 24 is merged to main.
+> Status: IN PROGRESS. Audited 2026-12-17 (PASS WITH CHANGES, applied). 26.0 (fonts) and 26.1 (weak state, saves kept at once) are deployed. Next: 26.T (test harness) and 26.2. Every slice runs the sub-agent pipeline below (builder → reviewer → tester, gates A-G).
 
 ## Why
 
@@ -77,26 +77,92 @@ Reproduced on the production build with a headless browser (script below):
 
 - `useAppUpdate` reads `offlineReady` (not used anywhere today): one toast "Ready to use without signal" (en/af) the first time; SyncPanel line "Offline copy: ready / not yet" (`navigator.serviceWorker.controller` present = ready).
 
+## How each slice is built: sub-agent pipeline
+
+Every slice (26.T to 26.5) runs the same pipeline. One **orchestrator** session drives it and spawns the agents; the agents do the work. Nothing reaches `main` until every gate is green and the user says ship.
+
+```
+orchestrator ─▶ BUILDER ─▶ REVIEWER ─┐
+     ▲              ▲                │ findings (critical/important)
+     │              └────────────────┘ max 3 fix rounds, then ask the user
+     │
+     └─ all review findings closed ─▶ TESTER (gates A-F) ─┐
+                                          ▲               │ failures
+                                          └── BUILDER fix ┘ (then REVIEWER re-checks the fix)
+     all gates green ─▶ orchestrator asks the user ─▶ SHIP (gate G)
+```
+
+### Roles
+
+| Role         | Agent (`subagent_type`)                                                                                                                         | May edit                                                                                                 | Job                                                                                                                                                                                                                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Orchestrator | the main session                                                                                                                                | plan board/log, reports folder                                                                           | Sets up the worktree, claims the slice, writes each agent's prompt (slice text + Design + Decisions + previous reports), reads reports, decides the next step, commits, asks the user before shipping. Writes no feature code itself.                                                |
+| Builder      | `builder`                                                                                                                                       | only the slice's **Owns** files + their tests                                                            | Implements the slice exactly as the Design says; writes the unit tests listed; runs gates A + B itself before handing over; commits on the slice branch. Never changes the Design: a Design problem is reported back, the orchestrator decides.                                      |
+| Reviewer     | `auditor` (diff mode) on `git diff origin/main...HEAD`; plus `security` when a slice touches auth/login, CSP or the service worker (26.1, 26.4) | nothing (read-only)                                                                                      | Checks the diff against the plan's Design/Decisions, CLAUDE.md rules (write path, i18n en+af, atomic tiers, ConfirmDialog, DateInput, `resolveError`) and the risk list below. Every finding has severity (critical / important / minor), file:line and a concrete failure scenario. |
+| Tester       | `general-purpose` (needs Bash + Docker)                                                                                                         | test files and test harness only (`docker/prod-e2e/**`, `scripts/prod-e2e.js`, `e2e/**`), never app code | Runs gates A-F in a clean state, writes a regression test for every bug found (it must fail before the fix), reports pass/fail per gate with numbers.                                                                                                                                |
+
+### Reports (audit trail)
+
+Each agent writes its report to `plans/phase-26-reports/<slice>-<role>-<round>.md` (e.g. `26.1-reviewer-1.md`) and returns a 5-line summary to the orchestrator. Reports are committed with the slice. A report lists: what was checked, findings / gate results, what is still open.
+
+### Gates (the tester runs all; a slice ships only with all green)
+
+| Gate                                            | What                                                                                                                                                                                                                                                                                                                                                                                                                | Command                                                                                                                                                | Pass means                                                                                                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Static                                        | lint, dead code, format, both type checks                                                                                                                                                                                                                                                                                                                                                                           | `npm run lint`, `npm run knip`, `npx prettier --check <changed files>`, `npm run typecheck`, `npm --prefix client run typecheck`                       | 0 errors, no new knip findings                                                                                                                               |
+| B Unit                                          | backend + frontend suites                                                                                                                                                                                                                                                                                                                                                                                           | `npm test`, `cd client && npm run test:run`                                                                                                            | all pass, new tests included                                                                                                                                 |
+| C Production database                           | backend suite on MariaDB 11.4, TZ=UTC (the production engine)                                                                                                                                                                                                                                                                                                                                                       | `npm run test:mysql` (docker command in `scripts/test-mysql.js`)                                                                                       | all pass                                                                                                                                                     |
+| D Production stack, network profiles            | `npm run test:prod-e2e` (built in 26.T): Docker MariaDB + the compiled server (`dist/`) with `NODE_ENV=production` serving the built `client/dist`, real CSP, seeded farm; Playwright at phone size through 5 network profiles: **good**, **offline** (`setOffline`), **hanging** (`/api` never answers), **slow** (CDP throttling 2 s latency, 20 kbit/s), **flapping** (good/hanging every 5-20 s, seeded random) | the slice's targets (below) met in every profile; no console errors, no CSP violations                                                                 |
+| E Data truth                                    | inside gate D, after every scenario: query MariaDB directly                                                                                                                                                                                                                                                                                                                                                         | (part of D)                                                                                                                                            | every save made on the phone is on the server **exactly once** (no duplicates, no losses), queue empty after recovery, no unexpected rows in `syncConflicts` |
+| F Regression                                    | existing end-to-end tests + a smoke run of the main screens                                                                                                                                                                                                                                                                                                                                                         | `npm run test:push-e2e`; `npm run test:prod-e2e -- --smoke` (login, dashboard, herd, milk, breeding, health, treatments, settings, profile, analytics) | all pass, screenshots saved to `plans/phase-26-reports/screens/<slice>/` for the reviewer                                                                    |
+| G Ship (orchestrator, after the user says ship) | merge to `main`, rebuild `client/dist`, re-run A+B on the merge result, push, `gh run watch`, live checks                                                                                                                                                                                                                                                                                                           | see "Shipping"                                                                                                                                         | live `index-*.js` hash = built hash, `/api/sync/health` ok, live login page loads without console errors                                                     |
+
+### Risk list the reviewer and tester always check
+
+1. A save is lost or duplicated (gate E), especially: weak → online flip mid-save, a timed-out request that did reach the server, two saves of the same cow while weak.
+2. A value typed on screen is overwritten by a late server answer (milk screen, 26.2).
+3. A screen shows another farm's or another user's cached data (IndexedDB is per farm; shared phones).
+4. Something waits on the network that should not (any request without the short timeout on a farmer screen).
+5. Slow admin features still work (reports PDF/Excel, export: still 15 s timeout).
+6. The app recovers by itself: after the network returns, the queue empties and fresh data arrives without a reload.
+7. Old app versions in the field keep working against the new server (no API changes are planned; flag any).
+
+### Fix loop rules
+
+- Reviewer critical/important finding or tester failure → back to the builder with the report. The builder fixes, adds/updates the test, re-runs A+B. The reviewer re-checks only the fix; the tester re-runs every gate.
+- Minor findings: fixed if cheap, otherwise listed in the Progress Log as follow-ups.
+- After 3 rounds on the same problem the orchestrator stops and asks the user.
+- A finding that needs a Design change goes to the user, never decided by an agent.
+
+### Shipping (gate G)
+
+1. Orchestrator asks the user. On yes: rebase the slice branch on `origin/main`, rebuild `client/dist`, re-run A + B.
+2. Push to `main` (fast-forward), `gh run watch <id> --exit-status`.
+3. Live checks: hash match, health, login page without console errors.
+4. Rollback if a live check fails: `git revert <sha>` + push (deploy is a tarball, the revert redeploys), then report.
+5. Board: `DEPLOYED (<sha>, date)`; memory `project_weak_signal.md` updated.
+
 ## Agent Protocol
 
-1. Claim a slice: set its Status to `IN PROGRESS (<agent/session>, date)` on the board and commit only that line.
-2. Tick the slice's boxes as you go. Edit only the slice's **Owns** files.
-3. Run the slice's Verify; all must pass, including the weak-signal check for its screens.
-4. Commit only owned paths (`git add <paths>`; never `git add -A`; the working tree often holds another plan's uncommitted work). If another session has uncommitted work in `client/`, build and ship from a worktree (see memory `feedback_ship_from_worktree`).
-5. Set Status to `DONE (<sha>)` and add a Progress Log line.
+1. The orchestrator claims a slice: Status `IN PROGRESS (<session>, date)`, committed alone.
+2. Work happens in a worktree from `origin/main` (`../myherder.worktrees/phase-26`, branch `phase-26-<slice>`), with `node_modules` and `client/node_modules` junctioned from the main folder. Git hooks don't run there: gates A-F are the hooks.
+3. Agents edit only their role's paths; the builder only the slice's **Owns** files.
+4. Commit only owned paths (`git add <paths>`, never `git add -A`); `client/dist` with `git add -f` when shipping.
+5. Status `DONE (<sha>)` when gates A-F are green; `DEPLOYED (<sha>)` after gate G. Add a Progress Log line each time.
 
-**Never touch** while their phases are in flight: Phase 25 (`plans/dismiss-upcoming-alerts.md`, server breeding files, `stores/breedingEvents.ts` dismiss code) and Phase 27 (settings follow-through). Slices editing `stores/animals.ts`, `stores/milkRecords.ts`, `views/MilkRecordingView.vue` start only after Phase 24 is merged to main.
+**Never touch** while their phases are in flight: Phase 25 (`plans/dismiss-upcoming-alerts.md`, server breeding files, `stores/breedingEvents.ts` dismiss code), Phase 27 (settings follow-through), Phase 28 (edit issues/treatments: `stores/healthIssues.ts` and `stores/treatments.ts` write code; 26.3 touches only their read functions and must coordinate). Phase 24 is merged (2026-12-17).
 
 ## Progress Board
 
-| Slice | What                                                                                        | Depends on            | Can run alongside                              | Status                                         |
-| ----- | ------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- | ---------------------------------------------- |
-| 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17) |
-| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17) |
-| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | TODO                                           |
-| 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                           |
-| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                           |
-| 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                           |
+| Slice | What                                                                                        | Depends on            | Can run alongside                              | Status                                                        |
+| ----- | ------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17)                |
+| 26.T  | Test harness: production stack in Docker + network profiles + data-truth checks             | 26.0                  | 26.4                                           | TODO (26.1 shipped before it, proven with `test:weak-signal`) |
+| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17)                |
+| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | TODO                                                          |
+| 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                                          |
+| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                                          |
+| 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                                          |
 
 ## Slices
 
@@ -111,9 +177,25 @@ Reproduced on the production build with a headless browser (script below):
 
 **Commit:** `fix(pwa): ship fonts with the app so a weak signal can't block the first paint`
 
+### 26.T Test harness (built first, so every later slice is proven the same way)
+
+**Owns:** `docker/prod-e2e/` (`docker-compose.yml`, `Dockerfile`), `scripts/prod-e2e.js`, `e2e/` (Playwright scenarios + helpers), `package.json` script `test:prod-e2e`, `.gitignore` (build dir), `knip.json` if needed.
+
+Pattern: copy `scripts/push-e2e.js` + `docker/push-e2e/` (compiles the server with `tsc`, builds a Linux image with production dependencies only, MariaDB 11.4 non-strict + TZ=UTC, random host ports, `down -v` at the end so nothing is left behind). Differences: the image also holds `client/dist` (the server serves it from `../client/dist`), no fake push service, seeds one farm (admin + a PIN worker with milk/health/treatment/breeding permissions, ~150 animals incl. dead/sold, 30 days of milk, open issues, a cow on withdrawal, upcoming breeding events).
+
+- [ ] `npm run test:prod-e2e` brings the stack up, migrates + seeds, runs Playwright (Chromium, 412×915 phone viewport, service worker on), tears down. `--smoke`, `--slice <id>`, `--profile <name>`, `--keep` (leave stack up for debugging) flags.
+- [ ] Network profiles: good, offline, hanging (`page.route('**/api/**')` held open), slow (CDP `Network.emulateNetworkConditions` latency 2000 ms, 20 kbit/s down/up), flapping (seeded random switching good/hanging every 5-20 s).
+- [ ] Helpers: `login(page, role)`, `waitForSwReady`, `timed(label, fn)` → table, `dbRows(table, where)` (mysql2 straight to MariaDB) for gate E, console/CSP-violation collector that fails the run.
+- [ ] Baseline run on current `main` recorded in `plans/phase-26-reports/26.T-baseline.md`: timings per screen and per profile **before** 26.1 (expected: ~8-15 s waits under hanging/slow). Later slices compare against it.
+- [ ] Smoke scenario (gate F) and a first data-truth scenario: worker records 10 cows under `flapping`, network returns, assert 10 rows in MariaDB, queue empty.
+
+**Verify (observable):** `npm run test:prod-e2e -- --smoke` green on current `main`; the baseline report shows the slow screens; a deliberately broken build (e.g. Google font re-added) makes the run fail.
+
+**Commit:** `test(e2e): production stack in Docker with weak-signal network profiles`
+
 ### 26.1 Connection state + saves kept at once (first slice the farmer feels)
 
-**Owns:** `scripts/weak-signal-check.cjs` (new), `package.json` script `test:weak-signal`, `client/src/services/syncManager.ts` (connectivity section, `isOfflineError`, pull/push timeouts), `client/src/stores/sync.ts`, `client/src/components/atoms/SyncIndicator.vue`, `client/src/components/molecules/SyncPanel.vue` (weak line), `client/src/services/offlineWrite.ts`, `client/src/services/offlineCrud.ts`, `client/src/stores/auth.ts` (login order only), i18n `sync.weakSignal*` (en + af), tests `client/src/tests/connection.test.ts`, `offlineWrite` and `auth` store tests.
+**Owns:** `e2e/` scenarios for this slice, `client/src/services/syncManager.ts` (connectivity section, `isOfflineError`, pull/push timeouts), `client/src/stores/sync.ts`, `client/src/components/atoms/SyncIndicator.vue`, `client/src/components/molecules/SyncPanel.vue` (weak line), `client/src/services/offlineWrite.ts`, `client/src/services/offlineCrud.ts`, `client/src/stores/auth.ts` (login order only), i18n `sync.weakSignal*` (en + af), tests `client/src/tests/connection.test.ts`, `offlineWrite` and `auth` store tests.
 
 - [x] `scripts/weak-signal-check.cjs` (Playwright, already a devDependency): starts the real server on a copied, migrated dev DB, logs in, lets the SW install and the first sync finish, then makes every `/api/*` request hang (`page.route`, never fulfilled) and measures. Prints a pass/fail table. Base it on the session's scratchpad scripts (`offline-test.cjs`, `app-smoke.cjs`).
 - [x] `connection` ref, `isOnline` computed, `WEAK_HOLD_MS`, two-probe recovery, `syncNow` always tries
@@ -142,7 +224,9 @@ Reproduced on the production build with a headless browser (script below):
 - Second Opus review (SHIP WITH NOTES, no regression) → also fixed: the service worker push follows the same order rules and marks unanswered entries `sent`; an entry cut off mid-push (reload) is never folded into; a refused change holds back only its own record (was: the whole queue for ~2.5 min); queue order by `autoId` not the phone clock; group-treatment undo treats `sent` creates as maybe on the server. Left for 26.2: after round 1 applies a sent create, the phone may briefly show the server's older value until the queued correction is sent (nothing lost).
 - `npm run test:weak-signal` now runs six scenarios (main, offline, reload, syncnow, late, flapping), lets held requests die instead of answering them (so only the queue can deliver), cleans up on failure, and checks the server ends with exactly one milking per cow with the litres typed last.
 
-**Verify (observable):** `npm run test:weak-signal` with `/api` hanging: a milk save shows saved-on-phone in < 1 s; the header shows weak signal; after `/api` is released, the queue empties within 2.5 min. Plus `cd client && npm run test:run && npm run typecheck`, `npm run lint`.
+_26.1 was built and shipped before 26.T existed: its proof is `npm run test:weak-signal` (6 browser scenarios on the real server, SQLite and MariaDB) instead of gates D-F on the Docker stack; its e2e scenarios move into 26.T._
+
+**Verify (observable, gates A-F):** under hanging, slow and flapping: a milk save shows saved-on-phone in < 1 s; PIN login with a cached session < 1 s; the header shows weak signal; after the network returns the queue empties within 2.5 min and MariaDB holds every save exactly once. Reports PDF still downloads under good network. Security review of the login change.
 
 **Commit:** `feat(sync): a weak signal counts as offline: saves are kept on the phone at once`
 
@@ -155,7 +239,7 @@ Reproduced on the production build with a headless browser (script below):
 - [ ] Herd full load cache first by default; herd list local page first
 - [ ] Tests for the merge rule: typed value survives a late server answer; server row for another cow is added
 
-**Verify (observable):** `npm run test:weak-signal`: open milk screen with `/api` hanging → cows and today's records show in < 1 s; herd list shows in < 1 s. Online: a record made on another phone appears after the server answers. Plus unit tests, typecheck, lint.
+**Verify (observable, gates A-F):** under hanging, slow and flapping: open milk screen with `/api` hanging → cows and today's records show in < 1 s; herd list shows in < 1 s. Good network: a record made on a second browser context (another phone) appears after the server answers; a value typed before a late (slow-profile) server answer is kept (gate E checks MariaDB).
 
 **Commit:** `feat(offline): milk screen and herd show the phone's data at once`
 
@@ -168,7 +252,7 @@ Reproduced on the production build with a headless browser (script below):
 - [ ] Dashboard counts local first, per-card permission unchanged
 - [ ] Milk History: local rows first inside the kept window
 
-**Verify (observable):** `npm run test:weak-signal` with `/api` hanging: dashboard, health issues list, withdrawal list, breeding notifications each show data in < 1 s. Plus unit tests, typecheck, lint.
+**Verify (observable, gates A-F):** under hanging and slow: dashboard, health issues list, withdrawal list, breeding notifications each show data in < 1 s; a worker without `can_view_analytics` never sees the herd card, offline included.
 
 **Commit:** one per store group, e.g. `feat(offline): show saved <entity> first, refresh from the server after`
 
@@ -178,13 +262,13 @@ Reproduced on the production build with a headless browser (script below):
 
 - [ ] Toast once on `offlineReady`; SyncPanel status
 
-**Verify (observable):** fresh browser profile → first visit shows the toast once; second visit doesn't; SyncPanel says ready. Plus unit tests, typecheck.
+**Verify (observable, gates A-F):** fresh browser profile on the Docker stack → toast once after the service worker finishes; not on the second visit; SyncPanel says ready; under slow profile the toast waits until the install really finished. Security review (service worker).
 
 **Commit:** `feat(pwa): tell the farmer when the app is ready to use without signal`
 
 ### 26.5 Docs
 
-**Owns:** CLAUDE.md Offline/PWA paragraph (connection states, local-first reads, per-request timeouts, `test:weak-signal`), help topic for workers (en/af), MEMORY.
+**Owns:** CLAUDE.md Offline/PWA paragraph (connection states, local-first reads, per-request timeouts, `test:prod-e2e` and its profiles), help topic for workers (en/af), MEMORY.
 
 **Commit:** `docs: weak-signal behaviour (phase 26)`
 
@@ -207,4 +291,5 @@ Verdict: PASS WITH CHANGES; changes applied above.
 - 2026-12-17: 26.0 checked against the real server (CSP, login, 8 main screens, offline reload: no blocked files, fonts from own server), pushed to main as 85c49b80 and deployed; live index hash matches, font served as font/woff2. Merging later work only conflicts in client/dist (rebuild).
 - 2026-12-17: Plan audited against 1e81948c; open questions answered (2 min weak hold + Sync now always tries; header indicator only; weak counts as offline). Slices re-cut so 26.1 ships instant saves + the weak-signal check script.
 - 2026-12-17: 26.1 built in worktree `../myherder.worktrees/phase-26` (branch `phase-26-weak-signal`, from origin/main a9a16f42), commit 61a24342: connection state, saves queued at once when not online, 8 s write / 60 s sync timeouts, offline login first, weak indicator (en/af), `npm run test:weak-signal` (8/8 pass). Client 1351 tests, backend 1195, lint, both typechecks, build pass; knip unchanged. Not merged or pushed; /code-review next.
+- 2026-12-17: Added the sub-agent pipeline (orchestrator, builder, reviewer, tester), gates A-G (incl. MariaDB, production stack in Docker with 5 network profiles, data-truth checks) and slice 26.T (test harness) before 26.1. Phase 24 merged to main.
 - 2026-12-17: 26.1 review fixes (two Opus reviews: NEEDS FIXES → SHIP WITH NOTES, all safety notes fixed). The browser check found the retyped-milking ordering bug the unit tests missed. Final run on the merged code: weak-signal scenarios 38/38 on SQLite and 38/38 on MariaDB, client 1377, backend 1195 + 48/48 files on MariaDB, lint, typechecks, knip baseline. Pushed f82ff804; CI caught an unhandled rejection in a test mock (local summary hid it), fixed in 1469c31f and deployed; live index hash matches, health OK.
