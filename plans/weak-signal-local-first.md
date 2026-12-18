@@ -154,15 +154,15 @@ Each agent writes its report to `plans/phase-26-reports/<slice>-<role>-<round>.m
 
 ## Progress Board
 
-| Slice | What                                                                                        | Depends on            | Can run alongside                              | Status                                                        |
-| ----- | ------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
-| 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17)                |
-| 26.T  | Test harness: production stack in Docker + network profiles + data-truth checks             | 26.0                  | 26.4                                           | TODO (26.1 shipped before it, proven with `test:weak-signal`) |
-| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17)                |
-| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | DEPLOYED (dfd56d5a, 2026-12-18)                               |
-| 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                                          |
-| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                                          |
-| 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                                          |
+| Slice | What                                                                                        | Depends on            | Can run alongside                              | Status                                         |
+| ----- | ------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| 26.0  | Fonts shipped with the app, Google removed from CSP                                         | -                     | all                                            | DONE + DEPLOYED (85c49b80 on main, 2026-12-17) |
+| 26.T  | Test harness: production stack in Docker + network profiles + data-truth checks             | 26.0                  | 26.4                                           | IN PROGRESS (26.T session, 2026-12-18)         |
+| 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17) |
+| 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | DEPLOYED (dfd56d5a, 2026-12-18)                |
+| 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | TODO                                           |
+| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                           |
+| 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                           |
 
 ## Slices
 
@@ -177,19 +177,45 @@ Each agent writes its report to `plans/phase-26-reports/<slice>-<role>-<round>.m
 
 **Commit:** `fix(pwa): ship fonts with the app so a weak signal can't block the first paint`
 
-### 26.T Test harness (built first, so every later slice is proven the same way)
+### 26.T Test harness (production stack in Docker)
 
-**Owns:** `docker/prod-e2e/` (`docker-compose.yml`, `Dockerfile`), `scripts/prod-e2e.js`, `e2e/` (Playwright scenarios + helpers), `package.json` script `test:prod-e2e`, `.gitignore` (build dir), `knip.json` if needed.
+_Rewritten 2026-12-18 against 4229ed39 (main a0d40fdf plus plan notes). Written originally to be built before 26.1; 26.1, 26.2 and 26.2b have shipped since, proven with `npm run test:weak-signal`. The baseline therefore measures today's main: the milk screen and herd are already phone-first, the 26.3 screens are not._
 
-Pattern: copy `scripts/push-e2e.js` + `docker/push-e2e/` (compiles the server with `tsc`, builds a Linux image with production dependencies only, MariaDB 11.4 non-strict + TZ=UTC, random host ports, `down -v` at the end so nothing is left behind). Differences: the image also holds `client/dist` (the server serves it from `../client/dist`), no fake push service, seeds one farm (admin + a PIN worker with milk/health/treatment/breeding permissions, ~150 animals incl. dead/sold, 30 days of milk, open issues, a cow on withdrawal, upcoming breeding events).
+**Owns:** `docker/prod-e2e/` (`docker-compose.yml`, `Dockerfile`), `scripts/prod-e2e.js`, `e2e/` (scenarios + helpers, CommonJS), `scripts/weak-signal-check.cjs` (only: export its helpers and scenarios, run only when started directly, take login and time zone as arguments; its checks stay the same), `package.json` script `test:prod-e2e`, `.gitignore` (build dir, screenshots), `knip.json` if needed, `plans/phase-26-reports/26.T-*.md`.
 
-- [ ] `npm run test:prod-e2e` brings the stack up, migrates + seeds, runs Playwright (Chromium, 412×915 phone viewport, service worker on), tears down. `--smoke`, `--slice <id>`, `--profile <name>`, `--keep` (leave stack up for debugging) flags.
-- [ ] Network profiles: good, offline, hanging (`page.route('**/api/**')` held open), slow (CDP `Network.emulateNetworkConditions` latency 2000 ms, 20 kbit/s down/up), flapping (seeded random switching good/hanging every 5-20 s).
-- [ ] Helpers: `login(page, role)`, `waitForSwReady`, `timed(label, fn)` → table, `dbRows(table, where)` (mysql2 straight to MariaDB) for gate E, console/CSP-violation collector that fails the run.
-- [ ] Baseline run on current `main` recorded in `plans/phase-26-reports/26.T-baseline.md`: timings per screen and per profile **before** 26.1 (expected: ~8-15 s waits under hanging/slow). Later slices compare against it.
-- [ ] Smoke scenario (gate F) and a first data-truth scenario: worker records 10 cows under `flapping`, network returns, assert 10 rows in MariaDB, queue empty.
+No app or server changes. An app bug the harness finds is reported, not fixed here.
 
-**Verify (observable):** `npm run test:prod-e2e -- --smoke` green on current `main`; the baseline report shows the slow screens; a deliberately broken build (e.g. Google font re-added) makes the run fail.
+**Stack:** pattern of `scripts/push-e2e.js` + `docker/push-e2e/` (server compiled with `tsc`, Linux image with production dependencies only, MariaDB 11.4 non-strict, TZ=UTC, random host ports, `down -v --rmi local` at the end). Differences:
+
+- Node 24 image: CI and the live server run 24 (push-e2e uses 22).
+- The image gets what the deploy tarball ships (`dist`, `client/dist`, `server/migrations`, `knexfile.js`, ...) and migrates inside the container with `npx knex migrate:latest --env production`, like the deploy.
+- The client is built fresh from the source (~15 s) into the ignored build folder, so the tracked `client/dist` is never touched. `--dist <folder>` tests a ready build instead (the exact committed one, or a deliberately broken one).
+- `LOGIN_RATE_LIMIT_MAX` raised: production allows 10 logins per 15 minutes per address, and the harness logs in more often than that.
+- No fake push service.
+
+**Seed:** one farm, test data only: an admin, a PIN worker (milk, health, treatment and breeding permissions; no analytics), ~150 animals incl. sold and dead, 30 days of milk up to yesterday in the sessions `morning`, `late_morning` and `afternoon` (migration 046), open issues, a cow on withdrawal, upcoming breeding events. Today has no milk, so every row of today comes from the test.
+
+**Steps:**
+
+- [ ] `npm run test:prod-e2e`: stack up, migrate, seed, run, tear down, also on failure and Ctrl+C. Flags: `--smoke`, `--slice <id>`, `--profile <name>`, `--keep` (leave the stack up) and `--down` (remove a kept one), `--dist <folder>`. Server log printed when a run aborts. Only its own compose project is ever removed.
+- [ ] Browser: Chromium, 412×915, service worker on, time zone Africa/Johannesburg (the server stays on UTC, as live).
+- [ ] Network profiles: **good**; **offline** (`setOffline`); **hanging** (`/api` held, never answered); **slow** (CDP, 2000 ms latency, 20 kbit/s); **flapping** (good/hanging every 5-20 s, seeded random, seed printed). Interception on the browser context, not the page: only that also sees requests the service worker makes.
+- [ ] Reused from `weak-signal-check.cjs`: `session`, `saveMilk`, `litresOf`, `idb`, `drained`, `timed`, `openFresh` and the nine scenarios. `--slice 26.1` (main, offline, reload, syncnow, late, flapping) and `--slice 26.2` (open, merge, restart) run them on the Docker stack. New helpers: PIN login, `dbRows` (mysql2), problem collector.
+- [ ] Problem collector, fails the run on: page errors, CSP violations, any request to another host, console errors. On bad profiles only failed `/api` requests are allowed; on **good** nothing is.
+- [ ] Smoke (gate F), good profile: login (admin password, worker PIN), dashboard, herd, milk, breeding, health, treatments, settings, profile, analytics: each shows its seeded data, not just a page; one milking saved and checked in MariaDB. Screenshots go to `plans/phase-26-reports/screens/<slice>/` (ignored by git).
+- [ ] Data truth (gate E), read from MariaDB:
+  - the worker records 10 cows under **flapping**, the network returns: exactly 10 new rows with the right litres, date and session, queue empty, no conflicts
+  - the same cow milked in `morning` and `late_morning` while offline: two rows, each with its own session. MariaDB in non-strict mode stores an unknown session as an empty value without an error, so SQLite can't prove this
+- [ ] Session changes at 09:00, 12:00, 18:00 and midnight: a milk scenario that would run across one waits until it has passed (a reload after it would open the next session and fail for no reason).
+- [ ] Baseline (`26.T-baseline.md`): time until the screen shows the phone's data, per screen and profile, opened while the app still thinks the signal is good; plus hanging once more with the weak state already known (what the farmer sits in most of the time). Screens: milk, herd, dashboard, health issues, withdrawal, breeding hub, breeding notifications, animal detail, treatments per cow, milk history. "Never" is a valid result (the dashboard counts and the health list have no offline fallback).
+- [ ] Limits: milk and herd (26.2) must show in < 1 s on every profile, or the run fails. The 26.3 screens are measured and listed, not failed; 26.3 switches their limit on.
+
+**Verify (observable):**
+
+- `npm run test:prod-e2e -- --smoke` green on current main; afterwards no containers, volumes, networks or images of the project are left (the downloaded `mariadb:11.4` and `node:24-slim` base images and Docker's build cache stay).
+- The baseline lists all screens and profiles.
+- Two deliberate breaks fail the run: a build with the Google font put back, and a milking removed from MariaDB before the data check.
+- `npm run test:weak-signal` still passes all its checks.
 
 **Commit:** `test(e2e): production stack in Docker with weak-signal network profiles`
 
