@@ -101,6 +101,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   const unsaved = new Set<string>()
   // The 409 message: it stays after a load, which shows the other worker's record
   let clashMessage: string | null = null
+  // The session whose server rows the phone could not store: they are on screen only, so a
+  // refresh must not read their absence from the phone as "deleted elsewhere"
+  let cacheFailedFor: string | null = null
   const keyOf = (animalId: string, session: string, date: string) =>
     `${animalId}|${session}|${day(date)}`
 
@@ -239,8 +242,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     for (const row of plan.take) {
       records[row.animal_id] = row
       savedIds.add(row.id)
-      // Rows taken from the phone are newer than a server read that is still out
-      if (!fromServer) touched[keyOf(row.animal_id, session, date)] = ++tick
+      // Newer than a read (of the phone or the server) that is still out
+      touched[keyOf(row.animal_id, session, date)] = ++tick
     }
     for (const { animalId, row, sample } of plan.attach) {
       // The cow already has a record on the server: the typed sample becomes an update of it
@@ -252,6 +255,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       }
     }
     if (!fromServer) {
+      if (cacheFailedFor === keyOf('', session, date)) return
       // A record that came from the phone or server and is gone from the phone (deleted on
       // another phone, pulled here) leaves the screen too, unless this phone holds something newer
       for (const animalId of plan.remove) {
@@ -275,9 +279,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // caching failure must not look like being offline. A session older than the kept
     // history is not cached: the next pull would prune it, and pulls never refresh it.
     if (!opts.tooOld) {
-      await cacheServerRows('milkRecords', toCache, { onlyNewer: true }).catch((e) =>
+      await cacheServerRows('milkRecords', toCache, { onlyNewer: true }).catch((e) => {
+        cacheFailedFor = keyOf('', session, date)
         console.warn('[milk] offline cache failed', e)
-      )
+      })
     }
     if (gone.length) await dropLocalRows(gone)
   }
@@ -348,6 +353,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       currentDate.value = date
       unsaved.clear()
       clashMessage = null
+      cacheFailedFor = null
       if (otherFarm) forgetSession()
       else {
         Object.keys(records).forEach((k) => delete records[k])
@@ -685,6 +691,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = recorder
           ? `Record already exists (recorded by ${recorder})`
           : err.response.data?.error || 'Record already exists'
+        unsaved.delete(keyOf(cowId, session, date))
         if (isCurrent()) clashMessage = error.value
         const existingId = err.response.data?.id
         if (!isUpdate && typeof existingId === 'string' && existingId !== recordId) {
@@ -693,7 +700,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         return
       }
       // The refused value exists only on screen: later loads keep it until saved, retyped or cleared
-      if (isCurrent()) unsaved.add(keyOf(cowId, session, date))
+      if (isCurrent() && records[cowId]?.id === recordId) unsaved.add(keyOf(cowId, session, date))
       error.value = extractApiError(err)
     }
   }

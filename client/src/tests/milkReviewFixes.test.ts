@@ -8,14 +8,24 @@ import { useMilkRecordsStore } from '../stores/milkRecords'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db, { initDb } from '../db/indexedDB'
-import { cacheServerRows, connection, enqueue, destroyListeners } from '../services/syncManager'
+import {
+  cacheServerRows,
+  queuedChanges,
+  connection,
+  enqueue,
+  destroyListeners,
+} from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
 // The real syncManager, with cacheServerRows wrapped so one test can hold a cache write
 vi.mock('../services/syncManager', async (importOriginal) => {
   const real = await importOriginal<typeof import('../services/syncManager')>()
-  return { ...real, cacheServerRows: vi.fn(real.cacheServerRows) }
+  return {
+    ...real,
+    cacheServerRows: vi.fn(real.cacheServerRows),
+    queuedChanges: vi.fn(real.queuedChanges),
+  }
 })
 
 vi.mock('../services/api', () => ({
@@ -397,5 +407,65 @@ describe('round 2', () => {
     const reopening = store.fetchSession(DATE, 'morning')
     expect(store.getRecord('cB')).toBeNull()
     await reopening
+  })
+
+  it('N1: a refresh already reading does not take away a row the server answer adds meanwhile', async () => {
+    await markPulled()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    const answer = defer()
+    api.get.mockImplementation(() => answer.promise)
+    const reloading = store.fetchSession(DATE, 'morning') // its request is out
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+    const realQueued = vi.mocked(queuedChanges).getMockImplementation()!
+    const gate = defer()
+    let calls = 0
+    vi.mocked(queuedChanges).mockImplementation(async (table) => {
+      if (++calls === 2) await gate.promise // the refresh has read the phone and waits
+      return realQueued(table)
+    })
+    const refreshing = store.refreshFromPhone()
+    await vi.waitFor(() => expect(calls).toBe(2))
+
+    answer.resolve({ data: [row('c20', 6)] })
+    await reloading
+    expect(store.getRecord('c20')?.litres).toBe(6)
+    gate.resolve(undefined)
+    await refreshing
+    vi.mocked(queuedChanges).mockImplementation(realQueued)
+
+    expect(store.getRecord('c20')?.litres).toBe(6)
+  })
+
+  it('N2: a save refused after the box was cleared leaves nothing protected', async () => {
+    await markPulled()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    const create = defer()
+    api.post.mockImplementation(() => create.promise)
+    store.autoSave('c1', { litres: 12 }, ctx())
+    await vi.advanceTimersByTimeAsync(1600)
+    const removing = store.removeRecord('c1')
+    create.reject({ response: { status: 503, data: { error: 'busy' } } })
+    await removing
+
+    api.get.mockResolvedValue({ data: [row('c1', 10, { id: 'rec-other' })] })
+    await store.fetchSession(DATE, 'morning')
+
+    expect(store.getRecord('c1')?.litres).toBe(10)
+  })
+
+  it('N3: rows the phone could not store are not removed by a refresh', async () => {
+    await markPulled()
+    vi.mocked(cacheServerRows).mockImplementationOnce(async () => {
+      throw new Error('storage full')
+    })
+    api.get.mockResolvedValue({ data: [row('c1', 10)] })
+    await store.fetchSession(DATE, 'morning')
+    expect(store.getRecord('c1')?.litres).toBe(10)
+
+    await store.refreshFromPhone()
+
+    expect(store.getRecord('c1')?.litres).toBe(10)
   })
 })

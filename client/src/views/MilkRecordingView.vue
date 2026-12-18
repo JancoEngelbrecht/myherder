@@ -449,6 +449,8 @@ watch([selectedDate, selectedSession], () => loadRecords())
 // A session that was read-only without the server loads properly once back online
 watch(isOnline, (online) => {
   if (online && (milkStore.offlineUnavailable || milkStore.offlineLocal)) loadRecords()
+  // Only the withdrawal request failed: ask again, so flags are not left on the unsure list
+  else if (online && !withdrawalAnswered.value) void loadWithdrawals()
 })
 
 // A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the

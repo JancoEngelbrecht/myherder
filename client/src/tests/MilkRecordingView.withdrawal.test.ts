@@ -237,4 +237,21 @@ describe('MilkRecordingView withdrawal, real phone data', () => {
 
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+
+  it('N6: the withdrawals are asked again when the signal returns after only that request failed', async () => {
+    const failing = defer()
+    const asked = serverAnswers([failing, answerWith([])])
+    wrapper = mount(MilkRecordingView, { global: { stubs } })
+    await flushed()
+    failing.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }))
+    await flushed()
+    expect(asked()).toBe(1)
+
+    connection.value = 'weak'
+    await flushed()
+    connection.value = 'online'
+    await flushed()
+
+    expect(asked()).toBe(2)
+  })
 })
