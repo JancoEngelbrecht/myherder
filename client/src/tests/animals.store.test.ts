@@ -1100,7 +1100,7 @@ describe('animalsStore — saved data first', () => {
     api.delete.mockResolvedValue({ data: {} })
     await store.remove('c2')
     api.post.mockResolvedValue({
-      data: { id: 'n1', tag_number: '003', updated_at: '2026-12-18T07:00:00Z' },
+      data: { id: 'n1', tag_number: '003', updated_at: new Date().toISOString() },
     })
     await store.create({ tag_number: '003' })
     await server.answer({ data: herd }) // knows neither

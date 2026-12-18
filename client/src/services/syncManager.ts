@@ -374,6 +374,18 @@ async function laterChanges(entry) {
 }
 
 /**
+ * A create that clashed with another record (the same cow and session recorded elsewhere):
+ * later edits of it can never be saved, its id never exists on the server. Drop them, so they
+ * don't end up as failed changes that hide the surviving record, and return what the farmer
+ * had in the end, for the clash notice. Mirrored in public/sw-custom.js.
+ */
+async function dropEditsOfClashed(entry) {
+  const edits = (await laterChanges(entry)).filter((e) => e.action === 'update')
+  await db.syncQueue.bulkDelete(edits.map((e) => e.autoId))
+  return Object.assign({}, entry.data, ...edits.map((e) => e.data))
+}
+
+/**
  * Store the server's row after an applied/conflicting push. With later changes still
  * queued, the phone's newer values stay on top of it; a queued delete keeps the row gone.
  */
@@ -405,20 +417,22 @@ async function applyResult(entry, result) {
     if (result.status === 'conflict') {
       // A create that clashed with an existing record (e.g. the same cow/session/
       // day milk recorded on another phone) leaves its own local row behind
+      let typed = entry.data
       if (entry.action === 'create' && result.serverData?.id !== entry.id) {
         await table.delete(entry.id)
+        if (result.serverData?.id) typed = await dropEditsOfClashed(entry)
       }
       if (result.serverData) await storeAnswerRow(table, entry, result.serverData, true)
       await dequeue(entry.autoId)
       await rebasePending(entry, result.serverData)
       // A retry of a change the server already applied (e.g. a timed-out request)
       // is not a real clash — only record it when the farmer's values were not kept.
-      if (!alreadyApplied(entry.data, result.serverData)) {
+      if (!alreadyApplied(typed, result.serverData)) {
         await db.syncConflicts.add({
           entityType: entry.entityType,
           entityId: entry.id,
           action: entry.action,
-          data: entry.data,
+          data: typed,
           serverData: result.serverData || null,
           error: result.error || null,
           code: result.code || null,
@@ -1129,7 +1143,24 @@ function destroyListeners() {
 // ── Helpers ─────────────────────────────────────────────────────
 
 function isOfflineError(err) {
-  return !navigator.onLine || err?.code === 'ECONNABORTED' || !err?.response
+  return (
+    !navigator.onLine ||
+    err?.code === 'ECONNABORTED' ||
+    !err?.response ||
+    isServerDown(err.response)
+  )
+}
+
+/**
+ * The web server answered because the app behind it is down (a deploy, a restart): a bare
+ * 5xx page. The app's own errors always carry a JSON `error`, so those stay refusals.
+ * Treated like no answer: a save is kept on the phone and sent once the server is back.
+ * Mirrored in public/sw-custom.js.
+ */
+function isServerDown({ status, data }: { status?: number; data?: any }): boolean {
+  if (!(status >= 500)) return false
+  if (typeof data === 'string') return true
+  return [502, 503, 504].includes(status) && !data?.error
 }
 
 // ── Initial Sync (called after login) ───────────────────────────

@@ -7,6 +7,7 @@ import { writeThrough } from '../services/offlineWrite'
 import { cacheServerRows, connection, offlineWindowFrom } from '../services/syncManager'
 import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { planSessionMerge } from '../utils/localFirstMerge'
+import { saveBeforeLeavingFarm } from '../services/beforeLeaveFarm'
 import { extractApiError } from '../utils/apiError'
 
 const DEBOUNCE_MS = 1500
@@ -30,6 +31,8 @@ export interface SaveContext {
 /** One cow's debounced save: the latest values and which of them still need sending. */
 interface PendingSave {
   recordId: string
+  /** The farm database open when it was typed: never sent under another farm's login. */
+  farmDb: string
   session: string
   date: string
   sessionTime: string | null
@@ -99,8 +102,16 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Cows (key: cow|session|date) whose typed value the server refused and that can still be
   // saved: it exists only on screen, so a load must not replace or remove it
   const unsaved = new Set<string>()
-  // The 409 message: it stays after a load, which shows the other worker's record
-  let clashMessage: string | null = null
+  // 409 messages per cow: one stays after a load (which shows the other worker's record),
+  // until that cow is saved or cleared
+  const clashes = new Map<string, string>()
+  const clashMessage = () => [...clashes.values()].pop() ?? null
+  function clearClash(cowId: string) {
+    const message = clashes.get(cowId)
+    if (message === undefined) return
+    clashes.delete(cowId)
+    if (error.value === message) error.value = clashMessage()
+  }
   // The session whose server rows the phone could not store: they are on screen only, so a
   // refresh must not read their absence from the phone as "deleted elsewhere"
   let cacheFailedFor: string | null = null
@@ -244,6 +255,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       savedIds.add(row.id)
       // Newer than a read (of the phone or the server) that is still out
       touched[keyOf(row.animal_id, session, date)] = ++tick
+      // A refused edit is replaced by the saved record: its error mark goes with it
+      if (syncStatus[row.animal_id] === 'error' && !clashes.has(row.animal_id)) {
+        delete syncStatus[row.animal_id]
+      }
     }
     for (const { animalId, row, sample } of plan.attach) {
       // The cow already has a record on the server: the typed sample becomes an update of it
@@ -352,7 +367,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       currentSession.value = session
       currentDate.value = date
       unsaved.clear()
-      clashMessage = null
+      clashes.clear()
       cacheFailedFor = null
       if (otherFarm) forgetSession()
       else {
@@ -437,7 +452,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       stopNote()
       if (outcome.stale || !isLatest()) return
       if (outcome.source === 'server') {
-        error.value = clashMessage
+        error.value = clashMessage()
         offlineLocal.value = false
         offlineUnavailable.value = false
         return
@@ -454,7 +469,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       offlineLocal.value = !tooOld && !refused
       if (tooOld)
         error.value = refused ? extractApiError(outcome.error) : 'errors.milkOfflineTooOld'
-      else error.value = refused ? extractApiError(outcome.error) : clashMessage
+      else error.value = refused ? extractApiError(outcome.error) : clashMessage()
     } finally {
       stopNote()
       if (isLatest()) loading.value = false
@@ -541,6 +556,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     // fire an immediate write if the user navigates away before the debounce fires.
     const pending: PendingSave = {
       recordId,
+      farmDb: db.name,
       session: ctx.session,
       date: ctx.date,
       sessionTime: ctx.sessionTime ?? null,
@@ -582,6 +598,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     }
     await Promise.all(promises)
   }
+
+  // Switching farm or logging out: save what still waits, and let running saves end
+  saveBeforeLeavingFarm('milkRecords', async () => {
+    await flushPending()
+    await Promise.all(Object.values(persistChains))
+  })
 
   function _persist(cowId: string, pending: PendingSave): Promise<void> {
     // The screen's copy now: once the user leaves the session it is gone, but the write
@@ -625,6 +647,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   async function _write(cowId: string, p: PendingSave, shown: Record<string, any> | null) {
     const { recordId, session, date } = p
     if (replacedIds.has(recordId)) return
+    // Leaving a farm saves everything first; whatever still slipped through must not be
+    // sent or queued under the other farm
+    if (p.farmDb !== db.name) {
+      console.warn('[milk] a save typed in another farm was dropped', recordId)
+      return
+    }
     const isUpdate = savedIds.has(recordId)
     const litresFields = {
       litres: Math.round(Number(p.litres) * 100) / 100,
@@ -682,6 +710,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         records[cowId] = waiting ? withPending(saved, waiting) : saved
         syncStatus[cowId] = waiting ? 'saving' : 'saved'
       }
+      if (isCurrent()) clearClash(cowId)
     } catch (err: any) {
       // The session may have changed since: its cards must not show this cow's failure
       if (isCurrent()) syncStatus[cowId] = 'error'
@@ -692,15 +721,22 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
           ? `Record already exists (recorded by ${recorder})`
           : err.response.data?.error || 'Record already exists'
         unsaved.delete(keyOf(cowId, session, date))
-        if (isCurrent()) clashMessage = error.value
+        if (isCurrent()) {
+          clashes.delete(cowId)
+          clashes.set(cowId, error.value!)
+        }
         const existingId = err.response.data?.id
         if (!isUpdate && typeof existingId === 'string' && existingId !== recordId) {
           await _adoptExisting(cowId, recordId, existingId, isCurrent)
         }
         return
       }
-      // The refused value exists only on screen: later loads keep it until saved, retyped or cleared
-      if (isCurrent() && records[cowId]?.id === recordId) unsaved.add(keyOf(cowId, session, date))
+      // The refused value exists only on screen: later loads keep it until saved, retyped or
+      // cleared. Not an edit that can never be saved (403: someone else's record, 404: deleted
+      // elsewhere): the next load shows what the server has. A refused NEW milking is kept.
+      const hopeless = isUpdate && [403, 404].includes(err.response?.status)
+      if (!hopeless && isCurrent() && records[cowId]?.id === recordId)
+        unsaved.add(keyOf(cowId, session, date))
       error.value = extractApiError(err)
     }
   }
@@ -794,11 +830,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         // After a 409 the create never existed either: the other worker's record stays.
         if (!savedIds.has(rec.id)) {
           if (untouched()) syncStatus[cowId] = 'removed'
+          if (isCurrent()) clearClash(cowId)
           return
         }
         try {
           await _delete(rec.id)
           if (untouched()) syncStatus[cowId] = 'removed'
+          if (isCurrent()) clearClash(cowId)
         } catch (err) {
           removedAt.delete(rec.id)
           if (untouched()) {

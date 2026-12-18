@@ -16,9 +16,9 @@ vi.mock('../services/api', () => ({
 const source = readFileSync(resolve(__dirname, '../../public/sw-custom.js'), 'utf8')
 
 /** Run the worker's 'sync' event against the real (fake) IndexedDB, with fetch answering `results`. */
-async function backgroundPush(results: unknown[]) {
+async function backgroundPush(results: unknown[], response?: object) {
   const listeners: Record<string, (e: any) => void> = {}
-  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results }) })
+  const fetch = vi.fn().mockResolvedValue(response ?? { ok: true, json: async () => ({ results }) })
   const scope: any = {
     addEventListener: (type: string, fn: (e: any) => void) => (listeners[type] = fn),
     registration: { showNotification: vi.fn(), pushManager: { subscribe: vi.fn() } },
@@ -183,5 +183,37 @@ describe('service worker rowAfterPush matches syncManager', () => {
     for (const [local, server, later] of cases) {
       expect(swRowAfterPush(local, server, later)).toEqual(rowAfterPush(local, server, later))
     }
+  })
+})
+
+describe('service worker push: same rules as the app (26.2b)', () => {
+  it.each([
+    ['a bare 503 page (restart)', 503, '<html></html>', true],
+    ["the app's own error", 500, '{"error":"Internal server error"}', undefined],
+  ])('%s: stays queued, no attempt counted', async (_name, status, body, sent) => {
+    await db.syncQueue.add(queued(1, 'create', { id: 'm-1', litres: 10 }))
+    await backgroundPush([], { ok: false, status, text: async () => body })
+    const [entry] = await db.syncQueue.toArray()
+    expect(entry.attempts).toBe(0)
+    expect(entry.sent).toBe(sent)
+    expect(entry.pushingSince).toBeUndefined()
+  })
+
+  it('edits behind a milking that clashed with another record are dropped', async () => {
+    await db.syncQueue.bulkAdd([
+      queued(1, 'create', { id: 'm-1', litres: 10 }, { sent: true }),
+      queued(2, 'update', { litres: 14 }),
+    ])
+    await backgroundPush([
+      {
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'conflict',
+        serverData: { ...serverRow, id: 'theirs', litres: 8 },
+      },
+    ])
+    expect(await db.syncQueue.count()).toBe(0)
+    expect((await db.syncConflicts.toArray())[0].data.litres).toBe(14)
+    expect((await db.milkRecords.get('theirs')).litres).toBe(8)
   })
 })

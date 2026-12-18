@@ -25,6 +25,8 @@
 //             and the herd list all show from the phone in < 1 s
 //   merge     a second phone records milk: it shows up here; a value typed before a
 //             slow server answer is kept
+//   restart   the server is down (a deploy): the web server answers with a bare 503 page;
+//             the save is kept on the phone and sent once the server is back
 // Last, the server database must hold exactly one milking per tested cow, with the
 // litres typed last. Prints a pass/fail table and exits 1 when a check fails.
 //
@@ -53,7 +55,7 @@ const FIRST_SAVE_MAX_MS = WRITE_TIMEOUT_MS + 2000 // + margin
 const QUICK_SAVE_MAX_MS = 1000
 const QUEUE_EMPTY_MAX_MS = 150_000 // 2-minute hold + two probes + the sync
 const SHOWN_MAX_MS = 1000 // a screen shows the phone's data within this time
-const COWS_NEEDED = 14 // one cow per save across all scenarios, so the end check is exact
+const COWS_NEEDED = 15 // one cow per save across all scenarios, so the end check is exact
 
 const results = []
 function check(name, ok, detail) {
@@ -277,7 +279,7 @@ const indicator = async (page) =>
 /**
  * Fresh browser context, logged in, first sync done, on the milk screen.
  * `link.mode`: pass | hang (held, never answered) | healthOnly (only probes answer)
- * | slow (every answer after link.delayMs; the request does reach the server).
+ * | down (a bare 503 page) | slow (every answer after link.delayMs; the request does reach the server).
  */
 async function session(browser, base) {
   const context = await browser.newContext({ viewport: { width: 420, height: 860 } })
@@ -289,6 +291,10 @@ async function session(browser, base) {
     const health = route.request().url().includes('/api/sync/health')
     if (link.mode === 'slow') {
       setTimeout(() => route.continue().catch(() => {}), link.delayMs)
+    } else if (link.mode === 'down') {
+      route
+        .fulfill({ status: 503, contentType: 'text/html', body: '<h1>Service Unavailable</h1>' })
+        .catch(() => {})
     } else if (link.mode === 'hang' || (link.mode === 'healthOnly' && !health)) {
       link.held.push(route)
     } else {
@@ -590,7 +596,26 @@ async function merge({ browser, base, page, link, cards }) {
   expected.push([typed, 72], [theirs, 73], [later, 74])
 }
 
-const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping, open, merge }
+async function restart({ page, link, cards }) {
+  const card = cards.nth(14)
+  const tag = await tagOf(card)
+  link.mode = 'down'
+  const ms = await saveMilk(card, 81).catch(() => null)
+  check(
+    'restart: the save is kept on the phone in < 1 s',
+    ms !== null && ms < QUICK_SAVE_MAX_MS,
+    took(ms)
+  )
+  const queued = await queueLen(page)
+  check('restart: it waits in the queue', queued === 1, `${queued} queued`)
+  link.mode = 'pass'
+  check('restart: sent by itself once the server is back', await drained(page, QUEUE_EMPTY_MAX_MS))
+  const shown = await litresOf(page, tag)
+  check('restart: the litres stay on screen', shown === '81', shown)
+  expected.push([tag, 81])
+}
+
+const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping, open, merge, restart }
 
 async function run() {
   const pick = process.argv.slice(2)

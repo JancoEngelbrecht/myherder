@@ -115,6 +115,8 @@ async function pushWith(db) {
     // Only a push rejected as malformed counts against the entries; 401 (login
     // expired), 429 (rate limit) and 5xx leave them queued untouched
     else if (isBatchFault(resp.status)) failure = `Push failed (${resp.status})`
+    // The server is down (a restart): like no answer
+    else if (resp.status >= 500) noAnswer = await isServerDown(resp)
   } catch {
     // No answer: the server may have applied them. They stay queued, marked sent,
     // so later edits are never folded into them
@@ -158,7 +160,17 @@ async function pushWith(db) {
       rebasePending(store, queued, entry, result.serverData)
     } else if (result.status === 'conflict') {
       // A clashing create leaves its own local row behind — remove it
-      if (entry.action === 'create' && result.serverData?.id !== entry.id) table?.delete(entry.id)
+      let typed = entry.data
+      if (entry.action === 'create' && result.serverData?.id !== entry.id) {
+        table?.delete(entry.id)
+        // Later edits of it can never be saved: drop them, keep their values for the notice
+        // (mirrors dropEditsOfClashed() in syncManager.ts)
+        if (result.serverData?.id) {
+          const edits = laterChanges(queued, entry).filter((e) => e.action === 'update')
+          for (const e of edits) store.delete(e.autoId)
+          typed = Object.assign({}, entry.data, ...edits.map((e) => e.data))
+        }
+      }
       if (result.serverData && table) {
         // Another worker's record answered the clash: my later changes are not for it
         const later = result.serverData.id === entry.id ? laterChanges(queued, entry) : []
@@ -171,13 +183,14 @@ async function pushWith(db) {
         } else table.put(result.serverData)
       }
       store.delete(entry.autoId)
-      rebasePending(store, queued, entry, result.serverData)
-      if (hasConflicts && !alreadyApplied(entry.data, result.serverData)) {
+      // Another record answered: nothing of mine is left to rebase (a put would bring it back)
+      if (result.serverData?.id === entry.id) rebasePending(store, queued, entry, result.serverData)
+      if (hasConflicts && !alreadyApplied(typed, result.serverData)) {
         tx.objectStore('syncConflicts').add({
           entityType: entry.entityType,
           entityId: entry.id,
           action: entry.action,
-          data: entry.data,
+          data: typed,
           serverData: result.serverData || null,
           error: result.error || null,
           code: result.code || null,
@@ -210,6 +223,16 @@ function inOrderBatch(entries) {
     batch.push(entry)
   }
   return batch
+}
+
+/** Mirrors isServerDown() in syncManager.ts: a 5xx without the app's own JSON `error`. */
+async function isServerDown(resp) {
+  try {
+    const data = JSON.parse(await resp.text())
+    return [502, 503, 504].includes(resp.status) && !data?.error
+  } catch {
+    return true
+  }
 }
 
 function isBatchFault(status) {
