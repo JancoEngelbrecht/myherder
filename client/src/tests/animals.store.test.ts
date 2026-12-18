@@ -4,6 +4,7 @@ import { useAnimalsStore, computeLifePhase, computeIsReadyToBreed } from '../sto
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
+import { useAuthStore } from '../stores/auth'
 import { destroyListeners, pendingCount, connection } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -1208,5 +1209,50 @@ describe('animalsStore.fetchOne — saved data first', () => {
 
     expect((await reading).name).toBe('Saved')
     expect((await db.animals.get('a1'))?.name).toBe('Saved')
+  })
+})
+
+// A worker without can_manage_animals: the server refuses the herd, sync delivers it
+describe('animalsStore — a worker who may not ask the server for animals', () => {
+  const COW = { id: 'c1', tag_number: '001', name: 'One', sex: 'female', status: 'active' }
+  const loginAs = (role: string, permissions: string[]) => {
+    useAuthStore().user = { id: 'u1', username: 'w', role, permissions } as any
+  }
+
+  it('the herd and one animal come from the phone, without a request', async () => {
+    loginAs('worker', ['can_record_milk'])
+    await db.animals.put(COW as any)
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-12-01T00:00:00.000Z' })
+
+    const store = useAnimalsStore()
+    await store.fetchAll()
+
+    expect(store.animals.map((a) => a.id)).toEqual(['c1'])
+    expect(store.fullHerd).toBe(true)
+    expect(store.partialHerd).toBe(false)
+    expect(store.error).toBeNull()
+    expect(await store.fetchOne('c1')).toMatchObject({ tag_number: '001' })
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it('before the first sync finished it says animals may be missing, not "no permission"', async () => {
+    loginAs('worker', ['can_record_milk'])
+    const store = useAnimalsStore()
+    await store.fetchAll()
+
+    expect(store.partialHerd).toBe(true)
+    expect(store.error).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['worker', ['can_manage_animals']],
+    ['admin', []],
+  ])('%s with access still asks the server', async (role, permissions) => {
+    loginAs(role, permissions)
+    api.get.mockResolvedValue({ data: [COW] })
+    await useAnimalsStore().fetchAll()
+    expect(api.get).toHaveBeenCalledTimes(1)
   })
 })

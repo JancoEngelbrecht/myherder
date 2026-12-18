@@ -28,6 +28,8 @@ export interface LocalFirstOptions<T> {
   isLatest?: () => boolean
   /** Ask the server even when not online (the farmer tapped Retry). */
   force?: boolean
+  /** False when the server would refuse this user: never asked, the phone's data is the answer. */
+  allowed?: boolean
   /** Not online and nothing usable on the phone: ask the server anyway (it may answer). */
   tryServerWithoutLocal?: boolean
 }
@@ -35,7 +37,7 @@ export interface LocalFirstOptions<T> {
 export interface ReadOutcome {
   /** What the screen got: the server's answer, the phone's data, or nothing. */
   source: 'server' | 'cache' | 'none'
-  /** The server was not asked (not online). */
+  /** The server was not asked (not online, or not allowed). */
   skipped: boolean
   /** The remote call's error (never set for a dropped, stale answer). */
   error: unknown
@@ -64,7 +66,7 @@ export function sameFarmDb(): () => boolean {
 }
 
 export async function readLocalFirst<T>(options: LocalFirstOptions<T>): Promise<ReadOutcome> {
-  const { local, remote, apply, force, tryServerWithoutLocal } = options
+  const { local, remote, apply, force, tryServerWithoutLocal, allowed = true } = options
   const sameDb = sameFarmDb()
   const current = () => sameDb() && (options.isLatest?.() ?? true)
 
@@ -83,7 +85,7 @@ export async function readLocalFirst<T>(options: LocalFirstOptions<T>): Promise<
   if (!current()) return STALE
 
   const online = connection.value === 'online'
-  if (!online && !force && (usedLocal || !tryServerWithoutLocal)) {
+  if (!allowed || (!online && !force && (usedLocal || !tryServerWithoutLocal))) {
     return {
       source: usedLocal ? 'cache' : 'none',
       skipped: true,
