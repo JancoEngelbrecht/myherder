@@ -120,6 +120,7 @@ export async function writeThroughCreateBatch<T>(options: {
   request: WriteRequest<T>
 }): Promise<{ result: T | null; queued: boolean; maybeOnServer: boolean }> {
   const { entityType, creates, request } = options
+  const farmDb = db.name
   let maybeOnServer = false
   // Fresh client ids never have queued changes, but stay consistent with writeThrough
   const pending =
@@ -132,6 +133,7 @@ export async function writeThroughCreateBatch<T>(options: {
       return { result: await requestWithin(request), queued: false, maybeOnServer: false }
     } catch (err) {
       queueOnNoAnswer(err)
+      if (db.name !== farmDb) throw err // see writeThrough
       maybeOnServer = onlineAtStart
     }
   }
@@ -170,6 +172,7 @@ export async function writeThroughBatch<T>(options: {
   request: WriteRequest<T>
 }): Promise<{ result: T | null; queued: boolean }> {
   const { entityType, changes, request } = options
+  const farmDb = db.name
   const pending =
     connection.value === 'online'
       ? await Promise.all(changes.map((c) => hasPending(entityType, c.id)))
@@ -180,6 +183,7 @@ export async function writeThroughBatch<T>(options: {
       return { result: await requestWithin(request), queued: false }
     } catch (err) {
       queueOnNoAnswer(err)
+      if (db.name !== farmDb) throw err // see writeThrough
       sent = true
     }
   }

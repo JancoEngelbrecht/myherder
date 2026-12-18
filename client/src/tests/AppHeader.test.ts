@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import { useAuthStore } from '../stores/auth'
+import { isLeavingFarm } from '../services/beforeLeaveFarm'
 
 const mockRouter = { push: vi.fn(), back: vi.fn() }
 
@@ -226,5 +227,28 @@ describe('AppHeader — farm switcher', () => {
     expect(options).toHaveLength(2)
     expect(options[0].text()).toContain('Cattle Farm')
     expect(options[1].text()).toContain('Sheep Farm')
+  })
+
+  it('switching farm: the screen stays covered until the dashboard is open', async () => {
+    const wrapper = mountWithFarms(
+      [
+        { id: 'farm-1', name: 'Farm A', code: 'FA' },
+        { id: 'farm-2', name: 'Farm B', code: 'FB' },
+      ],
+      { id: 'u1', farm_id: 'farm-1', username: 'admin', role: 'admin' }
+    )
+    const switchFarm = vi.fn(async () => {})
+    useAuthStore().switchFarm = switchFarm
+    const covered: boolean[] = []
+    mockRouter.push.mockImplementationOnce(async () => covered.push(isLeavingFarm.value))
+
+    await wrapper.find('.farm-switcher').trigger('click')
+    await wrapper.findAll('.farm-option')[1].trigger('click')
+    await flushPromises()
+
+    expect(switchFarm).toHaveBeenCalledWith('farm-2', { force: false })
+    expect(mockRouter.push).toHaveBeenCalledWith('/')
+    expect(covered).toEqual([true])
+    expect(isLeavingFarm.value).toBe(false)
   })
 })

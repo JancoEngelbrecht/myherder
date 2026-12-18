@@ -82,6 +82,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { leaveFarm } from '../../services/beforeLeaveFarm'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { getInitials } from '../../utils/initials'
@@ -162,10 +163,13 @@ async function handleSwitchFarm(farmId, { force = false } = {}) {
   }
   switching.value = true
   try {
-    await authStore.switchFarm(farmId, { force })
-    closeFarmDropdown()
-    // Navigate to dashboard to reload all farm-scoped data
-    router.push('/')
+    // Covered until the old farm's screen is gone
+    await leaveFarm(async () => {
+      await authStore.switchFarm(farmId, { force })
+      closeFarmDropdown()
+      // Navigate to dashboard to reload all farm-scoped data
+      await router.push('/')
+    })
   } catch (err) {
     if (err.message === 'PENDING_SYNC') {
       pendingSyncCount.value = err.pendingCount

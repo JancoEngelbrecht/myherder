@@ -84,6 +84,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Records found deleted on the server (404 on an edit) → the new id the typed value
   // continues under: saving again makes a new milking (the server never re-creates an id)
   const renewedIds = new Map<string, string>()
+  // Records with litres typed here that the server refused so far
+  const typedLitres = new Set<string>()
+  // Renewed records nobody typed litres for (only a sample number): not a milking until then
+  const needsLitres = new Set<string>()
 
   // What the phone did per cow and session (key: cow|session|date), so a server read that
   // was out meanwhile can tell what is newer than its answer
@@ -665,6 +669,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       console.warn('[milk] a save typed in another farm was dropped', recordId)
       return
     }
+    // Never bring a deleted milking back with its old litres just for a sample number
+    if (p.litresDirty) needsLitres.delete(recordId)
+    else if (needsLitres.has(recordId)) return
     const isUpdate = savedIds.has(recordId)
     const litresFields = {
       litres: Math.round(Number(p.litres) * 100) / 100,
@@ -710,6 +717,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       // Another farm was opened while the request ran: the server has it, its row is not for here
       if (db.name !== p.farmDb) return
       savedIds.add(recordId)
+      typedLitres.delete(recordId)
       unsaved.delete(keyOf(cowId, session, date))
       // Queued update without a cached copy: only what is known for sure. createData
       // would invent session_time/captured_at (= now) for a milking done earlier.
@@ -747,24 +755,46 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       }
       // Deleted on another phone: the typed litres are stored nowhere, so they stay and
       // continue as a new milking (retype or correct them to save)
-      if (isUpdate && err.response?.status === 404) await _renewDeleted(cowId, recordId)
+      // (only when the app itself says so: a bare 404 page says nothing about the record)
+      if (p.litresDirty) typedLitres.add(recordId)
+      if (isUpdate && err.response?.status === 404 && err.response.data?.error) {
+        await _renewDeleted(cowId, recordId)
+      }
       // The refused value exists only on screen: later loads keep it until saved, retyped or
       // cleared. Not an edit of someone else's record (403): the next load shows that record.
       const hopeless = isUpdate && err.response?.status === 403
       const shownId = renewedIds.get(recordId) ?? recordId
-      if (!hopeless && isCurrent() && records[cowId]?.id === shownId)
+      if (!hopeless && isCurrent() && records[cowId]?.id === shownId && !needsLitres.has(shownId))
         unsaved.add(keyOf(cowId, session, date))
       error.value = extractApiError(err)
     }
   }
 
-  /** The server no longer has this record: the card's value goes on under a new id. */
+  /**
+   * The server no longer has this record: litres typed for it go on under a new id. With only
+   * a sample number typed, the old litres go and the number stays as a draft.
+   */
   async function _renewDeleted(cowId: string, deletedId: string) {
     const id = uuidv4()
     renewedIds.set(deletedId, id)
     savedIds.delete(deletedId)
-    if (records[cowId]?.id === deletedId) records[cowId] = { ...records[cowId], id }
-    if (pendingData[cowId]?.recordId === deletedId) pendingData[cowId].recordId = id
+    const waiting = pendingData[cowId]?.recordId === deletedId ? pendingData[cowId] : null
+    if (waiting) waiting.recordId = id
+    const keepLitres = typedLitres.delete(deletedId) || !!waiting?.litresDirty
+    if (keepLitres) typedLitres.add(id)
+    else needsLitres.add(id)
+    const card = records[cowId]
+    if (card?.id === deletedId) {
+      records[cowId] = keepLitres
+        ? { ...card, id }
+        : {
+            id,
+            animal_id: cowId,
+            session: card.session,
+            recording_date: card.recording_date,
+            sample_number: card.sample_number ?? null,
+          }
+    }
     await dropLocalRows([deletedId])
   }
 
@@ -855,19 +885,21 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       async () => {
         // Never reached the server or the queue (only a draft, or its create failed).
         // After a 409 the create never existed either: the other worker's record stays.
-        if (!savedIds.has(rec.id)) {
+        // A save of her that ran before this may have moved to a new id (404)
+        const id = renewedIds.get(rec.id) ?? rec.id
+        if (!savedIds.has(id)) {
           if (untouched()) syncStatus[cowId] = 'removed'
           if (isCurrent()) clearClash(cowId)
           return
         }
         try {
-          await _delete(rec.id)
+          await _delete(id)
           if (untouched()) syncStatus[cowId] = 'removed'
           if (isCurrent()) clearClash(cowId)
         } catch (err) {
           removedAt.delete(rec.id)
           if (untouched()) {
-            records[cowId] = rec
+            records[cowId] = { ...rec, id }
             syncStatus[cowId] = 'error'
           }
           error.value = extractApiError(err)

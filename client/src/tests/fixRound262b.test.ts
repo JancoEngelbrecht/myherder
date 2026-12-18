@@ -204,6 +204,75 @@ describe('a correction of a milking deleted on another phone (404)', () => {
   })
 })
 
+describe('a milking deleted on another phone never comes back by itself', () => {
+  const hangingPut = () => {
+    let refuse!: (e: unknown) => void
+    api.put.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)))
+    return () => refuse(refusal(404))
+  }
+  const type = async (fields: object) => {
+    store.autoSave('c1', fields, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+  }
+  beforeEach(() => {
+    api.post.mockImplementation(async (_url: string, body: any) => ({ data: body }))
+  })
+
+  it('a box cleared behind two saves ends with no milking', async () => {
+    await openWith(row('c1', 10))
+    const refuse = hangingPut()
+    await type({ litres: 12 })
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    await type({ litres: 13 })
+    const removed = store.removeRecord('c1')
+    api.delete.mockResolvedValue({ data: {} })
+    refuse()
+    await removed
+    expect(store.getStatus('c1')).toBe('removed')
+    const created = api.post.mock.calls.map((c) => c[1].id)
+    expect(api.delete.mock.calls.map((c) => c[0])).toEqual(
+      created.map((id) => `/milk-records/${id}`)
+    )
+    expect(await db.milkRecords.count()).toBe(0)
+  })
+
+  it('sample numbers alone, one waiting behind the other, save nothing', async () => {
+    await openWith(row('c1', 10))
+    const refuse = hangingPut()
+    await type({ sampleNumber: '1' })
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    await type({ sampleNumber: '14' })
+    refuse()
+    await vi.waitFor(() => expect(store.getRecord('c1')?.litres).toBeUndefined())
+    await type({ sampleNumber: '15' })
+    expect(store.getRecord('c1')?.sample_number).toBe('15')
+    expect(api.post).not.toHaveBeenCalled()
+
+    await type({ litres: 9 })
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(api.post.mock.calls[0][1]).toMatchObject({ litres: 9, sample_number: '15' })
+  })
+
+  it('typed litres that were refused stay typed when a sample number follows', async () => {
+    await openWith(row('c1', 10))
+    api.put.mockRejectedValue(refusal(404))
+    await type({ litres: 12 })
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+    await type({ sampleNumber: '14' })
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(api.post.mock.calls[0][1]).toMatchObject({ litres: 12, sample_number: '14' })
+  })
+
+  it('a bare 404 page says nothing about the record: it stays on the phone', async () => {
+    await openWith(row('c1', 10))
+    api.put.mockRejectedValue(refusal(404, HTML))
+    await type({ litres: 12 })
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+    expect(await db.milkRecords.get('rec-c1')).toBeDefined()
+    expect(store.getRecord('c1')).toMatchObject({ id: 'rec-c1', litres: 12 })
+  })
+})
+
 describe('an edit that can never be saved', () => {
   it.each([403])('%s: the next load shows the server again, without the mark', async (s) => {
     await openWith(row('c1', 10))

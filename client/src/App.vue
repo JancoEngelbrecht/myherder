@@ -66,7 +66,7 @@ import BottomNav from './components/organisms/BottomNav.vue'
 import ToastMessage from './components/molecules/ToastMessage.vue'
 import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
 import UpdateBanner from './components/molecules/UpdateBanner.vue'
-import { isLeavingFarm } from './services/beforeLeaveFarm'
+import { isLeavingFarm, leaveFarm } from './services/beforeLeaveFarm'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
 import { followLoggedInUser } from './composables/usePushNotifications'
@@ -94,8 +94,11 @@ watch(
 )
 
 async function handleExitFarm() {
-  await authStore.exitFarm()
-  router.push('/super/farms')
+  // Covered until the old farm's screen is gone
+  await leaveFarm(async () => {
+    await authStore.exitFarm()
+    await router.push('/super/farms')
+  })
 }
 
 // Start sync engine only after hydration completes and user is authenticated
