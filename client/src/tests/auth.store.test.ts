@@ -5,6 +5,7 @@ import _api from '../services/api'
 import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
 import { releasePhone } from '../services/pushRelease'
+import { isLeavingFarm, saveBeforeLeavingFarm } from '../services/beforeLeaveFarm'
 import { connection, getPending, pushChanges } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -469,5 +470,31 @@ describe('useAuthStore', () => {
       connection.value = 'online'
       vi.mocked(getPending).mockResolvedValue([])
     })
+  })
+})
+
+describe('leaving a farm saves what was just typed first, under the login it was typed with', () => {
+  const save = vi.fn()
+  beforeEach(() => {
+    vi.mocked(getPending).mockResolvedValue([])
+    localStorage.setItem('auth_token', 'farm-token')
+    save.mockReset()
+    save.mockImplementation(async () => {
+      tokenAtSave = localStorage.getItem('auth_token')
+    })
+    tokenAtSave = null
+    saveBeforeLeavingFarm('test', save)
+  })
+  afterEach(() => saveBeforeLeavingFarm('test', async () => {}))
+  let tokenAtSave: string | null = null
+
+  it.each(['switchFarm', 'enterFarm', 'exitFarm', 'logout'] as const)('%s', async (action) => {
+    localStorage.setItem('super_admin_token', 'super')
+    const store = useAuthStore()
+    vi.mocked(api.post).mockRejectedValue(new Error('stop here'))
+    await (store[action] as (id: string) => Promise<void>)('farm-2').catch(() => {})
+    expect(save).toHaveBeenCalled()
+    expect(tokenAtSave).toBe('farm-token')
+    expect(isLeavingFarm.value).toBe(false)
   })
 })

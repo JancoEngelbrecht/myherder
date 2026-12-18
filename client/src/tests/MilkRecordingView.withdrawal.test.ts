@@ -76,6 +76,8 @@ const answerWith = (rows: unknown[]) => {
 
 const card = (wrapper: any) => wrapper.findComponent(stubs.MilkEntryCard)
 const flushed = async () => {
+  // The card comes from IndexedDB: on a busy machine that takes longer than the 30 ms below
+  await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true), { timeout: 5000 })
   await new Promise((r) => setTimeout(r, 30))
   await flushPromises()
 }

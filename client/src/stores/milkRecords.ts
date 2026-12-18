@@ -81,6 +81,9 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
   // Client ids whose create got a 409 (the cow already had a record): saves still
   // carrying one were typed against a record that will never exist, so they are dropped
   const replacedIds = new Set<string>()
+  // Records found deleted on the server (404 on an edit) → the new id the typed value
+  // continues under: saving again makes a new milking (the server never re-creates an id)
+  const renewedIds = new Map<string, string>()
 
   // What the phone did per cow and session (key: cow|session|date), so a server read that
   // was out meanwhile can tell what is newer than its answer
@@ -601,8 +604,12 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
 
   // Switching farm or logging out: save what still waits, and let running saves end
   saveBeforeLeavingFarm('milkRecords', async () => {
-    await flushPending()
-    await Promise.all(Object.values(persistChains))
+    // Again while something is left (a value typed while the first saves ran), within reason
+    const left = () => Object.keys(pendingData).length || Object.keys(writing).length
+    for (let round = 0; round < 5 && left(); round++) {
+      await flushPending()
+      await Promise.all(Object.values(persistChains))
+    }
   })
 
   function _persist(cowId: string, pending: PendingSave): Promise<void> {
@@ -635,17 +642,22 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const token = ++nextToken
     writing[key] = (writing[key] ?? 0) + 1
     inFlight.set(key, { token, animalId: cowId, session, date: day(date), record: shows.record })
-    const run = (persistChains[cowId] || Promise.resolve()).then(step).finally(() => {
-      if (--writing[key] === 0) delete writing[key]
-      if (inFlight.get(key)?.token === token) inFlight.delete(key)
-      touched[key] = ++tick
-    })
+    const farmDb = db.name
+    const run = (persistChains[cowId] || Promise.resolve())
+      // Never save or delete this farm's milking under another farm's login
+      .then(() => (db.name === farmDb ? step() : undefined))
+      .finally(() => {
+        if (--writing[key] === 0) delete writing[key]
+        if (inFlight.get(key)?.token === token) inFlight.delete(key)
+        touched[key] = ++tick
+      })
     persistChains[cowId] = run.catch(() => {})
     return run
   }
 
   async function _write(cowId: string, p: PendingSave, shown: Record<string, any> | null) {
-    const { recordId, session, date } = p
+    const { session, date } = p
+    const recordId = renewedIds.get(p.recordId) ?? p.recordId
     if (replacedIds.has(recordId)) return
     // Leaving a farm saves everything first; whatever still slipped through must not be
     // sent or queued under the other farm
@@ -695,6 +707,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
             ? (await api.put(`/milk-records/${recordId}`, payload, config)).data
             : (await api.post('/milk-records', createData, config)).data,
       })
+      // Another farm was opened while the request ran: the server has it, its row is not for here
+      if (db.name !== p.farmDb) return
       savedIds.add(recordId)
       unsaved.delete(keyOf(cowId, session, date))
       // Queued update without a cached copy: only what is known for sure. createData
@@ -731,14 +745,27 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         }
         return
       }
+      // Deleted on another phone: the typed litres are stored nowhere, so they stay and
+      // continue as a new milking (retype or correct them to save)
+      if (isUpdate && err.response?.status === 404) await _renewDeleted(cowId, recordId)
       // The refused value exists only on screen: later loads keep it until saved, retyped or
-      // cleared. Not an edit that can never be saved (403: someone else's record, 404: deleted
-      // elsewhere): the next load shows what the server has. A refused NEW milking is kept.
-      const hopeless = isUpdate && [403, 404].includes(err.response?.status)
-      if (!hopeless && isCurrent() && records[cowId]?.id === recordId)
+      // cleared. Not an edit of someone else's record (403): the next load shows that record.
+      const hopeless = isUpdate && err.response?.status === 403
+      const shownId = renewedIds.get(recordId) ?? recordId
+      if (!hopeless && isCurrent() && records[cowId]?.id === shownId)
         unsaved.add(keyOf(cowId, session, date))
       error.value = extractApiError(err)
     }
+  }
+
+  /** The server no longer has this record: the card's value goes on under a new id. */
+  async function _renewDeleted(cowId: string, deletedId: string) {
+    const id = uuidv4()
+    renewedIds.set(deletedId, id)
+    savedIds.delete(deletedId)
+    if (records[cowId]?.id === deletedId) records[cowId] = { ...records[cowId], id }
+    if (pendingData[cowId]?.recordId === deletedId) pendingData[cowId].recordId = id
+    await dropLocalRows([deletedId])
   }
 
   /**
@@ -766,7 +793,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       records[cowId] = { ...records[cowId], id: existingId }
     }
     try {
-      const { data } = await api.get(`/milk-records/${existingId}`)
+      const { data } = await api.get(`/milk-records/${existingId}`, { timeout: READ_TIMEOUT_MS })
       await cacheServerRows('milkRecords', [data]).catch((e) =>
         console.warn('[milk] offline cache failed', e)
       )

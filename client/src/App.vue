@@ -2,6 +2,11 @@
   <!-- New app version waiting — shown regardless of login -->
   <UpdateBanner />
 
+  <!-- Leaving a farm: nothing can be typed until the other login and database are open -->
+  <div v-if="isLeavingFarm" class="leaving-farm" role="status" :aria-label="t('common.loading')">
+    <div class="spinner" />
+  </div>
+
   <template v-if="authStore.hydrated">
     <!-- Offline mode banner -->
     <div
@@ -61,6 +66,7 @@ import BottomNav from './components/organisms/BottomNav.vue'
 import ToastMessage from './components/molecules/ToastMessage.vue'
 import AnnouncementBanner from './components/molecules/AnnouncementBanner.vue'
 import UpdateBanner from './components/molecules/UpdateBanner.vue'
+import { isLeavingFarm } from './services/beforeLeaveFarm'
 import { init as initSync, destroyListeners as destroySync } from './services/syncManager'
 import { dbRecovered, clearRecoveredFlag } from './db/indexedDB'
 import { followLoggedInUser } from './composables/usePushNotifications'
@@ -77,6 +83,15 @@ const showBottomNav = computed(() => {
   if (authStore.isSuperAdmin && !authStore.user?.farm_id) return false
   return true
 })
+
+// A focused box would keep taking keys under the cover
+watch(
+  isLeavingFarm,
+  (leaving) => {
+    if (leaving) (document.activeElement as HTMLElement | null)?.blur?.()
+  },
+  { flush: 'sync' }
+)
 
 async function handleExitFarm() {
   await authStore.exitFarm()
@@ -127,6 +142,16 @@ onUnmounted(() => {
 </script>
 
 <style>
+.leaving-farm {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay);
+}
+
 .app-banner {
   position: fixed;
   top: var(--header-height);

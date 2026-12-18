@@ -5,7 +5,7 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMilkRecordsStore } from '../stores/milkRecords'
-import { savePendingInput } from '../services/beforeLeaveFarm'
+import { isLeavingFarm, leaveFarm } from '../services/beforeLeaveFarm'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db, { initDb } from '../db/indexedDB'
@@ -108,7 +108,8 @@ describe('litres typed just before leaving a farm', () => {
     await openWith()
     api.post.mockImplementation(async (_url: string, body: any) => ({ data: body }))
     store.autoSave('c1', { litres: 12 }, ctx)
-    await savePendingInput()
+    await leaveFarm(async () => expect(isLeavingFarm.value).toBe(true))
+    expect(isLeavingFarm.value).toBe(false)
     expect(api.post).toHaveBeenCalledTimes(1)
     expect((await db.milkRecords.toArray()).map((r: any) => r.litres)).toEqual([12])
   })
@@ -118,14 +119,93 @@ describe('litres typed just before leaving a farm', () => {
     store.autoSave('c1', { litres: 12 }, ctx)
     await initDb('other-farm')
     await vi.advanceTimersByTimeAsync(1600)
-    await savePendingInput()
     expect(api.post).not.toHaveBeenCalled()
     expect(await db.syncQueue.count()).toBe(0)
   })
 })
 
+describe('litres typed while a farm is being left', () => {
+  it('a value typed while the first saves run is saved too, before the step', async () => {
+    await openWith()
+    api.post.mockImplementationOnce(async (_url: string, body: any) => {
+      store.autoSave('c2', { litres: 13 }, ctx)
+      return { data: body }
+    })
+    api.post.mockImplementation(async (_url: string, body: any) => ({ data: body }))
+    store.autoSave('c1', { litres: 12 }, ctx)
+    await leaveFarm(async () => expect(api.post).toHaveBeenCalledTimes(2))
+    expect(await db.milkRecords.count()).toBe(2)
+  })
+
+  it('a save that times out after the switch is not queued in the other farm', async () => {
+    await openWith()
+    api.post.mockImplementation(() => new Promise(() => {}))
+    store.autoSave('c1', { litres: 12 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    await initDb('other-farm')
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(await db.milkRecords.count()).toBe(0)
+  })
+
+  it('a box cleared behind a hanging save deletes nothing in the other farm', async () => {
+    await openWith(row('c1', 10))
+    api.put.mockImplementation(() => new Promise(() => {}))
+    store.autoSave('c1', { litres: 12 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    const removed = store.removeRecord('c1')
+    await initDb('other-farm')
+    await vi.advanceTimersByTimeAsync(9000)
+    await removed
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+})
+
+describe('a correction of a milking deleted on another phone (404)', () => {
+  it('stays on the card through a sync, and typing again saves a new milking', async () => {
+    await openWith(row('c1', 10))
+    api.put.mockRejectedValue(refusal(404))
+    store.autoSave('c1', { litres: 12 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('error'))
+    await vi.waitFor(async () => expect(await db.milkRecords.get('rec-c1')).toBeUndefined())
+
+    await store.refreshFromPhone()
+    api.get.mockResolvedValue({ data: [] })
+    await store.fetchSession(DATE, 'morning')
+    expect(store.getRecord('c1')?.litres).toBe(12)
+    expect(store.getStatus('c1')).toBe('error')
+
+    api.post.mockImplementation(async (_url: string, body: any) => ({ data: body }))
+    store.autoSave('c1', { litres: 12.5 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('saved'))
+    expect(api.post.mock.calls[0][1]).toMatchObject({ animal_id: 'c1', litres: 12.5 })
+    expect(api.post.mock.calls[0][1].id).not.toBe('rec-c1')
+  })
+
+  it('a newer value typed while the 404 was on its way is saved as that new milking', async () => {
+    await openWith(row('c1', 10))
+    let refuse!: (e: unknown) => void
+    api.put.mockImplementation(() => new Promise((_, reject) => (refuse = reject)))
+    api.post.mockImplementation(async (_url: string, body: any) => ({ data: body }))
+    store.autoSave('c1', { litres: 12 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600)
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    store.autoSave('c1', { litres: 13 }, ctx)
+    await vi.advanceTimersByTimeAsync(1600) // its save waits behind the first
+    refuse(refusal(404))
+    await vi.waitFor(() => expect(store.getStatus('c1')).toBe('saved'))
+    expect(api.post.mock.calls[0][1].litres).toBe(13)
+    expect(api.post.mock.calls[0][1].id).not.toBe('rec-c1')
+  })
+})
+
 describe('an edit that can never be saved', () => {
-  it.each([403, 404])('%s: the next load shows the server again, without the mark', async (s) => {
+  it.each([403])('%s: the next load shows the server again, without the mark', async (s) => {
     await openWith(row('c1', 10))
     api.put.mockRejectedValue(refusal(s))
     store.autoSave('c1', { litres: 12 }, ctx)

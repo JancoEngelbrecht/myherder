@@ -14,7 +14,7 @@ import {
 } from '../services/syncManager'
 import { useFeatureFlagsStore } from './featureFlags'
 import { releasePhone } from '../services/pushRelease'
-import { savePendingInput } from '../services/beforeLeaveFarm'
+import { leaveFarm } from '../services/beforeLeaveFarm'
 
 // Remember-me tokens are renewed on app open once older than this. Renewal is
 // age-based because these tokens last ~90 days, so the near-expiry rule alone
@@ -351,8 +351,6 @@ export const useAuthStore = defineStore('auth', () => {
    * Issues a new JWT scoped to the target farm and re-initializes all stores.
    */
   async function switchFarm(farmId: string, { force = false } = {}) {
-    // Values typed a moment ago belong to this farm: save them before counting the queue
-    await savePendingInput()
     // Flush pending sync queue before switching farms
     const allPending = await getPending()
     const recoverable = allPending.filter((e: any) => e.attempts < 5)
@@ -374,7 +372,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     const { data } = await api.post(`/auth/switch-farm/${farmId}`)
-    await savePendingInput() // typed while the switch was being asked
     await setSession(data)
     localStorage.setItem('last_farm_id', farmId)
     // Offline login checks the farm code against this: keep it the current farm's
@@ -384,7 +381,6 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function enterFarm(farmId: string, { force = false } = {}) {
-    await savePendingInput()
     // Flush pending sync queue before entering farm context
     const allPending = await getPending()
     const recoverable = allPending.filter((e: any) => e.attempts < 5)
@@ -420,7 +416,6 @@ export const useAuthStore = defineStore('auth', () => {
   async function exitFarm() {
     const superToken = localStorage.getItem('super_admin_token')
     if (!superToken) return
-    await savePendingInput() // under this farm's login, not the super admin's
 
     localStorage.removeItem('super_admin_token')
     localStorage.removeItem('active_farm_name')
@@ -472,8 +467,6 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
-    // Typed a moment ago: the save delay would end after the login and database are gone
-    await savePendingInput()
     // Last chance to save offline changes while the token is still valid.
     // closeDb() keeps the farm DB if anything is still queued. Not on a weak or no
     // signal: logging out must not wait on the link (the queue stays on the phone).
@@ -505,6 +498,7 @@ export const useAuthStore = defineStore('auth', () => {
     await closeDb()
   }
 
+  // Leaving a farm first saves what was just typed, under the login it was typed with
   return {
     token,
     user,
@@ -522,14 +516,16 @@ export const useAuthStore = defineStore('auth', () => {
     hydrate,
     login,
     loginPin,
-    logout,
+    logout: () => leaveFarm(logout),
     setSession,
     setup2fa,
     confirm2fa,
     verify2fa,
-    enterFarm,
-    exitFarm,
+    enterFarm: (farmId: string, options?: { force?: boolean }) =>
+      leaveFarm(() => enterFarm(farmId, options)),
+    exitFarm: () => leaveFarm(exitFarm),
     fetchMyFarms,
-    switchFarm,
+    switchFarm: (farmId: string, options?: { force?: boolean }) =>
+      leaveFarm(() => switchFarm(farmId, options)),
   }
 })

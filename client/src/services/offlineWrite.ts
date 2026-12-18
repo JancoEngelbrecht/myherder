@@ -14,6 +14,7 @@
 //     quietly by the sync). Such a change is queued as `sent`: later edits of the
 //     record are queued after it, never folded in or dropped (see enqueue).
 //   • Any other API error (validation, permission, 409) is thrown to the caller.
+import db from '../db/indexedDB'
 import {
   WRITE_TIMEOUT_MS,
   connection,
@@ -83,12 +84,15 @@ export async function writeThrough<T>(
   options: WriteThroughOptions<T>
 ): Promise<{ result: T | null; queued: boolean }> {
   const { entityType, action, id, data, baseUpdatedAt, request } = options
+  const farmDb = db.name
   let sent = false
   if (connection.value === 'online' && !(await hasPending(entityType, id))) {
     try {
       return { result: await requestWithin(request), queued: false }
     } catch (err) {
       queueOnNoAnswer(err)
+      // Another farm was opened meanwhile: never queue this farm's change there
+      if (db.name !== farmDb) throw err
       sent = true
     }
   }
