@@ -54,6 +54,7 @@ import {
   cacheServerRows,
   offlineWindowFrom,
   animalsVersion,
+  milkVersion,
   requestFullPull,
   rowAfterPush,
 } from '../services/syncManager'
@@ -526,6 +527,54 @@ describe('syncManager — pushChanges', () => {
         server_only: 'x',
         updated_at: '2026-12-18T06:00:00.000Z',
       })
+    })
+
+    it("a clash that returns another worker's record stores that record as it is (I5)", async () => {
+      await db.milkRecords.put({ id: 'm-1', animal_id: 'c1', litres: 13 })
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 }, { sent: true })
+      await enqueue('milkRecords', 'update', 'm-1', { litres: 13 }, { baseUpdatedAt: 'old' })
+      api.post.mockImplementation(async (_url, body) => ({
+        data: {
+          results: body.changes.map((c) =>
+            c.action === 'create'
+              ? {
+                  id: c.id,
+                  entityType: c.entityType,
+                  status: 'conflict',
+                  serverData: serverRow({ id: 'm-other', litres: 10 }),
+                }
+              : { id: c.id, entityType: c.entityType, status: 'error', code: 'NOT_FOUND' }
+          ),
+        },
+      }))
+
+      await pushChanges()
+
+      expect(await db.milkRecords.get('m-other')).toMatchObject({
+        litres: 10,
+        updated_at: '2026-12-18T06:00:00.000Z',
+      })
+      expect(await db.milkRecords.get('m-1')).toBeUndefined()
+    })
+
+    it("a delete queued for my own record does not stop the other worker's record being stored (I5)", async () => {
+      await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', litres: 12 }, { sent: true })
+      await enqueue('milkRecords', 'delete', 'm-1', { id: 'm-1' })
+      api.post.mockImplementation(async (_url, body) => ({
+        data: {
+          results: body.changes.map((c) => ({
+            id: c.id,
+            entityType: c.entityType,
+            ...(c.action === 'create'
+              ? { status: 'conflict', serverData: serverRow({ id: 'm-other', litres: 10 }) }
+              : { status: 'applied' }),
+          })),
+        },
+      }))
+
+      await pushChanges()
+
+      expect(await db.milkRecords.get('m-other')).toMatchObject({ litres: 10 })
     })
 
     it('with nothing queued behind it the server row is stored as before', async () => {
@@ -1871,6 +1920,81 @@ describe('syncManager — animalsVersion', () => {
     await pullChanges(true)
     expect(animalsVersion.value).toBe(before + 1)
     expect(await db.animals.get('gone')).toBeUndefined()
+  })
+})
+
+// Phase 26.2: the milk screen re-reads the phone after a sync that touched milk records
+describe('syncManager — milkVersion', () => {
+  const OLD = '2026-01-01T00:00:00.000Z'
+  const SYNCED = '2026-06-01T12:00:00.000Z'
+
+  beforeEach(async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: OLD })
+  })
+
+  it('goes up once after a push that applied a milk change', async () => {
+    await enqueue('milkRecords', 'create', 'm-1', { id: 'm-1', animal_id: 'c1', litres: 10 })
+    api.post.mockResolvedValue({
+      data: {
+        results: [
+          {
+            id: 'm-1',
+            entityType: 'milkRecords',
+            status: 'applied',
+            serverData: { id: 'm-1', litres: 10, updated_at: SYNCED },
+          },
+        ],
+      },
+    })
+    api.get.mockResolvedValue({ data: { syncedAt: SYNCED } })
+    const before = milkVersion.value
+
+    await sync()
+
+    expect(milkVersion.value).toBe(before + 1)
+  })
+
+  it('goes up after a pull that brought milk rows', async () => {
+    const before = milkVersion.value
+    api.get.mockResolvedValue({
+      data: { milkRecords: [{ id: 'm1', recording_date: '2026-06-01' }], syncedAt: SYNCED },
+    })
+    await pullChanges()
+    expect(milkVersion.value).toBe(before + 1)
+  })
+
+  it('goes up after a pull that deleted a milk record', async () => {
+    const before = milkVersion.value
+    api.get.mockResolvedValue({
+      data: { deleted: [{ entityType: 'milkRecords', id: 'm1' }], syncedAt: SYNCED },
+    })
+    await pullChanges()
+    expect(milkVersion.value).toBe(before + 1)
+  })
+
+  it('goes up after a push that applied a treatment (its withdrawal flags cows)', async () => {
+    await enqueue('treatments', 'create', 't-1', { id: 't-1', animal_id: 'c1' })
+    api.post.mockResolvedValue({
+      data: { results: [{ id: 't-1', entityType: 'treatments', status: 'applied' }] },
+    })
+    api.get.mockResolvedValue({ data: { syncedAt: SYNCED } })
+    const before = milkVersion.value
+
+    await sync()
+
+    expect(milkVersion.value).toBe(before + 1)
+  })
+
+  it('stays put after an idle sync and after a push of something else', async () => {
+    const before = milkVersion.value
+    api.get.mockResolvedValue({ data: { milkRecords: [], animals: [], syncedAt: SYNCED } })
+    await sync()
+    await enqueue('animals', 'update', 'a1', { name: 'x' })
+    api.post.mockResolvedValue({
+      data: { results: [{ id: 'a1', entityType: 'animals', status: 'applied' }] },
+    })
+    await sync()
+    expect(milkVersion.value).toBe(before)
   })
 })
 

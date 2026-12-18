@@ -160,7 +160,8 @@ async function pushWith(db) {
       // A clashing create leaves its own local row behind — remove it
       if (entry.action === 'create' && result.serverData?.id !== entry.id) table?.delete(entry.id)
       if (result.serverData && table) {
-        const later = laterChanges(queued, entry)
+        // Another worker's record answered the clash: my later changes are not for it
+        const later = result.serverData.id === entry.id ? laterChanges(queued, entry) : []
         if (later.some((e) => e.action === 'delete')) {
           // A later delete is queued: the row stays gone
         } else if (later.length) {

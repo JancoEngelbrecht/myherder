@@ -113,6 +113,44 @@ describe('service worker push: later queued changes of the record', () => {
     expect(await db.milkRecords.get('m-1')).toMatchObject({ litres: 12, server_only: 'x' })
   })
 
+  it("a clash that returns another worker's record stores that record as it is", async () => {
+    await db.milkRecords.put({ id: 'm-1', animal_id: 'c1', litres: 13 })
+    await db.syncQueue.bulkAdd([
+      queued(1, 'create', { id: 'm-1', litres: 12 }, { sent: true }),
+      queued(2, 'update', { litres: 13 }, { baseUpdatedAt: 'old' }),
+    ])
+
+    await backgroundPush([
+      {
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'conflict',
+        serverData: { ...serverRow, id: 'm-other' },
+      },
+    ])
+
+    expect(await db.milkRecords.get('m-other')).toMatchObject({ litres: 10 })
+    expect(await db.milkRecords.get('m-1')).toBeUndefined()
+  })
+
+  it("a delete queued for my own record does not stop the other worker's record being stored", async () => {
+    await db.syncQueue.bulkAdd([
+      queued(1, 'create', { id: 'm-1', litres: 12 }, { sent: true }),
+      queued(2, 'delete', { id: 'm-1' }),
+    ])
+
+    await backgroundPush([
+      {
+        id: 'm-1',
+        entityType: 'milkRecords',
+        status: 'conflict',
+        serverData: { ...serverRow, id: 'm-other' },
+      },
+    ])
+
+    expect(await db.milkRecords.get('m-other')).toMatchObject({ litres: 10 })
+  })
+
   it('with nothing queued behind it the server row is merged as before', async () => {
     await db.milkRecords.put({ id: 'm-1', display: 'kept' })
     await db.syncQueue.add(queued(1, 'create', { id: 'm-1', litres: 10 }))

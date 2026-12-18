@@ -50,6 +50,13 @@ const lastSyncTime = ref(null)
 // Goes up after a pull that changed animals, so screens holding the herd reload it
 // (a pull runs every 30 s; most change nothing, and those must not cause reloads)
 const animalsVersion = ref(0)
+// Same for what the milk screen shows (milk records and treatments, whose withdrawals flag
+// cows): goes up after a sync that pushed or pulled some, so the screen shows what the phone
+// holds now (the surviving record of a clash, a withdrawal the server set)
+const milkVersion = ref(0)
+/** A push stored a milk record or treatment answer; the sync raises milkVersion once when it ends. */
+let milkPushed = false
+const MILK_SCREEN_TABLES = new Set(['milkRecords', 'treatments'])
 const failedItems = ref([])
 /** Offline changes the server kept its own version for (someone else edited the record). */
 const conflicts = ref([])
@@ -371,7 +378,9 @@ async function laterChanges(entry) {
  * queued, the phone's newer values stay on top of it; a queued delete keeps the row gone.
  */
 async function storeAnswerRow(table, entry, serverData, replace: boolean) {
-  const later = await laterChanges(entry)
+  // A clash that answers with another record (the same cow and session recorded elsewhere):
+  // the later changes belong to my own record, not to that one
+  const later = serverData.id === entry.id ? await laterChanges(entry) : []
   if (later.some((e) => e.action === 'delete')) return
   if (!later.length) {
     if (replace) await table.put(serverData)
@@ -383,6 +392,7 @@ async function storeAnswerRow(table, entry, serverData, replace: boolean) {
 
 async function applyResult(entry, result) {
   const table = db.table(tableFor(entry.entityType))
+  if (MILK_SCREEN_TABLES.has(table.name) && result.status !== 'error') milkPushed = true
   // One transaction with the queue: a change queued at this moment is seen, never missed
   await db.transaction('rw', table, db.syncQueue, db.syncConflicts, async () => {
     if (result.status === 'applied') {
@@ -640,11 +650,14 @@ async function putChunk(tableName: string, rows: any[], onlyNewer = false) {
   })
 }
 
-/** The server row is not newer than the one kept on the phone (compared by updated_at). */
+/**
+ * The phone's row is newer than the server's (compared by updated_at). The same version
+ * is not newer: the answer may carry joined fields (a detail's parent names) the phone lacks.
+ */
 function isNotNewer(serverRow, localRow): boolean {
   const have = Date.parse(localRow?.updated_at)
   const sent = Date.parse(serverRow?.updated_at)
-  return !Number.isNaN(have) && !Number.isNaN(sent) && have >= sent
+  return !Number.isNaN(have) && !Number.isNaN(sent) && have > sent
 }
 
 /**
@@ -757,10 +770,21 @@ async function reconcileTable(
  * paged one): rows the server no longer has are removed, the rest cached. Rows
  * with unsent changes, or saved at/after `snapshotAt`, are left alone.
  * Used by screens that load a whole table over REST (the herd).
+ * `skip`: ids the phone changed since the request started. The server listed them, so
+ * they are not removed, but their rows are not written (the phone's copy is newer).
+ * `onlyNewer`: a row saved on the phone while this writes is not overwritten.
  */
-async function replaceFromServer(tableName: string, rows: any[], snapshotAt: string) {
+async function replaceFromServer(
+  tableName: string,
+  rows: any[],
+  snapshotAt: string,
+  options: { skip?: Set<string>; onlyNewer?: boolean } = {}
+) {
   await reconcileTable(tableName, rows, snapshotAt)
-  await cacheServerRows(tableName, rows)
+  const { skip, onlyNewer } = options
+  await cacheServerRows(tableName, skip ? rows.filter((r) => !skip.has(r.id)) : rows, {
+    onlyNewer,
+  })
 }
 
 /** syncMeta key: the next pull must be a full one (see requestFullPull). */
@@ -810,6 +834,7 @@ async function pullChanges(fullPull = false) {
     await db.syncMeta.put({ key: 'pullWindows', value: nextWindows })
 
     let animalsChanged = false
+    let milkChanged = false
     for (const tableName of PULL_TABLES) {
       const records = data[tableName]
       // Entities the user may not read are omitted entirely — leave those tables alone
@@ -827,6 +852,9 @@ async function pullChanges(fullPull = false) {
       }
       await inChunks(records, (chunk) => putChunk(tableName, chunk))
       if (tableName === 'animals' && (records.length > 0 || removed > 0)) animalsChanged = true
+      if (MILK_SCREEN_TABLES.has(tableName) && (records.length > 0 || removed > 0)) {
+        milkChanged = true
+      }
     }
 
     // Deletions made elsewhere since the last pull, per table and in chunks
@@ -843,6 +871,7 @@ async function pullChanges(fullPull = false) {
       if (!localTables.has(tableName)) continue
       await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
       if (tableName === 'animals') animalsChanged = true
+      if (MILK_SCREEN_TABLES.has(tableName)) milkChanged = true
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()
@@ -855,6 +884,7 @@ async function pullChanges(fullPull = false) {
     }
     lastSyncTime.value = syncedAt
     if (animalsChanged) animalsVersion.value++
+    if (milkChanged) milkVersion.value++
   } catch (err) {
     if (isOfflineError(err)) noteUnreachable()
     throw err
@@ -887,6 +917,10 @@ async function sync() {
     }
   } finally {
     isSyncing.value = false
+    if (milkPushed) {
+      milkPushed = false
+      milkVersion.value++
+    }
     await refreshPendingCount()
   }
 }
@@ -1153,6 +1187,7 @@ export {
   isSyncing,
   lastSyncTime,
   animalsVersion,
+  milkVersion,
   failedItems,
   conflicts,
   waitingItems,

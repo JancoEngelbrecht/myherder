@@ -135,8 +135,10 @@ function onInput() {
   // The phone's matches show at once; the server's replace them after the debounce
   searching.value = connection.value === 'online'
   showDropdown.value = true
+  // Only the newest input may show its matches (a slower read of an older term lands late)
+  const gen = ++searchGeneration
   searchIndexedDB(query.value, props.sexFilter, props.includeDead).then((rows) => {
-    if (!results.value.length && query.value.length >= 2) results.value = rows
+    if (gen === searchGeneration) results.value = rows
   })
   debounceTimer = setTimeout(search, 300)
 }
@@ -156,8 +158,9 @@ function onBlur() {
 }
 
 async function search() {
-  const gen = ++searchGeneration
   const term = query.value
+  if (term.length < 2) return
+  const gen = ++searchGeneration
   searching.value = true
   showDropdown.value = true
   const params: Record<string, unknown> = { search: term }
@@ -192,7 +195,15 @@ async function searchIndexedDB(term, sexFilter, includeDead): Promise<any[]> {
   }
 }
 
+/** Nothing typed is waiting any more: no search for it may start or show. */
+function dropSearch() {
+  clearTimeout(debounceTimer)
+  searchGeneration++
+  searching.value = false
+}
+
 function select(animal) {
+  dropSearch()
   loadGeneration++
   selectedAnimal.value = animal
   query.value = ''
@@ -201,6 +212,7 @@ function select(animal) {
 }
 
 function clear() {
+  dropSearch()
   loadGeneration++
   selectedAnimal.value = null
   query.value = ''

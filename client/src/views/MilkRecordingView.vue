@@ -139,7 +139,8 @@ import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
 import { deriveSession } from '../utils/milkSession'
 import { formatDate } from '../utils/format'
-import { isOnline, animalsVersion } from '../services/syncManager'
+import { isOnline, animalsVersion, milkVersion, queuedChanges } from '../services/syncManager'
+import { watchQueued } from '../services/offlineRead'
 import db from '../db/indexedDB'
 
 const { t } = useI18n()
@@ -234,10 +235,17 @@ const notInMilkMatches = computed(() => {
 
 // ── Withdrawal helpers ────────────────────────────────────────────────────────
 
-// The cards show before the server's withdrawal list answers (a slow link). Until it does,
-// the milk withdrawals kept on this phone count too, so a cow on withdrawal never looks
-// clean and her milk is never saved as fit for the tank.
-const localWithdrawal = ref<Record<string, any>>({})
+// The cards show before the server's withdrawal list answers (a slow link), and a cow on
+// withdrawal never looks clean (her milk would go to the tank as fit):
+//  - until the newest load has a good answer, the milk withdrawals kept on this phone count
+//    next to the last good server list;
+//  - after a good answer the server's list rules (a treatment deleted elsewhere clears), plus
+//    the phone's treatments with a change still queued: the server has not seen those yet;
+//  - a request that fails or gets no answer counts as "not answered", it never replaces the
+//    last good list; and only the newest load's answer is used.
+const serverWithdrawal = ref<any[] | null>(null)
+const phoneWithdrawal = ref<any[]>([])
+const queuedTreatments = ref<Set<string>>(new Set())
 const localWithdrawalRead = ref(false)
 const withdrawalAnswered = ref(false)
 // The cards stay hidden until one of the two is known
@@ -246,7 +254,8 @@ const withdrawalReady = computed(() => withdrawalAnswered.value || localWithdraw
 const endsAfter = (a: any, b: any) =>
   !b?.withdrawal_end_milk || new Date(a.withdrawal_end_milk) > new Date(b.withdrawal_end_milk)
 
-async function readLocalWithdrawal() {
+/** The phone's active milk withdrawals (every treatment) and which have changes still queued. */
+async function readLocalWithdrawal(queuedAtStart?: Awaited<ReturnType<typeof watchQueued>>) {
   try {
     const now = Date.now()
     const rows = await db.treatments
@@ -257,9 +266,10 @@ async function readLocalWithdrawal() {
           new Date(t.withdrawal_end_milk).getTime() > now
       )
       .toArray()
-    const latest: Record<string, any> = {}
-    for (const t of rows) if (endsAfter(t, latest[t.animal_id])) latest[t.animal_id] = t
-    localWithdrawal.value = latest
+    // Queued at the start or by now: one pushed while the request was out is still unseen by its answer
+    const queued = queuedAtStart ? await queuedAtStart() : await queuedChanges('treatments')
+    phoneWithdrawal.value = rows
+    queuedTreatments.value = queued.ids
     localWithdrawalRead.value = true
   } catch (e) {
     // Unreadable: the cards wait for the server's list instead
@@ -270,13 +280,12 @@ async function readLocalWithdrawal() {
 // O(1) lookup: indexed by animal_id (backend returns animal_id, not cow_id)
 const withdrawalMap = computed(() => {
   const map = {}
-  for (const w of treatmentsStore.withdrawalCows) {
+  for (const w of serverWithdrawal.value ?? []) {
     map[w.animal_id] = w
   }
-  if (!withdrawalAnswered.value) {
-    for (const [animalId, w] of Object.entries(localWithdrawal.value)) {
-      if (endsAfter(w, map[animalId])) map[animalId] = w
-    }
+  for (const t of phoneWithdrawal.value) {
+    if (withdrawalAnswered.value && !queuedTreatments.value.has(t.id)) continue
+    if (endsAfter(t, map[t.animal_id])) map[t.animal_id] = t
   }
   return map
 })
@@ -373,17 +382,35 @@ function onDateChange(value: string) {
 
 let withdrawalLoad = 0
 
-/** `force`: the farmer tapped Retry, so the server is asked even on a weak signal. */
-async function loadRecords(opts: { force?: boolean } = {}) {
-  // Refresh withdrawal status on every session/date change so stale data doesn't linger.
-  // It is not waited for: the phone's own withdrawals cover the cards until it answers.
+/**
+ * Refresh the withdrawal list on every session/date change (and after a sync) so stale
+ * data doesn't linger. The server's answer is not waited for: the phone's own withdrawals
+ * cover the cards until it comes.
+ */
+async function loadWithdrawals() {
   const load = ++withdrawalLoad
   withdrawalAnswered.value = false
-  treatmentsStore.fetchWithdrawal().finally(() => {
-    if (load === withdrawalLoad) withdrawalAnswered.value = true
+  let queuedAtStart: Awaited<ReturnType<typeof watchQueued>> | undefined
+  try {
+    queuedAtStart = await watchQueued('treatments')
+  } catch (e) {
+    console.warn('[milk] could not read the treatment queue', e)
+  }
+  void treatmentsStore.fetchWithdrawal().then(async (data) => {
+    // The store keeps the phone's list when the request fails: that is no answer
+    if (load !== withdrawalLoad || treatmentsStore.error) return
+    await readLocalWithdrawal(queuedAtStart)
+    if (load !== withdrawalLoad) return
+    serverWithdrawal.value = data
+    withdrawalAnswered.value = true
   })
+  await readLocalWithdrawal(queuedAtStart)
+}
+
+/** `force`: the farmer tapped Retry, so the server is asked even on a weak signal. */
+async function loadRecords(opts: { force?: boolean } = {}) {
   await Promise.all([
-    readLocalWithdrawal(),
+    loadWithdrawals(),
     milkStore.fetchSession(selectedDate.value, selectedSession.value, opts),
   ])
 }
@@ -407,6 +434,14 @@ watch(isOnline, (online) => {
 // A sync changed the herd (e.g. an animal deleted or merged elsewhere): reload the
 // cow list so no one records milk on an animal that is gone. Entries are untouched.
 watch(animalsVersion, () => animalsStore.fetchAll())
+
+// A sync pushed or pulled milk records or treatments: the session shows what the phone holds
+// now (never touching a value being typed), and the withdrawals are read again, since a
+// treatment pushed meanwhile is no longer "queued" but may be missing from an older answer
+watch(milkVersion, () => {
+  void milkStore.refreshFromPhone()
+  void loadWithdrawals()
+})
 </script>
 
 <style scoped>

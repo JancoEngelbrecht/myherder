@@ -21,6 +21,7 @@ vi.mock('../services/syncManager', async () => {
     connection,
     isOnline: computed(() => connection.value === 'online'),
     animalsVersion: ref(0),
+    milkVersion: ref(0),
     pendingCount: ref(0),
     isSyncing: ref(false),
     lastSyncTime: ref(null),

@@ -25,6 +25,9 @@ const BREEDING_AGE_PHASES = ['heifer', 'cow', 'ewe']
 const SNAPSHOT_MARGIN_MS = 5 * 60_000
 // syncMeta key: when a full herd load was last saved on this phone
 const HERD_SAVED_KEY = 'herdSavedAt'
+// The whole herd is a big answer: it keeps the 15 s limit it always had (a page or a
+// single animal gets the shorter READ_TIMEOUT_MS)
+const FULL_HERD_TIMEOUT_MS = 15_000
 
 /**
  * Compute whether an animal is ready to breed.
@@ -192,10 +195,10 @@ export const useAnimalsStore = defineStore('animals', () => {
       if (isFull) {
         // The whole herd replaces the phone's copy: animals deleted or merged elsewhere
         // must not stay in the offline list. Best-effort: a caching failure must not hide
-        // the herd the server sent. Animals changed here since are left out of it.
+        // the herd the server sent. Animals changed here since are listed but not written.
         const { protectedIds, removedIds } = sinceStart()
-        const toStore = rows.filter((r) => !protectedIds.has(r.id) && !removedIds.has(r.id))
-        await replaceFromServer('animals', toStore, snapshotAt)
+        const skip = new Set([...protectedIds, ...removedIds])
+        await replaceFromServer('animals', rows, snapshotAt, { skip, onlyNewer: true })
           // The whole herd is on the phone now (offline it can be trusted as complete)
           .then(() => db.syncMeta.put({ key: HERD_SAVED_KEY, value: new Date().toISOString() }))
           .catch((e) => console.warn('[animals] offline cache failed', e))
@@ -222,36 +225,37 @@ export const useAnimalsStore = defineStore('animals', () => {
       show({ rows: [...extra, ...merged], total: count + extra.length, skipped: [] }, false, false)
     }
 
-    const outcome = await readLocalFirst<HerdRead>({
-      isLatest,
-      tryServerWithoutLocal: true,
-      local: async () => {
-        state.phone = await readPhoneHerd(params)
-        return state.phone.usable ? state.phone.read : null
-      },
-      remote: async (config) => {
-        queuedNow = await watchQueued('animals')
-        snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
-        const response = await api.get('/animals', isFull ? config : { params, ...config })
-        return {
-          rows: response.data,
-          total: isFull
-            ? response.data.length
-            : parseInt(response.headers['x-total-count'], 10) || 0,
-          skipped: [],
-        }
-      },
-      apply: async (read, { fromCache }) => {
-        if (!fromCache) {
-          await applyServer(read)
-          return
-        }
-        show(read, isFull, false)
-        loading.value = false
-        shown()
-      },
-    })
     try {
+      const outcome = await readLocalFirst<HerdRead>({
+        isLatest,
+        timeout: isFull ? FULL_HERD_TIMEOUT_MS : undefined,
+        tryServerWithoutLocal: true,
+        local: async () => {
+          state.phone = await readPhoneHerd(params)
+          return state.phone.usable ? state.phone.read : null
+        },
+        remote: async (config) => {
+          queuedNow = await watchQueued('animals')
+          snapshotAt = new Date(Date.now() - SNAPSHOT_MARGIN_MS).toISOString()
+          const response = await api.get('/animals', isFull ? config : { params, ...config })
+          return {
+            rows: response.data,
+            total: isFull
+              ? response.data.length
+              : parseInt(response.headers['x-total-count'], 10) || 0,
+            skipped: [],
+          }
+        },
+        apply: async (read, { fromCache }) => {
+          if (!fromCache) {
+            await applyServer(read)
+            return
+          }
+          show(read, isFull, false)
+          loading.value = false
+          shown()
+        },
+      })
       if (outcome.stale || !isLatest()) return
       if (outcome.source === 'server') return
       if (outcome.error && !outcome.noAnswer) {
@@ -380,6 +384,8 @@ export const useAnimalsStore = defineStore('animals', () => {
         request: (config) => api.delete(`/animals/${id}`, config),
       })
       await db.animals.delete(id)
+      // Marked again now it is done: a herd read that started meanwhile has an older answer
+      touchRemoved(id)
     } catch (err) {
       removedAt.delete(id)
       if (backup) animals.value.unshift(backup)

@@ -1,4 +1,4 @@
-import { ref, reactive } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
@@ -94,6 +94,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     { token: number; animalId: string; session: string; date: string; record: any | null }
   >()
   let nextToken = 0
+  // Record ids this phone deleted (value of tick): an older server answer may still list them
+  const removedAt = new Map<string, number>()
   const keyOf = (animalId: string, session: string, date: string) =>
     `${animalId}|${session}|${day(date)}`
 
@@ -180,6 +182,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       !!pendingData[animalId] ||
       !!debounceTimers[animalId] ||
       !!writing[key] ||
+      // A save the server refused: the typed value exists only here until saved, retyped or cleared
+      (syncStatus[animalId] === 'error' && !!records[animalId]) ||
       (touched[key] ?? 0) > startTick ||
       recordIds.some((id) => queued.has(id))
     )
@@ -198,17 +202,115 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     }
   }
 
+  interface MergeOptions {
+    session: string
+    date: string
+    /** `tick` when the rows were read: anything the phone did after it is newer than them. */
+    startTick: number
+    queued: { ids: Set<string>; deleted: Set<string> }
+    /** The server's list of the session: rows it lacks are gone elsewhere, and rows are cached. */
+    fromServer: boolean
+    /** The session's rows are older than the history kept on this phone (never cached). */
+    tooOld?: boolean
+  }
+
+  /**
+   * Rows (the server's answer, or the phone's own rows re-read after a sync) meet what the
+   * screen shows: typed, saved, removed or queued values stay; everything else becomes the
+   * rows'. Rows the phone only holds are never removed by a re-read of the phone.
+   */
+  async function mergeRows(rows: any[], opts: MergeOptions) {
+    const { session, date, startTick, queued, fromServer } = opts
+    const shown: Record<string, any> = {}
+    for (const [animalId, row] of Object.entries(records)) shown[animalId] = { ...row }
+    const plan = planSessionMerge({
+      shown,
+      server: rows,
+      isDraft: (animalId) => isDraft(animalId, session, date),
+      isDeleted: (id) => queued.deleted.has(id) || (removedAt.get(id) ?? 0) > startTick,
+      isProtected: (animalId, ids) =>
+        isNewerHere(animalId, ids, startTick, queued.ids, session, date),
+    })
+    const toCache = [...plan.take]
+    for (const row of plan.take) {
+      records[row.animal_id] = row
+      savedIds.add(row.id)
+    }
+    for (const { animalId, row, sample } of plan.attach) {
+      // The cow already has a record on the server: the typed sample becomes an update of it
+      savedIds.add(row.id)
+      records[animalId] = row
+      toCache.push(row)
+      if (sample && sample !== (row.sample_number ?? null)) {
+        autoSave(animalId, { sampleNumber: sample }, { session, date })
+      }
+    }
+    if (!fromServer) return
+    const gone: string[] = []
+    for (const animalId of plan.remove) {
+      gone.push(records[animalId].id)
+      savedIds.delete(records[animalId].id)
+      delete records[animalId]
+      delete syncStatus[animalId]
+    }
+    // Awaited so it cannot land after (and overwrite) a later save, and only rows the
+    // screen took: a row saved here meanwhile keeps its newer copy. Best-effort, a
+    // caching failure must not look like being offline. A session older than the kept
+    // history is not cached: the next pull would prune it, and pulls never refresh it.
+    if (!opts.tooOld) {
+      await cacheServerRows('milkRecords', toCache, { onlyNewer: true }).catch((e) =>
+        console.warn('[milk] offline cache failed', e)
+      )
+    }
+    if (gone.length) await dropLocalRows(gone)
+  }
+
+  /**
+   * After a sync pushed or pulled milk records: show what the phone holds now for the
+   * session on screen (the server's decisions: the surviving record of a clash, a discard
+   * flag). Same rules as a server answer, so a value being typed, saved or queued stays.
+   */
+  async function refreshFromPhone() {
+    if (!shownKey || !currentDate.value || !currentSession.value) return
+    const seq = fetchSeq
+    const sameDb = sameFarmDb()
+    const date = currentDate.value
+    const session = currentSession.value
+    const key = shownKey
+    try {
+      const startTick = tick
+      const queuedNow = await watchQueued('milkRecords')
+      const rows = await readLocalSession(date, session)
+      const queued = await queuedNow()
+      if (seq !== fetchSeq || !sameDb() || key !== shownKey) return
+      await mergeRows(rows, { session, date, startTick, queued, fromServer: false })
+    } catch (e) {
+      console.warn('[milk] could not refresh from the phone', e)
+    }
+  }
+
+  /** Another farm's login on this app (no page reload): nothing of the old session may stay. */
+  function forgetSession() {
+    Object.keys(records).forEach((k) => delete records[k])
+    Object.keys(syncStatus).forEach((k) => delete syncStatus[k])
+    inFlight.clear()
+    removedAt.clear()
+    Object.keys(touched).forEach((k) => delete touched[k])
+  }
+
   /**
    * Show the session from the phone at once, then let the server's answer update it.
    * `force`: ask the server even when the connection is weak (the farmer tapped Retry).
-   * Reloading the session already on screen keeps its records, drafts and statuses.
+   * Reloading the session already on screen keeps its records, drafts and statuses, and
+   * merges the phone's rows into them.
    */
   async function fetchSession(date: string, session: string, opts: { force?: boolean } = {}) {
     const seq = ++fetchSeq
     const isLatest = () => seq === fetchSeq
     const sameDb = sameFarmDb()
-    const key = `${date}|${session}`
+    const key = `${db.name}|${date}|${session}`
     const same = shownKey === key
+    const otherFarm = !!shownKey && !shownKey.startsWith(`${db.name}|`)
 
     let flushed: Promise<void> = Promise.resolve()
     if (!same) {
@@ -224,78 +326,46 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       flushed = flushPending()
       currentSession.value = session
       currentDate.value = date
-      Object.keys(records).forEach((k) => delete records[k])
-      Object.keys(syncStatus).forEach((k) => delete syncStatus[k])
+      if (otherFarm) forgetSession()
+      else {
+        Object.keys(records).forEach((k) => delete records[k])
+        Object.keys(syncStatus).forEach((k) => delete syncStatus[k])
+      }
       shownKey = null
     }
     const settled = Promise.allSettled([flushed, ...Object.values(persistChains)])
 
     // Older than the history kept on this phone: other cows' records may exist on the
     // server, so until it answers the session is read-only (entries would duplicate)
-    const keptFrom = await offlineWindowFrom('milkRecords')
+    let keptFrom: string | null = null
+    try {
+      keptFrom = await offlineWindowFrom('milkRecords')
+    } catch (e) {
+      // Unreadable: treat the session as inside the kept history; the server read still runs
+      console.warn('[milk] could not read the kept history window', e)
+    }
     if (!isLatest()) return
     const tooOld = !!keptFrom && date < keptFrom
     if (same && tooOld) loading.value = true
 
     let startTick = 0
     let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+    let phoneStart = 0
+    let phoneQueued: Awaited<ReturnType<typeof watchQueued>> | null = null
     let localShown = false
-
-    // The server's rows meet what the phone shows: typed, saved, removed or queued
-    // values stay; everything else becomes the server's
-    async function mergeServerRows(rows: any[]) {
-      const queued = await queuedNow!()
-      if (!isLatest() || !sameDb()) return
-      const shown: Record<string, any> = {}
-      for (const [animalId, row] of Object.entries(records)) shown[animalId] = { ...row }
-      const plan = planSessionMerge({
-        shown,
-        server: rows,
-        isDraft: (animalId) => isDraft(animalId, session, date),
-        isProtected: (animalId, ids) =>
-          isNewerHere(animalId, ids, startTick, queued.ids, session, date),
-      })
-      const toCache = [...plan.take]
-      for (const row of plan.take) {
-        records[row.animal_id] = row
-        savedIds.add(row.id)
-      }
-      for (const { animalId, row, sample } of plan.attach) {
-        // The cow already has a record on the server: the typed sample becomes an update of it
-        savedIds.add(row.id)
-        records[animalId] = row
-        toCache.push(row)
-        if (sample && sample !== (row.sample_number ?? null)) {
-          autoSave(animalId, { sampleNumber: sample }, { session, date })
-        }
-      }
-      const gone: string[] = []
-      for (const animalId of plan.remove) {
-        gone.push(records[animalId].id)
-        savedIds.delete(records[animalId].id)
-        delete records[animalId]
-        delete syncStatus[animalId]
-      }
-      shownKey = key
-      // Awaited so it cannot land after (and overwrite) a later save, and only rows the
-      // screen took: a row saved here meanwhile keeps its newer copy. Best-effort, a
-      // caching failure must not look like being offline. A session older than the kept
-      // history is not cached: the next pull would prune it, and pulls never refresh it.
-      if (!tooOld) {
-        await cacheServerRows('milkRecords', toCache, { onlyNewer: true }).catch((e) =>
-          console.warn('[milk] offline cache failed', e)
-        )
-      }
-      if (gone.length) await dropLocalRows(gone)
-    }
+    let stopNote = () => {}
 
     try {
       const outcome = await readLocalFirst<any[]>({
         isLatest,
         force: opts.force,
         // A phone that never finished a pull has no trustworthy milk data: it waits for the server
-        local: async () =>
-          same || tooOld || !(await pulledOnce()) ? null : readLocalSession(date, session),
+        local: async () => {
+          if (tooOld || !(await pulledOnce())) return null
+          phoneStart = tick
+          phoneQueued = await watchQueued('milkRecords')
+          return readLocalSession(date, session)
+        },
         remote: async (config) => {
           await settled
           startTick = tick
@@ -304,13 +374,39 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
           return data
         },
         apply: async (rows, { fromCache }) => {
-          if (!fromCache) return mergeServerRows(rows)
-          showRows(rows)
+          if (!fromCache) {
+            const queued = await queuedNow!()
+            if (!isLatest() || !sameDb()) return
+            await mergeRows(rows, { session, date, startTick, queued, fromServer: true, tooOld })
+            shownKey = key
+            return
+          }
+          if (same) {
+            const queued = await phoneQueued!()
+            if (!isLatest() || !sameDb()) return
+            await mergeRows(rows, {
+              session,
+              date,
+              startTick: phoneStart,
+              queued,
+              fromServer: false,
+            })
+          } else showRows(rows)
           localShown = true
           shownKey = key
           loading.value = false
+          // The phone is on screen: say so the moment the connection is not online, without
+          // waiting for the server read (which waits for saves that may be hanging)
+          stopNote = watch(
+            connection,
+            (state) => {
+              if (state !== 'online' && isLatest() && !tooOld) offlineLocal.value = true
+            },
+            { immediate: true }
+          )
         },
       })
+      stopNote()
       if (outcome.stale || !isLatest()) return
       if (outcome.source === 'server') {
         error.value = null
@@ -332,11 +428,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         error.value = refused ? extractApiError(outcome.error) : 'errors.milkOfflineTooOld'
       else error.value = refused ? extractApiError(outcome.error) : null
     } finally {
+      stopNote()
       if (isLatest()) loading.value = false
     }
   }
 
   async function fetchCowHistory(cowId: string) {
+    const sameDb = sameFarmDb()
     const local = () => db.milkRecords.where('animal_id').equals(cowId).toArray()
     // Not online: the phone's rows at once, no request
     if (connection.value !== 'online') return local()
@@ -345,6 +443,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         params: { animal_id: cowId },
         timeout: READ_TIMEOUT_MS,
       })
+      // Another farm's login by now: this answer belongs to no screen here
+      if (!sameDb()) return []
       // Only rows the phone keeps — older ones would be pruned by the next pull
       const keptFrom = await offlineWindowFrom('milkRecords')
       const keep = keptFrom ? data.filter((r: any) => (r.recording_date || '') >= keptFrom) : data
@@ -353,6 +453,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       )
       return data
     } catch (err) {
+      if (!sameDb()) return []
       error.value = extractApiError(err)
       return local()
     }
@@ -622,6 +723,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const rec = records[cowId]
     if (!rec) return Promise.resolve()
     touched[keyOf(cowId, rec.session, rec.recording_date)] = ++tick
+    removedAt.set(rec.id, tick)
     if (debounceTimers[cowId]) {
       clearTimeout(debounceTimers[cowId])
       delete debounceTimers[cowId]
@@ -663,6 +765,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
           await _delete(rec.id)
           if (untouched()) syncStatus[cowId] = 'removed'
         } catch (err) {
+          removedAt.delete(rec.id)
           if (untouched()) {
             records[cowId] = rec
             syncStatus[cowId] = 'error'
@@ -715,6 +818,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       if (err?.response?.status !== 404) throw err
     }
     savedIds.delete(id)
+    removedAt.set(id, ++tick)
     await db.milkRecords.delete(id)
   }
 
@@ -738,6 +842,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     currentSession,
     currentDate,
     fetchSession,
+    refreshFromPhone,
     fetchCowHistory,
     autoSave,
     removeRecord,

@@ -13,6 +13,8 @@ export interface SessionMergeInput {
   isProtected: (animalId: string, recordIds: string[]) => boolean
   /** A sample number typed for a cow with no saved record (it needs litres to be saved). */
   isDraft: (animalId: string) => boolean
+  /** A record this phone deleted (queued or since the read started): a draft must not attach to it. */
+  isDeleted?: (recordId: string) => boolean
 }
 
 export interface SessionMergePlan {
@@ -24,7 +26,13 @@ export interface SessionMergePlan {
   remove: string[]
 }
 
-export function planSessionMerge({ shown, server, isProtected, isDraft }: SessionMergeInput) {
+export function planSessionMerge({
+  shown,
+  server,
+  isProtected,
+  isDraft,
+  isDeleted,
+}: SessionMergeInput) {
   const plan: SessionMergePlan = { take: [], attach: [], remove: [] }
   const serverCows = new Set<string>()
   for (const row of server) {
@@ -32,7 +40,9 @@ export function planSessionMerge({ shown, server, isProtected, isDraft }: Sessio
     serverCows.add(animalId)
     const mine = shown[animalId]
     if (mine && isDraft(animalId)) {
-      plan.attach.push({ animalId, row, sample: mine.sample_number ?? null })
+      // The draft keeps its sample number; a record this phone deleted stays gone
+      if (!isDeleted?.(row.id))
+        plan.attach.push({ animalId, row, sample: mine.sample_number ?? null })
       continue
     }
     const ids = [row.id, ...(mine ? [mine.id] : [])]

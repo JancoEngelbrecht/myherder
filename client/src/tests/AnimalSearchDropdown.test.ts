@@ -341,6 +341,40 @@ describe('AnimalSearchDropdown', () => {
       expect(wrapper.findAll('.dropdown-item')).toHaveLength(1)
     })
 
+    it('the phone matches of an older term never show under a newer one', async () => {
+      const two = [
+        ...phone,
+        { id: 'p2', tag_number: 'TAG-002', name: 'Daisy', sex: 'female', status: 'active' },
+      ]
+      let late: (v: unknown) => void = () => {}
+      ;(db.animals.toArray as any)
+        .mockImplementationOnce(() => new Promise((r) => (late = r)))
+        .mockResolvedValue([])
+      api.get.mockImplementation(() => new Promise(() => {}))
+      const wrapper = mount(AnimalSearchDropdown)
+
+      await wrapper.find('input').setValue('TA') // its read is slow
+      await wrapper.find('input').setValue('ZZ') // no match on the phone
+      await flushPromises()
+      late(two) // the slow read of 'TA' ends last
+      await flushPromises()
+
+      expect(wrapper.findAll('.dropdown-item')).toHaveLength(0)
+    })
+
+    it('choosing an animal before the debounce ends does not start a search', async () => {
+      api.get.mockResolvedValue({ data: [] })
+      const wrapper = mount(AnimalSearchDropdown)
+
+      await wrapper.find('input').setValue('TA')
+      await flushPromises()
+      await wrapper.find('.dropdown-item').trigger('mousedown')
+      vi.runAllTimers()
+      await flushPromises()
+
+      expect(api.get).not.toHaveBeenCalled()
+    })
+
     it("the animal of an initial modelValue shows from the phone at once, then the server's copy", async () => {
       ;(db.animals.get as any).mockResolvedValue(phone[0])
       let answer: (v: unknown) => void = () => {}

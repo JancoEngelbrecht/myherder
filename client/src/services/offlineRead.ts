@@ -21,6 +21,8 @@ export interface LocalFirstOptions<T> {
   /** The phone's data, or null/undefined when it has nothing usable (then the server is waited for). */
   local: () => Promise<T | null | undefined>
   remote: (config: { timeout: number }) => Promise<T>
+  /** The request's own limit when the answer is big (default READ_TIMEOUT_MS). */
+  timeout?: number
   apply: (value: T, meta: { fromCache: boolean }) => void | Promise<void>
   /** False once a newer read took over the screen: an older answer is dropped. */
   isLatest?: () => boolean
@@ -93,7 +95,7 @@ export async function readLocalFirst<T>(options: LocalFirstOptions<T>): Promise<
 
   let answer: T
   try {
-    answer = await remote({ timeout: READ_TIMEOUT_MS })
+    answer = await remote({ timeout: options.timeout ?? READ_TIMEOUT_MS })
   } catch (err) {
     if (!current()) return STALE
     const noAnswer = !axios.isCancel(err) && isOfflineError(err)
