@@ -3,7 +3,12 @@ import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { cacheServerRows, connection, replaceFromServer } from '../services/syncManager'
+import {
+  cacheServerRows,
+  connection,
+  queuedChanges,
+  replaceFromServer,
+} from '../services/syncManager'
 import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
@@ -57,6 +62,14 @@ export function computeIsReadyToBreed(
   const heiferMin = breedType?.heifer_min_months ?? 15
   const ageMonths = (Date.now() - new Date(animal.dob).getTime()) / (1000 * 60 * 60 * 24 * 30.44)
   return ageMonths >= heiferMin
+}
+
+/** What a view-only animal screen shows: the animal, or why there is none. */
+export interface AnimalView {
+  animal: any | null
+  state: 'found' | 'notFound' | 'notOnPhone' | 'error'
+  /** A refusal from the server (shown beside the phone's copy when there is one). */
+  error?: string
 }
 
 export const useAnimalsStore = defineStore('animals', () => {
@@ -337,6 +350,125 @@ export const useAnimalsStore = defineStore('animals', () => {
     }
   }
 
+  /** The animal with the names the server's detail answer joins, from the phone (display only). */
+  async function withJoinedNames(row: any) {
+    const parentIds = [row.sire_id, row.dam_id].filter(Boolean)
+    const parents = parentIds.length ? await db.animals.bulkGet(parentIds) : []
+    const byId = new Map(parents.filter(Boolean).map((a: any) => [a.id, a]))
+    const label = (id: string | null) => {
+      const parent = id ? byId.get(id) : null
+      return parent ? parent.name || parent.tag_number : null
+    }
+    const breed = row.breed_type_id ? useBreedTypesStore().getById(row.breed_type_id) : null
+    const species = row.species_id
+      ? useSpeciesStore().all.find((s: any) => s.id === row.species_id)
+      : null
+    return {
+      ...row,
+      sire_name: row.sire_name ?? label(row.sire_id),
+      dam_name: row.dam_name ?? label(row.dam_id),
+      breed_type_name: row.breed_type_name ?? breed?.name ?? null,
+      breed_type_code: row.breed_type_code ?? breed?.code ?? null,
+      species_code: row.species_code ?? species?.code ?? null,
+    }
+  }
+
+  /**
+   * One animal for a screen that only shows her (detail, history, repro): the phone's
+   * copy at once, the server's after. The promise resolves with the first answer; later
+   * ones (the server's copy, or "deleted elsewhere") come through `onLater`. A server 404
+   * means she is gone, unless her creation is still unsent on this phone. `fetchOne`
+   * stays server first: it is the base of an edit.
+   */
+  function fetchForView(id: string, onLater?: (view: AnimalView) => void): Promise<AnimalView> {
+    return new Promise((resolve) => {
+      let first = true
+      const emit = (view: AnimalView) => {
+        if (first) {
+          first = false
+          resolve(view)
+        } else {
+          onLater?.(view)
+        }
+      }
+      loadForView(id, emit).catch((e) => {
+        console.warn('[animals] view load failed', e)
+        emit({ animal: null, state: 'error', error: extractApiError(e) })
+      })
+    })
+  }
+
+  async function loadForView(id: string, emit: (view: AnimalView) => void) {
+    const startTick = tick
+    const phoneRow = async () => {
+      const local = await db.animals.get(id)
+      return local && !local.deleted_at ? local : null
+    }
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+    let shown = false
+    const whole = await phoneHasWholeHerd()
+
+    const outcome = await readLocalFirst<any>({
+      allowed: mayAskForAnimals(),
+      // A phone with the whole herd and no row for her has nothing to wait for without signal
+      tryServerWithoutLocal: !whole,
+      local: async () => {
+        const local = await phoneRow()
+        return local ? withJoinedNames(local) : null
+      },
+      remote: async (config) => {
+        queuedNow = await watchQueued('animals')
+        return (await api.get(`/animals/${id}`, config)).data
+      },
+      apply: async (animal, { fromCache }) => {
+        if (fromCache) {
+          shown = true
+          emit({ animal, state: 'found' })
+          return
+        }
+        const queued = await queuedNow!()
+        if (queued.deleted.has(id) || (removedAt.get(id) ?? 0) > startTick) {
+          emit({ animal: null, state: 'notFound' })
+          return
+        }
+        // Changed on this phone while the request was out: the answer is older than that
+        if (queued.ids.has(id) || (touchedAt.get(id) ?? 0) > startTick) {
+          const mine = await phoneRow()
+          if (mine) {
+            shown = true
+            emit({ animal: await withJoinedNames(mine), state: 'found' })
+            return
+          }
+        }
+        await cacheServerRows('animals', [animal], { onlyNewer: true }).catch((e) =>
+          console.warn('[animals] offline cache failed', e)
+        )
+        shown = true
+        emit({ animal, state: 'found' })
+      },
+    })
+    if (outcome.stale || outcome.source === 'server') return
+
+    const status = (outcome.error as any)?.response?.status
+    if (status === 404) {
+      // Deleted elsewhere, unless the phone still has to send her
+      if (!(await queuedChanges('animals')).ids.has(id)) emit({ animal: null, state: 'notFound' })
+      return
+    }
+    if (outcome.error && !outcome.noAnswer) {
+      // A refusal still shows; the phone's copy stays beside it
+      const mine = shown ? await phoneRow() : null
+      emit({
+        animal: mine ? await withJoinedNames(mine) : null,
+        state: mine ? 'found' : 'error',
+        error: extractApiError(outcome.error),
+      })
+      return
+    }
+    // No answer, nothing on the phone: not there for sure only when the whole herd is
+    if (!shown) emit({ animal: null, state: whole ? 'notFound' : 'notOnPhone' })
+  }
+
   async function create(data: any) {
     const now = new Date().toISOString()
     const payload = { ...JSON.parse(JSON.stringify(data)), id: uuidv4() }
@@ -423,6 +555,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     partialHerd,
     fetchAll,
     fetchOne,
+    fetchForView,
     findTagOwner,
     create,
     update,

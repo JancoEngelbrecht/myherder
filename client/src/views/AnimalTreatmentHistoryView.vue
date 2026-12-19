@@ -32,7 +32,15 @@
           <span class="mono">{{ formatDateTime(animalWithdrawalEnd) }}</span>
         </div>
 
-        <div v-if="animalTreatments.length === 0" class="empty-state">
+        <!-- The phone never finished downloading: an empty list is not "no treatments" -->
+        <p v-if="treatmentsStore.cowNotOnPhone" class="offline-note" role="status">
+          {{ t('common.notOnPhoneYet') }}
+        </p>
+
+        <div
+          v-if="animalTreatments.length === 0 && !treatmentsStore.cowNotOnPhone"
+          class="empty-state"
+        >
           <p class="empty-state-text">{{ t('cowDetail.noTreatments') }}</p>
         </div>
 
@@ -89,10 +97,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useAnimalsStore, computeLifePhase, type AnimalView } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useBreedTypesStore } from '../stores/breedTypes'
+import { resolveError } from '../utils/apiError'
 import { formatDate, formatDateTime } from '../utils/format'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
@@ -107,7 +116,8 @@ const breedTypesStore = useBreedTypesStore()
 const animalId = route.params.id as string
 const animal = ref(null)
 const loading = ref(true)
-const error = ref('')
+const viewState = ref<AnimalView['state']>('found')
+const viewError = ref('')
 
 const animalTreatments = computed(() => treatmentsStore.getCowTreatments(animalId))
 
@@ -137,17 +147,33 @@ const animalWithdrawalEnd = computed(() => {
   return new Date(Math.max(...dates.map((d) => d.getTime())))
 })
 
+function applyView(view: AnimalView) {
+  animal.value = view.animal
+  viewState.value = view.state
+  viewError.value = view.error ? resolveError(view.error, t) : ''
+}
+
+// Why there is no animal to show, or a refusal (4xx) of the list; no answer is not an error
+const error = computed(() => {
+  if (viewState.value === 'notFound') return t('errors.notFound')
+  if (viewState.value === 'notOnPhone') return t('common.notOnPhoneYet')
+  if (viewState.value === 'error') return viewError.value || t('common.error')
+  return treatmentsStore.error ? resolveError(treatmentsStore.error, t) : ''
+})
+
+// She and her list load side by side: each shows as soon as the phone (or the server) has it
 async function load() {
   loading.value = true
-  error.value = ''
-  try {
-    animal.value = await animalsStore.fetchOne(animalId)
-    await treatmentsStore.fetchByCow(animalId)
-  } catch {
-    error.value = t('common.error')
-  } finally {
-    loading.value = false
-  }
+  let updated = false
+  const [view] = await Promise.all([
+    animalsStore.fetchForView(animalId, (later) => {
+      updated = true
+      applyView(later)
+    }),
+    treatmentsStore.fetchByCow(animalId),
+  ])
+  if (!updated) applyView(view)
+  loading.value = false
 }
 
 onMounted(load)

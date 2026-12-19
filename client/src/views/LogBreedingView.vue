@@ -266,7 +266,7 @@ import {
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useAnimalsStore } from '../stores/animals'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
-import api from '../services/api'
+import { NotOnPhoneError } from '../utils/phoneRead'
 import { extractApiError, resolveError } from '../utils/apiError'
 
 const { t } = useI18n()
@@ -614,7 +614,8 @@ onMounted(async () => {
     // Load existing event for editing
     loadingEvent.value = true
     try {
-      const { data } = await api.get(`/breeding-events/${route.params.id}`)
+      const data = await breedingStore.fetchOne(String(route.params.id))
+      if (!data) throw new Error('no event')
       form.value.animal_id = data.animal_id
       form.value.event_type = data.event_type
       form.value.event_date = data.event_date ? toLocalDateTimeInput(data.event_date) : nowLocal()
@@ -631,8 +632,9 @@ onMounted(async () => {
       editCowLabel.value = data.tag_number
         ? `${data.tag_number}${data.animal_name ? ` · ${data.animal_name}` : ''}`
         : data.animal_id
-    } catch {
-      submitError.value = t('common.errorLoading')
+    } catch (err) {
+      submitError.value =
+        err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.errorLoading')
     } finally {
       loadingEvent.value = false
     }

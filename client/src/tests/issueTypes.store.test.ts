@@ -36,6 +36,8 @@ vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
+  cacheServerRows: vi.fn().mockResolvedValue(undefined),
+  queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
 }))
 
 // setup.js creates a fresh Pinia before each test
@@ -58,7 +60,7 @@ describe('useIssueTypesStore', () => {
       const store = useIssueTypesStore()
       await store.fetchAll()
 
-      expect(api.get).toHaveBeenCalledWith('/issue-types', { params: {} })
+      expect(api.get).toHaveBeenCalledWith('/issue-types', { params: {}, timeout: 8000 })
       expect(store.issueTypes).toEqual(types)
       expect(store.total).toBe(2)
     })
@@ -69,7 +71,7 @@ describe('useIssueTypesStore', () => {
       const store = useIssueTypesStore()
       await store.fetchAll(true)
 
-      expect(api.get).toHaveBeenCalledWith('/issue-types', { params: { all: '1' } })
+      expect(api.get).toHaveBeenCalledWith('/issue-types', { params: { all: '1' }, timeout: 8000 })
     })
 
     it('passes pagination params when provided', async () => {
@@ -78,7 +80,10 @@ describe('useIssueTypesStore', () => {
       const store = useIssueTypesStore()
       await store.fetchAll(false, { page: 2, limit: 10 })
 
-      expect(api.get).toHaveBeenCalledWith('/issue-types', { params: { page: 2, limit: 10 } })
+      expect(api.get).toHaveBeenCalledWith('/issue-types', {
+        params: { page: 2, limit: 10 },
+        timeout: 8000,
+      })
     })
 
     it('sets loading true during fetch, false after', async () => {

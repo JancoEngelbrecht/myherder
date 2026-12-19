@@ -54,15 +54,23 @@
         <div class="spinner" />
       </div>
 
-      <div v-else-if="error" class="error-state">
-        <p>{{ error }}</p>
+      <div v-else-if="shownError" class="error-state">
+        <p>{{ shownError }}</p>
         <button class="btn-secondary" style="width: auto; margin-top: 8px" @click="load">
           {{ t('common.retry') }}
         </button>
       </div>
 
       <template v-else>
-        <div v-if="healthIssuesStore.allIssues.length === 0" class="empty-state">
+        <!-- The phone never finished downloading: an empty or short list is not "no issues" -->
+        <p v-if="healthIssuesStore.allNotOnPhone" class="offline-note" role="status">
+          {{ t('common.notOnPhoneYet') }}
+        </p>
+
+        <div
+          v-if="healthIssuesStore.allIssues.length === 0 && !healthIssuesStore.allNotOnPhone"
+          class="empty-state"
+        >
           <p class="empty-state-text">{{ t('healthIssues.noIssues') }}</p>
         </div>
 
@@ -163,11 +171,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useHealthIssuesStore } from '../stores/healthIssues'
 import { useIssueTypesStore } from '../stores/issueTypes'
 import { formatDate } from '../utils/format'
+import { resolveError } from '../utils/apiError'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import PaginationBar from '../components/atoms/PaginationBar.vue'
@@ -178,6 +187,10 @@ const healthIssuesStore = useHealthIssuesStore()
 const issueTypesStore = useIssueTypesStore()
 
 const error = ref('')
+// A refusal can come after the phone's issues are already shown
+const shownError = computed(
+  () => error.value || resolveError(healthIssuesStore.allIssuesError, t) || ''
+)
 const searchQuery = ref('')
 const activeFilter = ref('open')
 const page = ref(1)

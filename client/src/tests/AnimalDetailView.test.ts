@@ -208,7 +208,10 @@ describe('AnimalDetailView', () => {
 
     breedTypesStore.types = [MOCK_BREED_TYPE]
 
-    vi.spyOn(animalsStore, 'fetchOne').mockResolvedValue(MOCK_ANIMAL)
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
     vi.spyOn(treatmentsStore, 'fetchByCow').mockResolvedValue([])
     vi.spyOn(healthIssuesStore, 'fetchByAnimal').mockResolvedValue([])
     vi.spyOn(breedingEventsStore, 'fetchForCow').mockResolvedValue([])
@@ -235,13 +238,13 @@ describe('AnimalDetailView', () => {
   })
 
   it('shows loading spinner initially', async () => {
-    animalsStore.fetchOne = vi.fn(() => new Promise(() => {}))
+    animalsStore.fetchForView = vi.fn(() => new Promise(() => {}))
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     expect(wrapper.find('.spinner').exists()).toBe(true)
   })
 
   it('renders animal info after load (tag, name, status badge)', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).toContain('001')
@@ -249,7 +252,7 @@ describe('AnimalDetailView', () => {
   })
 
   it('shows life phase badge when animal has breed type', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     const html = wrapper.html()
@@ -259,21 +262,21 @@ describe('AnimalDetailView', () => {
   })
 
   it('shows sire name when sire is present', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).toContain('Big Bull')
   })
 
   it('shows dam name when dam is present', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).toContain('Mama Cow')
   })
 
   it('shows edit button for canManageAnimals user', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     authStore.user = { id: 'user-1', role: 'admin', permissions: ['can_manage_animals'] }
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
@@ -282,7 +285,7 @@ describe('AnimalDetailView', () => {
   })
 
   it('hides edit button for worker without canManageAnimals', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     authStore.user = { id: 'user-2', role: 'worker', permissions: [] }
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
@@ -293,14 +296,16 @@ describe('AnimalDetailView', () => {
 
   it('male animal does not show withdrawal badge', async () => {
     const maleAnimal = { ...MOCK_ANIMAL, sex: 'male' }
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(maleAnimal)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: maleAnimal, state: 'found' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).not.toContain('withdrawal')
   })
 
-  it('shows error state on fetchOne failure', async () => {
-    animalsStore.fetchOne = vi.fn().mockRejectedValue(new Error('Not found'))
+  it('shows error state when the animal could not be loaded', async () => {
+    animalsStore.fetchForView = vi
+      .fn()
+      .mockResolvedValue({ animal: null, state: 'error', error: 'errors.network' })
     const wrapper = mount(AnimalDetailView, { global: { stubs } })
     await flushPromises()
     // Should not show spinner, should show some error indication
@@ -308,7 +313,7 @@ describe('AnimalDetailView', () => {
   })
 
   it('hides treatment section when worker lacks can_log_treatments', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     authStore.user = {
       id: 'user-2',
       role: 'worker',
@@ -321,7 +326,7 @@ describe('AnimalDetailView', () => {
   })
 
   it('hides health issues section when worker lacks can_log_issues', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     authStore.user = {
       id: 'user-2',
       role: 'worker',
@@ -334,7 +339,7 @@ describe('AnimalDetailView', () => {
   })
 
   it('hides breeding section when worker lacks can_log_breeding', async () => {
-    animalsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ANIMAL)
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
     authStore.user = {
       id: 'user-2',
       role: 'worker',
@@ -344,5 +349,87 @@ describe('AnimalDetailView', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('breeding.reproTitle')
     expect(breedingEventsStore.fetchForCow).not.toHaveBeenCalled()
+  })
+
+  it('starts her treatments, issues and events at once, without waiting for the animal', async () => {
+    animalsStore.fetchForView = vi.fn(() => new Promise(() => {}))
+    mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(treatmentsStore.fetchByCow).toHaveBeenCalledWith('animal-1')
+    expect(healthIssuesStore.fetchByAnimal).toHaveBeenCalledWith('animal-1')
+    expect(breedingEventsStore.fetchForCow).toHaveBeenCalledWith('animal-1', expect.any(Function))
+  })
+
+  it('asks for her breeding events once and takes the birth events from the same list', async () => {
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
+    breedingEventsStore.fetchForCow = vi.fn().mockResolvedValue([
+      {
+        id: 'e1',
+        animal_id: 'animal-1',
+        event_type: 'calving',
+        event_date: '2026-01-05',
+        offspring_count: 2,
+      },
+    ])
+    const wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(breedingEventsStore.fetchForCow).toHaveBeenCalledTimes(1)
+    expect(mockGet.mock.calls.some(([url]) => url === '/breeding-events')).toBe(false)
+    // One of two calves is not registered: the page offers to register the other
+    expect(wrapper.find('.incomplete-offspring-banner').exists()).toBe(true)
+  })
+
+  it("a later server copy of the animal replaces the phone's", async () => {
+    let later: (v: any) => void = () => {}
+    animalsStore.fetchForView = vi.fn((_id, onLater) => {
+      later = onLater
+      return Promise.resolve({ animal: MOCK_ANIMAL, state: 'found' })
+    })
+    const wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    later({ animal: { ...MOCK_ANIMAL, name: 'Renamed' }, state: 'found' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Renamed')
+  })
+
+  it('says so when she is gone, or not on the phone yet; never a red error without cause', async () => {
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: null, state: 'notFound' })
+    let wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('errors.notFound')
+
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: null, state: 'notOnPhone' })
+    wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+  })
+
+  it('lists every medicine of a treatment, as the history does', async () => {
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
+    treatmentsStore.getCowTreatments = vi.fn().mockReturnValue([
+      {
+        id: 't1',
+        animal_id: 'animal-1',
+        treatment_date: '2026-01-01',
+        medications: [
+          { medication_id: 'm1', medication_name: 'Pen-Strep' },
+          { medication_id: 'm2', medication_name: 'Oxytocin' },
+        ],
+      },
+    ])
+    const wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pen-Strep + Oxytocin')
+  })
+
+  it('an unfinished download is not "no treatments" or "no issues"', async () => {
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
+    treatmentsStore.cowNotOnPhone = true
+    healthIssuesStore.animalNotOnPhone = true
+    const wrapper = mount(AnimalDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+    expect(wrapper.text()).not.toContain('animalDetail.noTreatments')
+    expect(wrapper.text()).not.toContain('healthIssues.noIssues')
   })
 })

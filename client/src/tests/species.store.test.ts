@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useSpeciesStore } from '../stores/species'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
+import { cacheServerRows } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -29,6 +30,10 @@ vi.mock('../services/syncManager', () => {
     init: vi.fn(),
     destroyListeners: vi.fn(),
     isOfflineError: vi.fn((err) => err.message === 'Network Error'),
+    connection: { value: 'online' },
+    noteUnreachable: vi.fn(),
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
     enqueue: vi.fn(),
     dequeueByEntityId: vi.fn(),
   }
@@ -144,7 +149,7 @@ describe('useSpeciesStore', () => {
       const store = useSpeciesStore()
       await store.fetchAll()
 
-      expect(api.get).toHaveBeenCalledWith('/species')
+      expect(api.get).toHaveBeenCalledWith('/species', { timeout: 8000 })
       expect(store.all).toHaveLength(2)
       expect(store.all[0].code).toBe('cattle')
       expect(store.all[1].code).toBe('sheep')
@@ -156,8 +161,9 @@ describe('useSpeciesStore', () => {
       const store = useSpeciesStore()
       await store.fetchAll()
 
-      expect(mockSpeciesTable.bulkPut).toHaveBeenCalledTimes(1)
-      const stored = mockSpeciesTable.bulkPut.mock.calls[0][0]
+      expect(cacheServerRows).toHaveBeenCalledTimes(1)
+      const [table, stored] = vi.mocked(cacheServerRows).mock.calls[0]
+      expect(table).toBe('species')
       expect(stored[0].code).toBe('cattle')
       expect(typeof stored[0].config).toBe('string')
     })

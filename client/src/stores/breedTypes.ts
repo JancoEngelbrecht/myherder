@@ -1,8 +1,8 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import api from '../services/api'
-import db from '../db/indexedDB'
 import { offlineCrud } from '../services/offlineCrud'
+import { readReferenceList, whenShown } from '../services/referenceRead'
 import { toCode } from '../utils/code'
 
 // Last-resort fallback for offline first-load before any DB fetch succeeds.
@@ -88,33 +88,44 @@ export const useBreedTypesStore = defineStore('breedTypes', () => {
   const types = ref<any[]>([])
   const loading = ref(false)
 
-  async function fetchAll() {
+  // Only the latest read applies: a slow answer must not replace a newer one
+  let loadSeq = 0
+
+  /** Phone first, server after; the promise resolves once a list is on screen. */
+  function load(path: string, activeOnly: boolean): Promise<void> {
+    const seq = ++loadSeq
+    const isLatest = () => seq === loadSeq
     loading.value = true
-    try {
-      const { data } = await api.get('/breed-types?all=1')
-      types.value = data
-      await db.breedTypes.bulkPut(data)
-    } catch {
-      const local = await db.breedTypes.toArray()
-      types.value = local.length ? local : [...FALLBACK]
-    } finally {
-      loading.value = false
-    }
+    const keep = (rows: any[]) => (activeOnly ? rows.filter((t) => t.is_active) : rows)
+    return whenShown((shown) =>
+      readReferenceList({
+        tableName: 'breedTypes',
+        current: () => types.value,
+        remote: async (config) => (await api.get(path, config)).data,
+        fromPhone: keep,
+        show: (rows) => {
+          types.value = rows
+        },
+        isLatest,
+        onShown: () => {
+          if (isLatest()) loading.value = false
+          shown()
+        },
+      })
+        .then((outcome) => {
+          // Nothing on the phone and no answer: the built-in breeds, so forms still work
+          if (isLatest() && outcome.source === 'none' && !types.value.length) {
+            types.value = [...FALLBACK]
+          }
+        })
+        .finally(() => {
+          if (isLatest()) loading.value = false
+        })
+    )
   }
 
-  async function fetchActive() {
-    loading.value = true
-    try {
-      const { data } = await api.get('/breed-types')
-      types.value = data
-      await db.breedTypes.bulkPut(data)
-    } catch {
-      const local = await db.breedTypes.toArray()
-      types.value = local.length ? local.filter((t) => t.is_active) : [...FALLBACK]
-    } finally {
-      loading.value = false
-    }
-  }
+  const fetchAll = () => load('/breed-types?all=1', false)
+  const fetchActive = () => load('/breed-types', true)
 
   const { create, update, remove } = offlineCrud({
     entityType: 'breedTypes',

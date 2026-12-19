@@ -247,11 +247,26 @@
 
           <div v-if="issuesLoading" class="spinner-mini"><div class="spinner" /></div>
 
+          <p
+            v-if="healthIssuesStore.animalNotOnPhone && !animalIssues.length"
+            class="offline-note"
+            role="status"
+          >
+            {{ t('common.notOnPhoneYet') }}
+          </p>
+
           <template v-if="!issuesLoading">
-            <div v-if="animalIssues.length === 0" class="no-offspring">
+            <div
+              v-if="animalIssues.length === 0 && !healthIssuesStore.animalNotOnPhone"
+              class="no-offspring"
+            >
               {{ t('healthIssues.noIssues') }}
             </div>
-            <RouterLink v-else :to="`/animals/${animal.id}/issues`" class="treatment-summary-link">
+            <RouterLink
+              v-else-if="animalIssues.length"
+              :to="`/animals/${animal.id}/issues`"
+              class="treatment-summary-link"
+            >
               <div class="tx-summary-body">
                 <div class="tx-summary-last-med">
                   {{
@@ -298,17 +313,28 @@
             <span class="mono">{{ formatDateTime(animalWithdrawalEnd) }}</span>
           </div>
 
+          <p
+            v-if="treatmentsStore.cowNotOnPhone && !animalTreatments.length"
+            class="offline-note"
+            role="status"
+          >
+            {{ t('common.notOnPhoneYet') }}
+          </p>
+
           <template v-if="!treatmentsLoading">
-            <div v-if="animalTreatments.length === 0" class="no-offspring">
+            <div
+              v-if="animalTreatments.length === 0 && !treatmentsStore.cowNotOnPhone"
+              class="no-offspring"
+            >
               {{ t('animalDetail.noTreatments') }}
             </div>
             <RouterLink
-              v-else
+              v-else-if="animalTreatments.length"
               :to="`/animals/${animal.id}/treatments`"
               class="treatment-summary-link"
             >
               <div class="tx-summary-body">
-                <div class="tx-summary-last-med">{{ firstMedName(animalTreatments[0]) }}</div>
+                <div class="tx-summary-last-med">{{ medNames(animalTreatments[0]) }}</div>
                 <div class="tx-summary-meta mono">
                   {{ formatDate(animalTreatments[0].treatment_date) }} ·
                   {{ t('animalDetail.treatmentsCount', { count: animalTreatments.length }) }}
@@ -366,7 +392,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAnimalsStore, computeLifePhase } from '../stores/animals'
+import { useAnimalsStore, computeLifePhase, type AnimalView } from '../stores/animals'
 import { useAuthStore } from '../stores/auth'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useTreatmentsStore } from '../stores/treatments'
@@ -378,7 +404,7 @@ import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 import { getEventType } from '../config/breedingEventTypes'
 import { formatDate, formatDateTime } from '../utils/format'
 import { displayStatus } from '../utils/inMilk'
-import api from '../services/api'
+import { resolveError } from '../utils/apiError'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
@@ -401,7 +427,24 @@ const flags = computed(() => featureFlagsStore.flags)
 
 const animal = ref(null)
 const loading = ref(true)
-const error = ref('')
+const viewState = ref<AnimalView['state']>('found')
+const viewError = ref('')
+// A failed delete (the page stays; the animal is still there)
+const deleteError = ref('')
+
+function applyView(view: AnimalView) {
+  animal.value = view.animal
+  viewState.value = view.state
+  viewError.value = view.error ? resolveError(view.error, t) : ''
+}
+
+// Why there is no animal to show; no answer from the server is never an error here
+const error = computed(() => {
+  if (viewState.value === 'notFound') return t('errors.notFound')
+  if (viewState.value === 'notOnPhone') return t('common.notOnPhoneYet')
+  if (viewState.value === 'error') return viewError.value || t('common.error')
+  return deleteError.value
+})
 
 const lifePhase = computed(() => {
   if (!animal.value) return null
@@ -417,8 +460,14 @@ const heroStatus = computed(() =>
 )
 const showDeleteDialog = ref(false)
 const deleting = ref(false)
-const latestReproEvent = ref(null)
+// Her breeding events, asked once: the latest event and the birth events come from the same list
+const breedingEvents = ref<any[]>([])
 const reproLoading = ref(false)
+const latestReproEvent = computed(() =>
+  animal.value && animal.value.sex !== 'male'
+    ? breedingEventsStore.latestForCow(animal.value.id, breedingEvents.value)
+    : null
+)
 const treatmentsLoading = computed(() => treatmentsStore.loadingByCow)
 const issuesLoading = computed(() => healthIssuesStore.loadingByCow)
 const animalIssues = computed(() =>
@@ -434,7 +483,14 @@ const offspring = computed(() => {
 })
 
 // Incomplete offspring: birth event where offspring_count > registered
-const latestBirthEvent = ref(null)
+const latestBirthEvent = computed(() => {
+  const birthEvents = breedingEvents.value.filter(
+    (e) => ['calving', 'lambing'].includes(e.event_type) && (e.offspring_count ?? 1) > 1
+  )
+  if (!birthEvents.length) return null
+  // The most recent birth event
+  return [...birthEvents].sort((a, b) => b.event_date.localeCompare(a.event_date))[0]
+})
 const incompleteOffspring = computed(() => {
   if (!latestBirthEvent.value) return null
   const ev = latestBirthEvent.value
@@ -487,59 +543,42 @@ const animalWithdrawalEnd = computed(() => {
   return new Date(Math.max(...dates.map((d) => d.getTime())))
 })
 
+// She, her treatments, issues and breeding events load side by side: each shows as soon as the
+// phone (or the server) has it. A section the worker may not see asks for nothing.
 async function load() {
+  const id = route.params.id as string
   loading.value = true
-  error.value = ''
-  try {
-    animal.value = await animalsStore.fetchOne(route.params.id as string)
-    // Offspring need the whole herd — the Animals list leaves only one page in the store
-    if (!animalsStore.fullHerd) {
-      await animalsStore.fetchAll()
-    }
-  } catch {
-    error.value = t('common.error')
-  } finally {
-    loading.value = false
+  deleteError.value = ''
+  let updated = false
+  const flagsNow = featureFlagsStore.flags
+  const asks = (flag: boolean, permission: string) => flag && authStore.hasPermission(permission)
+  const wantsBreeding = asks(flagsNow.breeding, 'can_log_breeding')
+  if (wantsBreeding) reproLoading.value = true
+
+  // Offspring need the whole herd: the Animals list leaves only one page in the store
+  if (!animalsStore.fullHerd) animalsStore.fetchAll().catch((e) => console.warn('[animal] herd', e))
+  if (asks(flagsNow.treatments, 'can_log_treatments')) treatmentsStore.fetchByCow(id)
+  if (asks(flagsNow.healthIssues, 'can_log_issues')) healthIssuesStore.fetchByAnimal(id)
+  if (wantsBreeding) {
+    let eventsUpdated = false
+    breedingEventsStore
+      .fetchForCow(id, (rows) => {
+        eventsUpdated = true
+        breedingEvents.value = rows
+      })
+      .then((rows) => {
+        // A later answer must not be overwritten by the first one's arrival here
+        if (!eventsUpdated) breedingEvents.value = rows
+      })
+      .finally(() => (reproLoading.value = false))
   }
-  // Load treatments, issues, repro in background (skip if module disabled)
-  if (animal.value) {
-    if (featureFlagsStore.flags.treatments && authStore.hasPermission('can_log_treatments')) {
-      treatmentsStore.fetchByCow(animal.value.id)
-    }
-    if (featureFlagsStore.flags.healthIssues && authStore.hasPermission('can_log_issues')) {
-      healthIssuesStore.fetchByAnimal(animal.value.id)
-    }
-    if (featureFlagsStore.flags.breeding && authStore.hasPermission('can_log_breeding')) {
-      if (animal.value.sex !== 'male') {
-        reproLoading.value = true
-        breedingEventsStore
-          .fetchForCow(animal.value.id)
-          .then((events) => {
-            latestReproEvent.value = breedingEventsStore.latestForCow(animal.value.id, events)
-          })
-          .finally(() => {
-            reproLoading.value = false
-          })
-      }
-      // Check for incomplete offspring from birth events where this animal is the dam
-      api
-        .get('/breeding-events', { params: { animal_id: animal.value.id } })
-        .then(({ data }) => {
-          const birthEvents = data.filter(
-            (e) => ['calving', 'lambing'].includes(e.event_type) && (e.offspring_count ?? 1) > 1
-          )
-          if (birthEvents.length) {
-            // Use the most recent birth event
-            latestBirthEvent.value = birthEvents.sort((a, b) =>
-              b.event_date.localeCompare(a.event_date)
-            )[0]
-          }
-        })
-        .catch(() => {
-          /* non-critical */
-        })
-    }
-  }
+
+  const view = await animalsStore.fetchForView(id, (later) => {
+    updated = true
+    applyView(later)
+  })
+  if (!updated) applyView(view)
+  loading.value = false
 }
 
 onMounted(() => {
@@ -558,8 +597,10 @@ function calcAge(dob) {
   return `${Math.floor(months / 12)} ${t('common.years')}`
 }
 
-function firstMedName(tx) {
-  if (tx.medications && tx.medications.length) return tx.medications[0].medication_name
+function medNames(tx) {
+  // All medicines, as the history view lists them
+  if (tx.medications && tx.medications.length)
+    return tx.medications.map((m) => m.medication_name).join(' + ')
   return tx.medication_name || '—'
 }
 
@@ -573,7 +614,7 @@ async function handleDelete() {
     await animalsStore.remove(animal.value.id)
     router.push('/animals')
   } catch {
-    error.value = t('common.error')
+    deleteError.value = t('common.error')
     showDeleteDialog.value = false
   } finally {
     deleting.value = false

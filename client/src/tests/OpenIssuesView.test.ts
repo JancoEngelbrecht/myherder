@@ -143,6 +143,39 @@ describe('OpenIssuesView', () => {
     expect(wrapper.find('.empty-state').exists()).toBe(true)
   })
 
+  it('says the phone has not downloaded yet instead of "no issues"', async () => {
+    const store = useHealthIssuesStore()
+    vi.spyOn(store, 'fetchAll').mockResolvedValue(undefined)
+    store.allIssues = []
+    store.allIssuesTotal = 0
+    store.loadingAll = false
+    store.allNotOnPhone = true
+
+    const issueTypesStore = useIssueTypesStore()
+    vi.spyOn(issueTypesStore, 'fetchAll').mockResolvedValue(undefined)
+
+    const wrapper = mount(OpenIssuesView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+
+  it('shows a refusal that came after the phone rows were shown', async () => {
+    const store = useHealthIssuesStore()
+    vi.spyOn(store, 'fetchAll').mockResolvedValue(undefined)
+    store.allIssues = MOCK_ISSUES
+    store.allIssuesError = 'Bad filter'
+
+    const issueTypesStore = useIssueTypesStore()
+    vi.spyOn(issueTypesStore, 'fetchAll').mockResolvedValue(undefined)
+
+    const wrapper = mount(OpenIssuesView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.error-state').text()).toContain('Bad filter')
+  })
+
   it('shows loading spinner while loading', async () => {
     const store = useHealthIssuesStore()
     vi.spyOn(store, 'fetchAll').mockResolvedValue(undefined)

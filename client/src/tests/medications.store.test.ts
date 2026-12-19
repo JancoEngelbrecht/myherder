@@ -57,65 +57,6 @@ describe('useMedicationsStore', () => {
     vi.clearAllMocks()
   })
 
-  // ─── fetchAll ───────────────────────────────────────────────────────────────
-
-  describe('fetchAll', () => {
-    it('fetches active medications by default', async () => {
-      api.get.mockResolvedValue({ data: [MED_FIXTURE], headers: { 'x-total-count': '1' } })
-
-      const store = useMedicationsStore()
-      await store.fetchAll()
-
-      expect(api.get).toHaveBeenCalledWith('/medications', { params: {} })
-      expect(store.medications).toEqual([MED_FIXTURE])
-      expect(store.total).toBe(1)
-    })
-
-    it('sends ?all=1 when includeInactive is true', async () => {
-      api.get.mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } })
-
-      const store = useMedicationsStore()
-      await store.fetchAll(true)
-
-      expect(api.get).toHaveBeenCalledWith('/medications', { params: { all: 1 } })
-    })
-
-    it('falls back to IndexedDB on failure', async () => {
-      const localData = [MED_FIXTURE]
-      api.get.mockRejectedValue(new Error('Network error'))
-      ;(db.medications.toArray as any).mockResolvedValue(localData)
-
-      const store = useMedicationsStore()
-      await store.fetchAll()
-
-      expect(store.medications).toEqual(localData)
-    })
-
-    it('persists to IndexedDB on success', async () => {
-      api.get.mockResolvedValue({ data: [MED_FIXTURE], headers: { 'x-total-count': '1' } })
-
-      const store = useMedicationsStore()
-      await store.fetchAll()
-
-      expect(db.medications.bulkPut).toHaveBeenCalledWith([MED_FIXTURE])
-    })
-
-    it('filters inactive meds in offline fallback when not includeInactive', async () => {
-      const allMeds = [
-        MED_FIXTURE,
-        { ...MED_FIXTURE, id: 'med-2', name: 'Inactive Med', is_active: false },
-      ]
-      api.get.mockRejectedValue(new Error('offline'))
-      ;(db.medications.toArray as any).mockResolvedValue(allMeds)
-
-      const store = useMedicationsStore()
-      await store.fetchAll(false)
-
-      expect(store.medications).toHaveLength(1)
-      expect(store.medications[0].id).toBe('med-1')
-    })
-  })
-
   // ─── create ─────────────────────────────────────────────────────────────────
 
   describe('create', () => {

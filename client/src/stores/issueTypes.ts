@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { offlineCrud } from '../services/offlineCrud'
+import { readReferenceList, whenShown } from '../services/referenceRead'
 import { toCode } from '../utils/code'
 
 export const useIssueTypesStore = defineStore('issueTypes', () => {
@@ -17,20 +18,50 @@ export const useIssueTypesStore = defineStore('issueTypes', () => {
     return issueTypes.value.find((t) => t.code === code) || null
   }
 
-  async function fetchAll(includeInactive = false, pagination: Record<string, any> = {}) {
+  // Only the latest read applies: a slow answer must not replace a newer one
+  let loadSeq = 0
+
+  /**
+   * Phone first, server after; the promise resolves once a list is on screen. A paged
+   * load (admin screen) is the server's page first: the phone holds the whole list, not a page.
+   */
+  function fetchAll(includeInactive = false, pagination: Record<string, any> = {}): Promise<void> {
+    const seq = ++loadSeq
+    const isLatest = () => seq === loadSeq
+    const paged = Object.keys(pagination).length > 0
+    const keep = (rows: any[]) => (includeInactive ? rows : rows.filter((t) => t.is_active))
     loading.value = true
-    try {
-      const params = { ...(includeInactive ? { all: '1' } : {}), ...pagination }
-      const res = await api.get('/issue-types', { params })
-      issueTypes.value = res.data
-      total.value = parseInt(res.headers['x-total-count'], 10) || 0
-      await db.issueTypes.bulkPut(res.data)
-    } catch {
-      const local = await db.issueTypes.toArray()
-      issueTypes.value = includeInactive ? local : local.filter((t) => t.is_active)
-    } finally {
-      loading.value = false
-    }
+    return whenShown((shown) =>
+      readReferenceList({
+        tableName: 'issueTypes',
+        current: () => issueTypes.value,
+        remote: async (config) => {
+          const params = { ...(includeInactive ? { all: '1' } : {}), ...pagination }
+          const res = await api.get('/issue-types', { params, ...config })
+          if (isLatest()) total.value = parseInt(res.headers['x-total-count'], 10) || 0
+          return res.data
+        },
+        fromPhone: keep,
+        show: (rows) => {
+          issueTypes.value = rows
+        },
+        isLatest,
+        serverFirst: paged,
+        onShown: () => {
+          if (isLatest()) loading.value = false
+          shown()
+        },
+      })
+        .then(async (outcome) => {
+          // A paged load the server did not answer: the phone's list
+          if (isLatest() && outcome.source === 'none') {
+            issueTypes.value = keep(await db.issueTypes.toArray())
+          }
+        })
+        .finally(() => {
+          if (isLatest()) loading.value = false
+        })
+    )
   }
 
   const { create, update, remove } = offlineCrud({

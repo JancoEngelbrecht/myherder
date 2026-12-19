@@ -170,6 +170,20 @@ describe('BreedingEventsView', () => {
     expect(wrapper.find('.empty-state').exists()).toBe(true)
   })
 
+  it('says the events are not on the phone yet instead of "no events"', async () => {
+    const store = useBreedingEventsStore()
+    vi.spyOn(store, 'fetchAll').mockResolvedValue(undefined)
+    store.events = []
+    store.loading = false
+    store.notOnPhone = true
+    useAuthStore().user = { role: 'admin', permissions: [] }
+
+    const wrapper = mount(BreedingEventsView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.empty-state').text()).toContain('notOnPhoneYet')
+  })
+
   it('shows loading state', async () => {
     const store = useBreedingEventsStore()
     vi.spyOn(store, 'fetchAll').mockResolvedValue(undefined)

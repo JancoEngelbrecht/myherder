@@ -81,61 +81,6 @@ describe('useTreatmentsStore', () => {
     vi.clearAllMocks()
   })
 
-  // ─── fetchByCow ─────────────────────────────────────────────────────────────
-
-  describe('fetchByCow', () => {
-    it('fetches treatments for a cow and stores them', async () => {
-      api.get.mockResolvedValue({ data: [TREATMENT_FIXTURE] })
-
-      const store = useTreatmentsStore()
-      const result = await store.fetchByCow('cow-1')
-
-      expect(api.get).toHaveBeenCalledWith('/treatments', { params: { animal_id: 'cow-1' } })
-      expect(store.treatments).toContainEqual(TREATMENT_FIXTURE)
-      expect(result).toEqual([TREATMENT_FIXTURE])
-    })
-
-    it('falls back to IndexedDB on failure', async () => {
-      const localData = [TREATMENT_FIXTURE]
-      api.get.mockRejectedValue(new Error('Network error'))
-      const mockToArray = vi.fn().mockResolvedValue(localData)
-      ;(db.treatments.where as any).mockReturnValue({
-        equals: vi.fn().mockReturnValue({ toArray: mockToArray }),
-      })
-
-      const store = useTreatmentsStore()
-      const result = await store.fetchByCow('cow-1')
-
-      expect(result).toEqual(localData)
-      expect(store.error).toBe('Network error')
-    })
-
-    it('persists API data to IndexedDB', async () => {
-      api.get.mockResolvedValue({ data: [TREATMENT_FIXTURE] })
-
-      const store = useTreatmentsStore()
-      await store.fetchByCow('cow-1')
-
-      expect(db.treatments.bulkPut).toHaveBeenCalledWith([TREATMENT_FIXTURE])
-    })
-  })
-
-  // ─── fetchWithdrawal ────────────────────────────────────────────────────────
-
-  describe('fetchWithdrawal', () => {
-    it('fetches withdrawal list from API', async () => {
-      const withdrawalData = [{ ...TREATMENT_FIXTURE, withdrawal_end_milk: '2026-02-01' }]
-      api.get.mockResolvedValue({ data: withdrawalData })
-
-      const store = useTreatmentsStore()
-      const result = await store.fetchWithdrawal()
-
-      expect(api.get).toHaveBeenCalledWith('/treatments/withdrawal')
-      expect(store.withdrawalCows).toEqual(withdrawalData)
-      expect(result).toEqual(withdrawalData)
-    })
-  })
-
   // ─── create ─────────────────────────────────────────────────────────────────
 
   describe('create', () => {

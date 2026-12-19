@@ -1,5 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import 'fake-indexeddb/auto'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises as flushVue } from '@vue/test-utils'
+
+// fake-indexeddb answers on real timers, so promises alone are not enough
+const flushPromises = async () => {
+  await new Promise((r) => setTimeout(r, 40))
+  await flushVue()
+}
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -17,59 +24,12 @@ vi.mock('../composables/useToast', () => ({
   useToast: () => ({ show: toastShow }),
 }))
 
-vi.mock('../services/syncManager', () => {
-  const { ref } = require('vue')
-  return {
-    connection: { value: 'online' },
-    WRITE_TIMEOUT_MS: 8000,
-    noteUnreachable: vi.fn(),
-    offlineWindowFrom: vi.fn().mockResolvedValue(null),
-    isOnline: ref(true),
-    pendingCount: ref(0),
-    isSyncing: ref(false),
-    lastSyncTime: ref(null),
-    failedItems: ref([]),
-    conflicts: ref([]),
-    waitingItems: ref([]),
-    MAX_ATTEMPTS: 5,
-    hasPending: vi.fn().mockResolvedValue(false),
-    dismissConflict: vi.fn(),
-    clearConflicts: vi.fn(),
-    sync: vi.fn(),
-    initialSync: vi.fn(),
-    getPending: vi.fn().mockResolvedValue([]),
-    init: vi.fn(),
-    destroyListeners: vi.fn(),
-    isOfflineError: vi.fn().mockReturnValue(false),
-    enqueue: vi.fn(),
-    dequeueByEntityId: vi.fn(),
-  }
-})
-
-vi.mock('../db/indexedDB', () => ({
-  default: {
-    featureFlags: {
-      toArray: vi.fn().mockResolvedValue([]),
-      put: vi.fn(),
-    },
-    animals: {
-      bulkGet: vi.fn().mockResolvedValue([]),
-    },
-    milkRecords: {
-      toArray: vi.fn().mockResolvedValue([]),
-      bulkGet: vi.fn().mockResolvedValue([]),
-      delete: vi.fn().mockResolvedValue(undefined),
-    },
-    syncQueue: {
-      where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })) })),
-    },
-  },
-}))
-
 import MilkHistoryView from '../views/MilkHistoryView.vue'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
+import db from '../db/indexedDB'
+import { connection, destroyListeners } from '../services/syncManager'
 
 /** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
 const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
@@ -117,10 +77,16 @@ function createWrapper() {
   return mount(MilkHistoryView, { global: { stubs } })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
+  api.get.mockReset()
   setActivePinia(createPinia())
+  connection.value = 'online'
+  if (!db.isOpen()) await db.open()
+  for (const t of db.tables) await t.clear()
 })
+
+afterEach(() => destroyListeners())
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
@@ -147,40 +113,30 @@ describe('MilkHistoryView', () => {
   })
 
   it('offline, notes that history before the kept window is not on the phone', async () => {
-    const { offlineWindowFrom } = await import('../services/syncManager')
-    vi.mocked(offlineWindowFrom).mockResolvedValue('2999-01-01')
-    api.get.mockImplementation((url) =>
-      url === '/milk-records/recorders'
-        ? Promise.resolve({ data: [] })
-        : Promise.reject(new Error('Network Error'))
-    )
+    await db.syncMeta.put({ key: 'pullWindows', value: { milkRecords: { from: '2999-01-01' } } })
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: 'x' })
+    connection.value = 'offline'
 
     const wrapper = createWrapper()
     await flushPromises()
 
     expect(wrapper.find('.offline-note').text()).toContain('milkHistory.offlinePartial')
-    vi.mocked(offlineWindowFrom).mockResolvedValue(null)
   })
 
   it('merges only queued (unsent) local records into page 1', async () => {
-    const db = (await import('../db/indexedDB')).default as any
-    const unsent = makeRecord('u1', { recording_date: new Date().toISOString().slice(0, 10) })
-    db.syncQueue.where.mockReturnValueOnce({
-      equals: () => ({
-        toArray: async () => [
-          { entityType: 'milkRecords', action: 'create', id: 'u1' },
-          { entityType: 'milkRecords', action: 'update', id: 'on-page-2' },
-        ],
-      }),
-    })
-    db.milkRecords.bulkGet.mockResolvedValueOnce([unsent])
+    const today = new Date().toISOString().slice(0, 10)
+    await db.animals.put({ id: 'cow-u1', tag_number: 'C-u1' })
+    await db.milkRecords.put(makeRecord('u1', { recording_date: today }))
+    await db.syncQueue.bulkAdd([
+      { entityType: 'milkRecords', action: 'create', id: 'u1' },
+      { entityType: 'milkRecords', action: 'update', id: 'on-page-2' },
+    ] as any)
     mockApiResponse([makeRecord('1')], 1)
 
     const wrapper = createWrapper()
     await flushPromises()
 
     expect(wrapper.findAll('.milk-record-card').length).toBe(2)
-    expect(db.milkRecords.bulkGet).toHaveBeenCalledWith(['u1'])
   })
 
   it('online, shows no offline note', async () => {
@@ -399,22 +355,18 @@ describe('MilkHistoryView', () => {
   })
 
   it('a record still queued offline shows the bin to the worker who queued it', async () => {
-    const db = (await import('../db/indexedDB')).default
-    vi.mocked(db.syncQueue.where).mockReturnValueOnce({
-      equals: vi.fn(() => ({
-        toArray: vi
-          .fn()
-          .mockResolvedValue([
-            { id: 'q1', entityType: 'milkRecords', action: 'create', userId: 'user-2' },
-          ]),
-      })),
+    const today = new Date().toISOString().slice(0, 10)
+    await db.animals.put({ id: 'cow-q1', tag_number: 'C-q1' })
+    await db.milkRecords.put({
+      ...makeRecord('q1', { recording_date: today }),
+      recorded_by: undefined,
+    })
+    await db.syncQueue.add({
+      id: 'q1',
+      entityType: 'milkRecords',
+      action: 'create',
+      userId: 'user-2',
     } as any)
-    vi.mocked(db.milkRecords.bulkGet).mockResolvedValueOnce([
-      {
-        ...makeRecord('q1', { recording_date: new Date().toISOString().slice(0, 10) }),
-        recorded_by: undefined,
-      },
-    ] as any)
     mockApiResponse([], 0)
     await loginAs(worker)
     const wrapper = createWrapper()
@@ -425,7 +377,11 @@ describe('MilkHistoryView', () => {
 
   it('confirm deletes through the store and removes the card', async () => {
     mockApiResponse([makeRecord('1'), makeRecord('2')], 2)
-    api.delete.mockResolvedValue({ data: {} })
+    // After the delete the page is read again: the server no longer lists the record
+    api.delete.mockImplementation(async () => {
+      mockApiResponse([makeRecord('2')], 1)
+      return { data: {} }
+    })
     await loginAs({ id: 'user-1', role: 'admin', permissions: [] })
     const wrapper = createWrapper()
     await flushPromises()
@@ -475,12 +431,10 @@ describe('MilkHistoryView', () => {
 
 // Phase 23: rows kept on the phone have no server-joined names; the cards fill them in
 describe('MilkHistoryView — records kept on the phone show the cow', () => {
-  const offline = () =>
-    api.get.mockImplementation((url) =>
-      url === '/milk-records/recorders'
-        ? Promise.resolve({ data: [] })
-        : Promise.reject(new Error('Network Error'))
-    )
+  const offline = async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: 'x' })
+    connection.value = 'offline'
+  }
   const bare = (id: string, over = {}) => ({
     id,
     animal_id: 'cow-a',
@@ -490,20 +444,10 @@ describe('MilkHistoryView — records kept on the phone show the cow', () => {
     ...over,
   })
 
-  async function setLocal(rows: any[] | null, animals: any[]) {
-    const db = (await import('../db/indexedDB')).default as any
-    // Only queue offline rows when the test goes offline: an unused one-off answer
-    // would leak into the next test (clearAllMocks keeps queued answers)
-    if (rows) db.milkRecords.toArray.mockResolvedValueOnce(rows)
-    db.animals.bulkGet.mockImplementation(async (ids: string[]) =>
-      ids.map((id) => animals.find((a) => a.id === id))
-    )
-    return db
-  }
-
   it('offline: the card shows the tag and name from the herd on the phone', async () => {
-    await setLocal([bare('m1')], [{ id: 'cow-a', tag_number: '2036', name: '20036' }])
-    offline()
+    await db.animals.put({ id: 'cow-a', tag_number: '2036', name: '20036' })
+    await db.milkRecords.put(bare('m1'))
+    await offline()
 
     const wrapper = createWrapper()
     await flushPromises()
@@ -514,18 +458,16 @@ describe('MilkHistoryView — records kept on the phone show the cow', () => {
   })
 
   it('offline: a tag search finds a record kept on the phone', async () => {
-    await setLocal([bare('m1')], [{ id: 'cow-a', tag_number: '2036' }])
-    offline()
+    await db.animals.bulkPut([
+      { id: 'cow-a', tag_number: '2036' },
+      { id: 'cow-b', tag_number: '1703' },
+    ])
+    await db.milkRecords.bulkPut([bare('m1'), bare('m2', { animal_id: 'cow-b' })])
+    await offline()
     const wrapper = createWrapper()
     await flushPromises()
+    expect(wrapper.findAll('.milk-record-card')).toHaveLength(2)
 
-    await setLocal(
-      [bare('m1'), bare('m2', { animal_id: 'cow-b' })],
-      [
-        { id: 'cow-a', tag_number: '2036' },
-        { id: 'cow-b', tag_number: '1703' },
-      ]
-    )
     await wrapper.find('.search-input-wrap input').setValue('2036')
     await new Promise((r) => setTimeout(r, 400))
     await flushPromises()
@@ -535,9 +477,9 @@ describe('MilkHistoryView — records kept on the phone show the cow', () => {
     expect(cards[0].text()).toContain('2036')
   })
 
-  it('a cow that is gone from the phone reads "Unknown cow", not a blank title', async () => {
-    await setLocal([bare('m1', { animal_id: 'deleted' })], [])
-    offline()
+  it('a cow that is gone from the phone reads "Unknown cow" while the herd is not whole', async () => {
+    await db.milkRecords.put(bare('m1', { animal_id: 'deleted' }))
+    connection.value = 'offline'
 
     const wrapper = createWrapper()
     await flushPromises()
@@ -546,21 +488,15 @@ describe('MilkHistoryView — records kept on the phone show the cow', () => {
   })
 
   it('online: an unsent record merged in shows its tag and the worker who queued it', async () => {
-    const db = await setLocal(null, [{ id: 'cow-a', tag_number: '2204' }])
-    db.syncQueue.where.mockReturnValueOnce({
-      equals: () => ({
-        toArray: async () => [
-          {
-            entityType: 'milkRecords',
-            action: 'create',
-            id: 'u1',
-            userId: 'user-7',
-            userName: 'Kirslee',
-          },
-        ],
-      }),
-    })
-    db.milkRecords.bulkGet.mockResolvedValueOnce([bare('u1')])
+    await db.animals.put({ id: 'cow-a', tag_number: '2204' })
+    await db.milkRecords.put(bare('u1'))
+    await db.syncQueue.add({
+      entityType: 'milkRecords',
+      action: 'create',
+      id: 'u1',
+      userId: 'user-7',
+      userName: 'Kirslee',
+    } as any)
     mockApiResponse([], 0)
 
     const wrapper = createWrapper()
@@ -575,8 +511,9 @@ describe('MilkHistoryView — records kept on the phone show the cow', () => {
   it('offline: my own records show my name as recorder', async () => {
     const { useAuthStore } = await import('../stores/auth')
     useAuthStore().user = { id: 'me', full_name: 'Janco', role: 'admin', permissions: [] } as any
-    await setLocal([bare('m1', { recorded_by: 'me' })], [{ id: 'cow-a', tag_number: '2036' }])
-    offline()
+    await db.animals.put({ id: 'cow-a', tag_number: '2036' })
+    await db.milkRecords.put(bare('m1', { recorded_by: 'me' }))
+    await offline()
 
     const wrapper = createWrapper()
     await flushPromises()

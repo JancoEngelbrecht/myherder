@@ -3,6 +3,7 @@ import { useBreedTypesStore } from '../stores/breedTypes'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
+import { cacheServerRows } from '../services/syncManager'
 
 /** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
 const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
@@ -37,6 +38,8 @@ vi.mock('../services/syncManager', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
   hasPending: vi.fn().mockResolvedValue(false),
   isOfflineError: vi.fn().mockReturnValue(false),
+  cacheServerRows: vi.fn().mockResolvedValue(undefined),
+  queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
 }))
 
 const BREED_FIXTURE = {
@@ -65,7 +68,7 @@ describe('useBreedTypesStore', () => {
       const store = useBreedTypesStore()
       await store.fetchAll()
 
-      expect(api.get).toHaveBeenCalledWith('/breed-types?all=1')
+      expect(api.get).toHaveBeenCalledWith('/breed-types?all=1', { timeout: 8000 })
       expect(store.types).toEqual([BREED_FIXTURE])
     })
 
@@ -98,7 +101,9 @@ describe('useBreedTypesStore', () => {
       const store = useBreedTypesStore()
       await store.fetchAll()
 
-      expect(db.breedTypes.bulkPut).toHaveBeenCalledWith([BREED_FIXTURE])
+      expect(cacheServerRows).toHaveBeenCalledWith('breedTypes', [BREED_FIXTURE], {
+        onlyNewer: true,
+      })
     })
   })
 
@@ -111,7 +116,7 @@ describe('useBreedTypesStore', () => {
       const store = useBreedTypesStore()
       await store.fetchActive()
 
-      expect(api.get).toHaveBeenCalledWith('/breed-types')
+      expect(api.get).toHaveBeenCalledWith('/breed-types', { timeout: 8000 })
       expect(store.types).toEqual([BREED_FIXTURE])
     })
   })

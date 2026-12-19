@@ -99,6 +99,7 @@ import type { MockedApi } from './helpers/mockedApi'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import db from '../db/indexedDB'
+import { NotOnPhoneError } from '../utils/phoneRead'
 
 const api = _api as unknown as MockedApi
 
@@ -226,6 +227,35 @@ describe('LogBreedingView', () => {
     // In edit mode, cow selector is read-only
     expect(wrapper.find('.cow-readonly').exists()).toBe(true)
     expect(wrapper.find('.cow-readonly').text()).toContain('TAG-001')
+  })
+
+  it('edit mode: the phone’s copy is used when the store has it (not only the server)', async () => {
+    mockRouteParams = { id: 'be-1' }
+    const store = useBreedingEventsStore()
+    const fetchOne = vi.spyOn(store, 'fetchOne').mockResolvedValue({
+      id: 'be-1',
+      animal_id: 'cow-1',
+      event_type: 'heat_observed',
+      event_date: '2026-01-15T10:00:00.000Z',
+      tag_number: 'PHONE-7',
+    })
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(fetchOne).toHaveBeenCalledWith('be-1')
+    expect(wrapper.find('.cow-readonly').text()).toContain('PHONE-7')
+  })
+
+  it('edit mode: no answer and nothing on the phone says it is not on the phone yet', async () => {
+    mockRouteParams = { id: 'be-1' }
+    const store = useBreedingEventsStore()
+    vi.spyOn(store, 'fetchOne').mockRejectedValue(new NotOnPhoneError())
+
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('notOnPhoneYet')
   })
 
   it('renders cost field with numeric input', async () => {

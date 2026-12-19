@@ -1,5 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import 'fake-indexeddb/auto'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises as flushVue } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import db from '../db/indexedDB'
+import { connection, destroyListeners } from '../services/syncManager'
+import { useHealthIssuesStore } from '../stores/healthIssues'
+
+// fake-indexeddb answers on real timers, so promises alone are not enough
+const flushPromises = async () => {
+  await new Promise((r) => setTimeout(r, 40))
+  await flushVue()
+}
 import DashboardView from '../views/DashboardView.vue'
 import { useAuthStore } from '../stores/auth'
 import { useFeatureFlagsStore } from '../stores/featureFlags'
@@ -9,45 +20,6 @@ const mockGet = vi.fn()
 vi.mock('../services/api', () => ({
   default: {
     get: (...args) => mockGet(...args),
-  },
-}))
-
-vi.mock('../services/syncManager', () => {
-  const { ref } = require('vue')
-  return {
-    isOnline: ref(true),
-    pendingCount: ref(0),
-    isSyncing: ref(false),
-    lastSyncTime: ref(null),
-    failedItems: ref([]),
-    conflicts: ref([]),
-    waitingItems: ref([]),
-    MAX_ATTEMPTS: 5,
-    hasPending: vi.fn().mockResolvedValue(false),
-    dismissConflict: vi.fn(),
-    clearConflicts: vi.fn(),
-    sync: vi.fn(),
-    initialSync: vi.fn(),
-    getPending: vi.fn().mockResolvedValue([]),
-    init: vi.fn(),
-    destroyListeners: vi.fn(),
-    isOfflineError: vi.fn().mockReturnValue(false),
-    enqueue: vi.fn(),
-    dequeueByEntityId: vi.fn(),
-  }
-})
-
-vi.mock('../db/indexedDB', () => ({
-  default: {
-    featureFlags: {
-      put: vi.fn().mockResolvedValue(undefined),
-      toArray: vi.fn().mockResolvedValue([]),
-    },
-    auth: {
-      get: vi.fn().mockResolvedValue(null),
-      put: vi.fn().mockResolvedValue(undefined),
-      delete: vi.fn().mockResolvedValue(undefined),
-    },
   },
 }))
 
@@ -114,7 +86,12 @@ function setDefaultMocks() {
     }
     if (url.includes('treatments/withdrawal')) {
       return Promise.resolve({
-        data: [{ id: '1' }, { id: '2' }, { id: '3' }],
+        // One entry per animal on withdrawal
+        data: [
+          { id: '1', animal_id: 'a1' },
+          { id: '2', animal_id: 'a2' },
+          { id: '3', animal_id: 'a3' },
+        ],
       })
     }
     return Promise.resolve({ data: {} })
@@ -122,10 +99,17 @@ function setDefaultMocks() {
 }
 
 describe('DashboardView', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
+    mockGet.mockReset()
+    setActivePinia(createPinia())
+    connection.value = 'online'
+    if (!db.isOpen()) await db.open()
+    for (const t of db.tables) await t.clear()
     setDefaultMocks()
   })
+
+  afterEach(() => destroyListeners())
 
   it('renders greeting with user full name', async () => {
     setAdmin()
@@ -231,7 +215,7 @@ describe('DashboardView', () => {
     expect(withdrawalCard.attributes('data-withdrawal-count')).toBe('3')
   })
 
-  it('shows 0 for issue count when API fails', async () => {
+  it('shows no number (a dash) for the issue count when nothing answered and the phone has none', async () => {
     setAdmin()
     setAllFlags()
     mockGet.mockImplementation((url) => {
@@ -244,11 +228,13 @@ describe('DashboardView', () => {
     const wrapper = mount(DashboardView, { global: { stubs } })
     await flushPromises()
 
-    const issuesCard = wrapper.find('[data-issue-count]')
-    expect(issuesCard.attributes('data-issue-count')).toBe('0')
+    const issuesCard = wrapper.findAll('.option-btn')[0]
+    // Never a false 0: the number is not known
+    expect(issuesCard.attributes('data-issue-count')).toBeUndefined()
+    expect(issuesCard.find('.option-count').text()).toBe('–')
   })
 
-  it('shows 0 for withdrawal count when API fails', async () => {
+  it('shows no number (a dash) for the withdrawal count when nothing answered', async () => {
     setAdmin()
     setAllFlags()
     mockGet.mockImplementation((url) => {
@@ -262,8 +248,9 @@ describe('DashboardView', () => {
     const wrapper = mount(DashboardView, { global: { stubs } })
     await flushPromises()
 
-    const withdrawalCard = wrapper.find('[data-withdrawal-count]')
-    expect(withdrawalCard.attributes('data-withdrawal-count')).toBe('0')
+    const withdrawalCard = wrapper.findAll('.option-btn')[1]
+    expect(withdrawalCard.attributes('data-withdrawal-count')).toBeUndefined()
+    expect(withdrawalCard.find('.option-count').text()).toBe('–')
   })
 
   it('skips issue count fetch when worker lacks can_log_issues', async () => {
@@ -351,5 +338,176 @@ describe('DashboardView', () => {
 
     const calls = mockGet.mock.calls.map((c) => c[0])
     expect(calls.some((u) => u.includes('herd-summary'))).toBe(false)
+  })
+})
+
+// Each card shows the phone's number at once; the server's replaces it
+describe('DashboardView — phone first', () => {
+  const hang = () => new Promise(() => {})
+  const today = new Date().toISOString().slice(0, 10)
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mockGet.mockReset()
+    setActivePinia(createPinia())
+    connection.value = 'online'
+    if (!db.isOpen()) await db.open()
+    for (const t of db.tables) await t.clear()
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: 'x' })
+    await db.animals.bulkPut([
+      {
+        id: 'a1',
+        tag_number: '1',
+        status: 'active',
+        sex: 'female',
+        life_phase_override: 'cow',
+        updated_at: 'x',
+      },
+      { id: 'a2', tag_number: '2', status: 'pregnant', sex: 'female', updated_at: 'x' },
+      { id: 'a3', tag_number: '3', status: 'dead', sex: 'female', updated_at: 'x' },
+    ])
+    await db.healthIssues.bulkPut([
+      { id: 'i1', animal_id: 'a1', status: 'open', observed_at: '2026-03-01T00:00:00Z' },
+      { id: 'i2', animal_id: 'a2', status: 'resolved', observed_at: '2026-03-01T00:00:00Z' },
+      { id: 'i3', animal_id: 'a2', status: 'open', observed_at: '2026-03-02T00:00:00Z' },
+    ])
+    await db.treatments.bulkPut([
+      {
+        id: 't1',
+        animal_id: 'a1',
+        treatment_date: today,
+        withdrawal_end_milk: '2999-01-01T00:00:00Z',
+        medication_name: 'X',
+      },
+    ])
+    mockGet.mockImplementation(hang)
+  })
+
+  it("shows the phone's numbers while every request is out (dead animals not counted)", async () => {
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    const herd = wrapper.find('.herd-card')
+    expect(herd.attributes('data-herd-total')).toBe('2')
+    expect(herd.attributes('data-herd-pregnant')).toBe('1')
+    expect(wrapper.find('[data-issue-count]').attributes('data-issue-count')).toBe('2')
+    expect(wrapper.find('[data-withdrawal-count]').attributes('data-withdrawal-count')).toBe('1')
+  })
+
+  it('the issue card shows the same number as the open list', async () => {
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+    const store = useHealthIssuesStore()
+    await store.fetchAll({ status: 'open', page: 1, limit: 20 })
+
+    expect(wrapper.find('[data-issue-count]').attributes('data-issue-count')).toBe(
+      String(store.allIssuesTotal)
+    )
+  })
+
+  it('does not know the numbers on a phone that never finished downloading: dashes, no attribute', async () => {
+    await db.syncMeta.delete('lastPullTimestamp')
+    await db.animals.clear()
+    await db.healthIssues.clear()
+    await db.treatments.clear()
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.herd-card').attributes('data-herd-total')).toBeUndefined()
+    expect(wrapper.find('[data-issue-count]').exists()).toBe(false)
+    expect(wrapper.findAll('.option-count').map((c) => c.text())).toEqual(['–', '–'])
+  })
+
+  it("the server's answer replaces the phone's number", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes('herd-summary'))
+        return Promise.resolve({
+          data: { total: 12, by_status: [{ status: 'pregnant', count: 4 }] },
+        })
+      if (url.includes('health-issues'))
+        return Promise.resolve({ data: [], headers: { 'x-total-count': '9' } })
+      return hang()
+    })
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.herd-card').attributes('data-herd-total')).toBe('12')
+    expect(wrapper.find('[data-issue-count]').attributes('data-issue-count')).toBe('9')
+  })
+
+  it("an issue changed here and not sent yet keeps the phone's count", async () => {
+    await db.syncQueue.add({
+      id: 'i1',
+      entityType: 'healthIssues',
+      action: 'update',
+      data: { status: 'resolved' },
+      createdAt: 'x',
+      attempts: 0,
+    })
+    await db.healthIssues.update('i1', { status: 'resolved' })
+    mockGet.mockImplementation((url) =>
+      url.includes('health-issues')
+        ? Promise.resolve({ data: [], headers: { 'x-total-count': '2' } })
+        : hang()
+    )
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    // The server still counts i1 as open; the phone knows it was resolved here
+    expect(wrapper.find('[data-issue-count]').attributes('data-issue-count')).toBe('1')
+  })
+
+  it("offline: no request at all, the phone's numbers stand", async () => {
+    connection.value = 'offline'
+    setAdmin()
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    expect(mockGet).not.toHaveBeenCalled()
+    expect(wrapper.find('.herd-card').attributes('data-herd-total')).toBe('2')
+  })
+
+  it('a worker without the permissions gets no card, no request and no phone read', async () => {
+    const issues = vi.spyOn(db.healthIssues, 'toArray')
+    const animals = vi.spyOn(db.animals, 'toArray')
+    setWorker(['can_record_milk'])
+    setAllFlags()
+    const wrapper = mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    expect(mockGet).not.toHaveBeenCalled()
+    expect(issues).not.toHaveBeenCalled()
+    expect(animals).not.toHaveBeenCalled()
+    expect(wrapper.find('.herd-card').attributes('data-herd-total')).toBeUndefined()
+    expect(wrapper.find('[data-issue-count]').exists()).toBe(false)
+    expect(wrapper.find('[data-withdrawal-count]').exists()).toBe(false)
+  })
+
+  it('a module switched off asks for nothing', async () => {
+    setAdmin()
+    const store = useFeatureFlagsStore()
+    store.flags = {
+      breeding: false,
+      milkRecording: false,
+      healthIssues: false,
+      treatments: false,
+      analytics: false,
+    }
+    mount(DashboardView, { global: { stubs } })
+    await flushPromises()
+
+    const urls = mockGet.mock.calls.map((c) => c[0])
+    expect(urls.some((u) => u.includes('health-issues') || u.includes('withdrawal'))).toBe(false)
   })
 })

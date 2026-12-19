@@ -126,9 +126,9 @@
         />
       </div>
 
-      <!-- Empty state -->
+      <!-- Empty state (or: the phone never downloaded the events and the server did not answer) -->
       <div v-else class="empty-state">
-        <p>{{ t('breeding.noEvents') }}</p>
+        <p>{{ breedingStore.notOnPhone ? t('common.notOnPhoneYet') : t('breeding.noEvents') }}</p>
       </div>
 
       <!-- Pagination -->

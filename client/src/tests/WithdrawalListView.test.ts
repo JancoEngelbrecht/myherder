@@ -107,6 +107,20 @@ describe('WithdrawalListView', () => {
     expect(wrapper.find('.filter-chips').exists()).toBe(false)
   })
 
+  it('says the phone has not downloaded yet instead of "all clear"', async () => {
+    const store = useTreatmentsStore()
+    vi.spyOn(store, 'fetchWithdrawal').mockResolvedValue(undefined)
+    store.withdrawalCows = []
+    store.loadingWithdrawal = false
+    store.withdrawalNotOnPhone = true
+
+    const wrapper = mount(WithdrawalListView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+    expect(wrapper.find('.clear-state').exists()).toBe(false)
+  })
+
   it('shows spinner while loading', async () => {
     const store = useTreatmentsStore()
     vi.spyOn(store, 'fetchWithdrawal').mockResolvedValue(undefined)

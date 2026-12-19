@@ -186,7 +186,10 @@ describe('AnimalTreatmentHistoryView', () => {
     animalsStore = useAnimalsStore()
     treatmentsStore = useTreatmentsStore()
 
-    vi.spyOn(animalsStore, 'fetchOne').mockResolvedValue(MOCK_ANIMAL)
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
     vi.spyOn(treatmentsStore, 'fetchByCow').mockResolvedValue(MOCK_TREATMENTS)
     vi.spyOn(treatmentsStore, 'getCowTreatments').mockReturnValue(MOCK_TREATMENTS)
   })
@@ -212,6 +215,15 @@ describe('AnimalTreatmentHistoryView', () => {
     expect(treatmentLinks.length).toBeGreaterThan(0)
   })
 
+  it('an empty list from a phone that has not downloaded yet is not "no treatments"', async () => {
+    treatmentsStore.getCowTreatments = vi.fn().mockReturnValue([])
+    treatmentsStore.cowNotOnPhone = true
+    const wrapper = mount(AnimalTreatmentHistoryView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+
   it('shows empty state when no treatments exist', async () => {
     treatmentsStore.fetchByCow = vi.fn().mockResolvedValue([])
     treatmentsStore.getCowTreatments = vi.fn().mockReturnValue([])
@@ -223,5 +235,26 @@ describe('AnimalTreatmentHistoryView', () => {
       html.toLowerCase().includes('no treatment') ||
       html.toLowerCase().includes('geen behandeling')
     expect(hasEmpty).toBe(true)
+  })
+
+  it('loads her and the list side by side, not one after the other', async () => {
+    animalsStore.fetchForView = vi.fn(() => new Promise(() => {}))
+    mount(AnimalTreatmentHistoryView, { global: { stubs } })
+    await flushPromises()
+    expect(treatmentsStore.fetchByCow).toHaveBeenCalledWith('animal-1')
+  })
+
+  it('says so when she is not on the phone yet (no red error)', async () => {
+    animalsStore.fetchForView = vi.fn().mockResolvedValue({ animal: null, state: 'notOnPhone' })
+    const wrapper = mount(AnimalTreatmentHistoryView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+  })
+
+  it('a refusal (4xx) of the list still shows', async () => {
+    treatmentsStore.error = 'Not allowed'
+    const wrapper = mount(AnimalTreatmentHistoryView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.find('.error-state').exists()).toBe(true)
   })
 })

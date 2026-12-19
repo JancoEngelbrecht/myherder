@@ -26,6 +26,8 @@ vi.mock('../services/syncManager', () => {
     connection: { value: 'online' },
     WRITE_TIMEOUT_MS: 8000,
     noteUnreachable: vi.fn(),
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
     isOnline: ref(true),
     pendingCount: ref(0),
     isSyncing: ref(false),

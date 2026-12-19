@@ -8,8 +8,8 @@
         {{ resolveError(breedingStore.error, t) }}
       </div>
 
-      <!-- Loading -->
-      <div v-if="breedingStore.loading" class="empty-state">
+      <!-- Loading: only until something is on screen (the phone's copy shows at once) -->
+      <div v-if="loading" class="empty-state">
         <span class="spinner" />
         <p>{{ t('common.loading') }}</p>
       </div>
@@ -26,8 +26,11 @@
               <span class="stat-num">{{ openCount }}</span>
               <span class="stat-lbl">{{ t('breeding.stats.open') }}</span>
             </div>
-            <div class="stat-pill stat-due" :class="{ 'has-alerts': dueSoonCount > 0 }">
-              <span class="stat-num">{{ dueSoonCount }}</span>
+            <div
+              class="stat-pill stat-due"
+              :class="{ 'has-alerts': upcomingKnown && dueSoonCount > 0 }"
+            >
+              <span class="stat-num">{{ upcomingKnown ? dueSoonCount : '–' }}</span>
               <span class="stat-lbl">{{ t('breeding.stats.dueSoon') }}</span>
             </div>
           </div>
@@ -99,6 +102,8 @@ const pregnantCount = computed(
   () => animalsStore.animals.filter((c) => c.sex !== 'male' && c.status === 'pregnant').length
 )
 
+const lastCalvings = ref(new Map<string, string>())
+
 // Ready to breed: the Animals list's rule — heifers old enough to breed, cows past
 // the waiting period after calving; not pregnant, sold or dead
 const openCount = computed(
@@ -107,15 +112,22 @@ const openCount = computed(
       computeIsReadyToBreed(
         c,
         c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
-        c.last_calving_date ?? null
+        // Animals pulled from the server carry no last_calving_date: use the cached calvings
+        c.last_calving_date ?? lastCalvings.value.get(c.id) ?? null
       )
     ).length
 )
 
+const loading = computed(
+  () => breedingStore.loading || breedingStore.upcomingLoading || animalsStore.loading
+)
+// The phone never downloaded the alerts and the server did not answer: not zero, not known
+const upcomingKnown = computed(() => !breedingStore.upcomingNotOnPhone)
+
 const dueSoonCount = computed(() => breedingStore.upcoming.calvings.length)
 
 // ── Notification card ────────────────────────────────────────────────────────
-const notificationCount = computed(() => breedingStore.upcomingCount)
+const notificationCount = computed(() => (upcomingKnown.value ? breedingStore.upcomingCount : 0))
 
 const overdueCount = computed(() => breedingStore.upcoming.needsAttention.length)
 const upcomingOnlyCount = computed(
@@ -128,6 +140,7 @@ const upcomingOnlyCount = computed(
 )
 
 const notificationSubtitle = computed(() => {
+  if (!upcomingKnown.value) return t('common.notOnPhoneYet')
   const parts = []
   if (overdueCount.value > 0) parts.push(t('breeding.overdueCount', { count: overdueCount.value }))
   if (upcomingOnlyCount.value > 0)
@@ -136,10 +149,13 @@ const notificationSubtitle = computed(() => {
 })
 
 // ── Recent events card ───────────────────────────────────────────────────────
-const latestEvent = ref(null)
+// The store's list holds the one newest event this screen asked for
+const latestEvent = computed(() => breedingStore.events[0] ?? null)
 
 const latestEventLabel = computed(() => {
-  if (!latestEvent.value) return t('breeding.noEvents')
+  if (!latestEvent.value) {
+    return breedingStore.notOnPhone ? t('common.notOnPhoneYet') : t('breeding.noEvents')
+  }
   const ev = latestEvent.value
   const type = t(`breeding.eventTypes.${ev.event_type}`)
   return t('breeding.lastEvent', { type, tag: ev.tag_number || ev.animal_name || '' })
@@ -147,14 +163,16 @@ const latestEventLabel = computed(() => {
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 onMounted(async () => {
-  // Always load the whole herd: the Animals list leaves only one page (20) in the store.
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive().catch(() => {})
-  await animalsStore.fetchAll()
-  const [eventsData] = await Promise.all([
+  // Side by side: the herd, the newest event, the alerts. Each shows as soon as the phone
+  // (or the server, when the phone has nothing) has it. The whole herd is loaded because the
+  // Animals list leaves only one page (20) in the store.
+  await Promise.all([
+    animalsStore.fetchAll(),
     breedingStore.fetchAll({ limit: 1 }),
     breedingStore.fetchUpcoming(),
+    breedingStore.lastCalvingDates().then((dates) => (lastCalvings.value = dates)),
   ])
-  if (eventsData?.length) latestEvent.value = eventsData[0]
 })
 </script>
 

@@ -41,6 +41,9 @@ vi.mock('../services/syncManager', () => {
     init: vi.fn(),
     destroyListeners: vi.fn(),
     isOfflineError: vi.fn().mockReturnValue(false),
+    // read helpers of the phone-first lists
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
     enqueue: vi.fn(),
     dequeueByEntityId: vi.fn(),
     pushChanges: vi.fn().mockResolvedValue(undefined),

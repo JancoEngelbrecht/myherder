@@ -1,8 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import api from '../services/api'
-import db from '../db/indexedDB'
-import { isOfflineError } from '../services/syncManager'
+import { readReferenceList } from '../services/referenceRead'
 import { useAuthStore } from './auth'
 
 // Cattle fallback config — used when species data hasn't loaded yet
@@ -68,41 +67,61 @@ export const useSpeciesStore = defineStore('species', () => {
   const all = ref<any[]>([])
   const loading = ref(false)
 
-  async function fetchAll() {
+  // Only the latest read applies: a slow answer must not replace a newer one
+  let loadSeq = 0
+
+  /** A stored row as the store holds it: config decoded (an unreadable one becomes empty). */
+  function decode(row: any) {
+    let config = row.config ?? {}
+    if (typeof config === 'string') {
+      try {
+        config = JSON.parse(config)
+      } catch {
+        config = {}
+      }
+    }
+    return { ...row, config }
+  }
+
+  /**
+   * Phone first, server after. The promise resolves once species are on screen; a
+   * refusal (not a missing answer) rejects only when the phone had nothing to show.
+   */
+  function fetchAll(): Promise<void> {
+    const seq = ++loadSeq
+    const isLatest = () => seq === loadSeq
     loading.value = true
-    try {
-      const { data } = await api.get('/species')
-      all.value = data
-      await db.species.bulkPut(
-        data.map((sp: any) => ({
+    return new Promise((resolve, reject) => {
+      readReferenceList({
+        tableName: 'species',
+        current: () => all.value,
+        remote: async (config) => (await api.get('/species', config)).data,
+        fromPhone: (stored) => stored.map(decode),
+        toStored: (sp) => ({
           ...sp,
           config: typeof sp.config === 'string' ? sp.config : JSON.stringify(sp.config),
-        }))
-      )
-    } catch (err) {
-      if (!isOfflineError(err)) throw err
-      // Offline fallback — try IndexedDB
-      try {
-        const local = await db.species.toArray()
-        if (local.length) {
-          all.value = local.map((row: any) => {
-            let config = {}
-            if (row.config) {
-              try {
-                config = typeof row.config === 'string' ? JSON.parse(row.config) : row.config
-              } catch {
-                config = {}
-              }
-            }
-            return { ...row, config }
-          })
-        }
-      } catch {
-        // IndexedDB unavailable (private mode) — species data stays empty, getters use CATTLE_FALLBACK
-      }
-    } finally {
-      loading.value = false
-    }
+        }),
+        show: (rows) => {
+          all.value = rows.map(decode)
+        },
+        isLatest,
+        onShown: () => {
+          if (isLatest()) loading.value = false
+          resolve()
+        },
+      })
+        .then((outcome) => {
+          if (outcome.error && !outcome.noAnswer && outcome.source === 'none') {
+            reject(outcome.error)
+          } else {
+            resolve()
+          }
+        })
+        .catch(() => resolve())
+        .finally(() => {
+          if (isLatest()) loading.value = false
+        })
+    })
   }
 
   /** Get species by ID. Falls back to cattle config if not found. */

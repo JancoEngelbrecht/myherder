@@ -13,7 +13,13 @@
         <p>{{ t('common.loading') }}</p>
       </div>
 
+      <div v-else-if="missingMessage" class="empty-state">
+        <p>{{ missingMessage }}</p>
+      </div>
+
       <template v-else>
+        <div v-if="viewError" class="error-box">{{ viewError }}</div>
+
         <!-- Status banner -->
         <div class="status-banner" :class="bannerClass">
           <span class="banner-icon"><AppIcon :name="bannerIcon" :size="28" /></span>
@@ -127,7 +133,9 @@
           </div>
 
           <div v-else class="empty-state">
-            <p>{{ t('breeding.noEvents') }}</p>
+            <p>
+              {{ breedingStore.notOnPhone ? t('common.notOnPhoneYet') : t('breeding.noEvents') }}
+            </p>
           </div>
         </section>
       </template>
@@ -156,7 +164,7 @@ import BreedingEventCard from '../components/molecules/BreedingEventCard.vue'
 import AlertMuteToggles from '../components/molecules/AlertMuteToggles.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
-import { useAnimalsStore } from '../stores/animals'
+import { useAnimalsStore, type AnimalView } from '../stores/animals'
 import { useAuthStore } from '../stores/auth'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useToast } from '../composables/useToast'
@@ -180,7 +188,24 @@ const loading = ref(true)
 const deleteTargetId = ref(null)
 const deleting = ref(false)
 
-const animal = computed(() => animalsStore.animals.find((c) => c.id === animalId.value) ?? null)
+// The animal comes from the phone first, the server's copy replaces it (animals.fetchForView)
+const animal = ref<any>(null)
+const viewState = ref<AnimalView['state']>('found')
+const viewError = ref('')
+
+function applyView(view: AnimalView) {
+  animal.value = view.animal
+  viewState.value = view.state
+  viewError.value = view.error ? resolveError(view.error, t) : ''
+}
+
+// Why there is no animal to show (nothing is drawn from a missing one)
+const missingMessage = computed(() => {
+  if (viewState.value === 'notFound') return t('errors.notFound')
+  if (viewState.value === 'notOnPhone') return t('common.notOnPhoneYet')
+  if (viewState.value === 'error') return viewError.value
+  return ''
+})
 
 // Newest first by instant (cached rows can mix date formats)
 const byDateDesc = (a, b) => Date.parse(b.event_date) - Date.parse(a.event_date)
@@ -317,9 +342,22 @@ async function doDelete() {
 onMounted(async () => {
   loading.value = true
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive().catch(() => {})
-  // The store may hold only one page of the Animals list — load the herd if she isn't in it.
-  if (!animalsStore.animals.some((a) => a.id === animalId.value)) await animalsStore.fetchAll()
-  animalEvents.value = await breedingStore.fetchForCow(animalId.value)
+  // Side by side: she and her events each show as soon as the phone (or the server) has them
+  // (a later answer must not be overwritten by the first one's late arrival here)
+  let viewUpdated = false
+  let eventsUpdated = false
+  const [view, events] = await Promise.all([
+    animalsStore.fetchForView(animalId.value, (later) => {
+      viewUpdated = true
+      applyView(later)
+    }),
+    breedingStore.fetchForCow(animalId.value, (rows) => {
+      eventsUpdated = true
+      animalEvents.value = rows
+    }),
+  ])
+  if (!viewUpdated) applyView(view)
+  if (!eventsUpdated) animalEvents.value = events
   loading.value = false
 })
 </script>

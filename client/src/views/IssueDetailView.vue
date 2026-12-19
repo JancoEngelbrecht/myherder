@@ -91,6 +91,10 @@
           <div v-if="loadingComments" class="comments-spinner">
             <div class="spinner" />
           </div>
+          <!-- Comments are never kept on the phone: without signal say so, not "no comments" -->
+          <p v-else-if="!commentsList.length && commentsOffline" class="no-comments">
+            {{ t('healthIssues.commentsNeedSignal') }}
+          </p>
           <p v-else-if="!commentsList.length" class="no-comments">
             {{ t('healthIssues.noComments') }}
           </p>
@@ -189,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useHealthIssuesStore } from '../stores/healthIssues'
@@ -197,6 +201,7 @@ import { useIssueTypesStore } from '../stores/issueTypes'
 import { useAuthStore } from '../stores/auth'
 import { formatDate, formatDateTime } from '../utils/format'
 import { extractApiError, resolveError } from '../utils/apiError'
+import { NotOnPhoneError } from '../utils/phoneRead'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import TeatSelector from '../components/molecules/TeatSelector.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
@@ -221,6 +226,22 @@ const postingComment = ref(false)
 const deleteCommentId = ref(null)
 
 const commentsList = computed(() => healthIssuesStore.getComments(route.params.id as string))
+const commentsOffline = computed(
+  () => !!healthIssuesStore.commentsOffline[route.params.id as string]
+)
+
+// The phone's copy shows first; the server's answer lands in the store a moment later
+watch(
+  () => healthIssuesStore.getById(route.params.id as string),
+  (row) => {
+    if (row && issue.value) issue.value = row
+    // The server says it is gone (deleted elsewhere); not our own delete, which navigates away
+    else if (!row && issue.value && !deleting.value) {
+      issue.value = null
+      error.value = t('common.error')
+    }
+  }
+)
 
 const affectedTeats = computed(() => {
   const teats = issue.value?.affected_teats
@@ -238,8 +259,8 @@ async function load() {
   error.value = ''
   try {
     issue.value = await healthIssuesStore.fetchOne(route.params.id as string)
-  } catch {
-    error.value = t('common.error')
+  } catch (err) {
+    error.value = err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.error')
   } finally {
     loading.value = false
   }

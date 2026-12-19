@@ -149,13 +149,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useTreatmentsStore } from '../stores/treatments'
 import { useAuthStore } from '../stores/auth'
 import { formatDateTime } from '../utils/format'
 import { extractApiError, resolveError } from '../utils/apiError'
+import { NotOnPhoneError } from '../utils/phoneRead'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
@@ -184,13 +185,26 @@ const isMeatActive = computed(
     new Date(treatment.value.withdrawal_end_meat) > new Date()
 )
 
+// The phone's copy shows first; the server's answer lands in the store a moment later
+watch(
+  () => treatmentsStore.getById(route.params.id as string),
+  (row) => {
+    if (row && treatment.value) treatment.value = row
+    // The server says it is gone (deleted elsewhere); not our own delete, which navigates away
+    else if (!row && treatment.value && !deleting.value) {
+      treatment.value = null
+      error.value = t('common.error')
+    }
+  }
+)
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
     treatment.value = await treatmentsStore.fetchOne(route.params.id as string)
-  } catch {
-    error.value = t('common.error')
+  } catch (err) {
+    error.value = err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.error')
   } finally {
     loading.value = false
   }

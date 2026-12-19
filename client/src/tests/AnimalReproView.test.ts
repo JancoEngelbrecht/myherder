@@ -125,8 +125,10 @@ describe('AnimalReproView', () => {
     const breedingStore = useBreedingEventsStore()
     vi.spyOn(breedingStore, 'fetchForCow').mockReturnValue(new Promise(() => {})) // never resolves
     const animalsStore = useAnimalsStore()
-    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
-    animalsStore.animals = [MOCK_ANIMAL]
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
 
     const breedTypesStore = useBreedTypesStore()
     vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
@@ -141,8 +143,10 @@ describe('AnimalReproView', () => {
     const breedingStore = useBreedingEventsStore()
     vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(MOCK_EVENTS)
     const animalsStore = useAnimalsStore()
-    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
-    animalsStore.animals = [MOCK_ANIMAL]
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
 
     const breedTypesStore = useBreedTypesStore()
     vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
@@ -158,8 +162,10 @@ describe('AnimalReproView', () => {
     const breedingStore = useBreedingEventsStore()
     vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(MOCK_EVENTS)
     const animalsStore = useAnimalsStore()
-    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
-    animalsStore.animals = [MOCK_ANIMAL]
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
 
     const breedTypesStore = useBreedTypesStore()
     vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
@@ -175,8 +181,10 @@ describe('AnimalReproView', () => {
     const breedingStore = useBreedingEventsStore()
     vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue([])
     const animalsStore = useAnimalsStore()
-    vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
-    animalsStore.animals = [MOCK_ANIMAL]
+    vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+      animal: MOCK_ANIMAL,
+      state: 'found',
+    })
 
     const breedTypesStore = useBreedTypesStore()
     vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
@@ -188,13 +196,96 @@ describe('AnimalReproView', () => {
     expect(wrapper.find('.empty-state').exists()).toBe(true)
   })
 
+  describe('phone first (Phase 26.3)', () => {
+    function setup(view: any, events: any[] = []) {
+      const breedingStore = useBreedingEventsStore()
+      vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(events)
+      const animalsStore = useAnimalsStore()
+      const fetchForView = vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue(view)
+      const breedTypesStore = useBreedTypesStore()
+      vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
+      return { fetchForView, breedingStore, animalsStore }
+    }
+
+    it('loads her and her events side by side (neither waits for the other)', async () => {
+      const first = new Promise(() => {})
+      const breedingStore = useBreedingEventsStore()
+      const fetchForCow = vi.spyOn(breedingStore, 'fetchForCow').mockReturnValue(first as any)
+      const animalsStore = useAnimalsStore()
+      const fetchForView = vi
+        .spyOn(animalsStore, 'fetchForView')
+        .mockResolvedValue({ animal: MOCK_ANIMAL, state: 'found' })
+      vi.spyOn(useBreedTypesStore(), 'fetchActive').mockResolvedValue()
+
+      mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+
+      expect(fetchForView).toHaveBeenCalledWith('animal-1', expect.any(Function))
+      expect(fetchForCow).toHaveBeenCalledWith('animal-1', expect.any(Function))
+    })
+
+    it('says so when she is not found (deleted elsewhere)', async () => {
+      setup({ animal: null, state: 'notFound' })
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+
+      expect(wrapper.find('.status-banner').exists()).toBe(false)
+      expect(wrapper.find('.empty-state').text()).toBeTruthy()
+    })
+
+    it('says the data is not on the phone yet', async () => {
+      setup({ animal: null, state: 'notOnPhone' })
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+
+      expect(wrapper.find('.status-banner').exists()).toBe(false)
+      expect(wrapper.find('.empty-state').text()).toContain('notOnPhoneYet')
+    })
+
+    it('a refusal shows beside the phone’s copy', async () => {
+      setup({ animal: MOCK_ANIMAL, state: 'found', error: 'Server says no' })
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+
+      expect(wrapper.find('.error-box').text()).toContain('Server says no')
+      expect(wrapper.find('.status-banner').exists()).toBe(true)
+    })
+
+    it('the server’s later copy of her and of her events replaces the phone’s', async () => {
+      const { fetchForView, breedingStore } = setup({ animal: MOCK_ANIMAL, state: 'found' }, [])
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+      expect(wrapper.findAll('.breeding-event-card')).toHaveLength(0)
+
+      const onLaterView = fetchForView.mock.calls[0][1] as any
+      const onLaterEvents = (breedingStore.fetchForCow as any).mock.calls[0][1]
+      onLaterView({ animal: { ...MOCK_ANIMAL, tag_number: '777' }, state: 'found' })
+      onLaterEvents(MOCK_EVENTS)
+      await flushPromises()
+
+      expect(wrapper.findAll('.breeding-event-card')).toHaveLength(2)
+      expect(wrapper.text()).toContain('777')
+    })
+
+    it('the events list says "not on the phone yet" instead of "no events"', async () => {
+      const { breedingStore } = setup({ animal: MOCK_ANIMAL, state: 'found' }, [])
+      breedingStore.notOnPhone = true
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('notOnPhoneYet')
+    })
+  })
+
   describe('Phase 20E: dates', () => {
     async function mountWith(events: any[], animal: any = MOCK_ANIMAL) {
       const breedingStore = useBreedingEventsStore()
       vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(events)
       const animalsStore = useAnimalsStore()
-      vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue()
-      animalsStore.animals = [animal]
+      vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+        animal: animal,
+        state: 'found',
+      })
       const breedTypesStore = useBreedTypesStore()
       vi.spyOn(breedTypesStore, 'fetchActive').mockResolvedValue()
       ;(breedTypesStore as any).activeTypes = [{ id: 'bt-1', gestation_days: 283 }]

@@ -239,6 +239,23 @@ describe('IssueDetailView', () => {
     expect(wrapper.text()).toContain('Improving')
   })
 
+  it('without signal the comments card says they need signal, not "no comments"', async () => {
+    healthIssuesStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ISSUE)
+    healthIssuesStore.commentsOffline = { 'issue-1': true }
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('healthIssues.commentsNeedSignal')
+    expect(wrapper.text()).not.toContain('healthIssues.noComments')
+  })
+
+  it('an issue the phone does not have yet says so', async () => {
+    const { NotOnPhoneError } = await import('../utils/phoneRead')
+    healthIssuesStore.fetchOne = vi.fn().mockRejectedValue(new NotOnPhoneError())
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.notOnPhoneYet')
+  })
+
   it('admin sees delete button', async () => {
     authStore.user = { id: 'user-1', role: 'admin', permissions: [] }
     healthIssuesStore.fetchOne = vi.fn().mockResolvedValue(MOCK_ISSUE)

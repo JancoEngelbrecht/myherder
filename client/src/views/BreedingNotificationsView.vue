@@ -32,7 +32,7 @@
       </div>
 
       <!-- Loading -->
-      <div v-if="breedingStore.loading" class="empty-state">
+      <div v-if="breedingStore.loading || breedingStore.upcomingLoading" class="empty-state">
         <span class="spinner" />
         <p>{{ t('common.loading') }}</p>
       </div>
@@ -268,7 +268,13 @@
 
         <!-- Empty -->
         <div v-if="filteredTotalCount === 0" class="empty-state">
-          <p>{{ t('breeding.noNotifications') }}</p>
+          <p>
+            {{
+              breedingStore.upcomingNotOnPhone
+                ? t('common.notOnPhoneYet')
+                : t('breeding.noNotifications')
+            }}
+          </p>
         </div>
       </template>
 
@@ -332,7 +338,13 @@
         </section>
 
         <div v-else class="empty-state">
-          <p>{{ t('breeding.noNotifications') }}</p>
+          <p>
+            {{
+              breedingStore.upcomingNotOnPhone
+                ? t('common.notOnPhoneYet')
+                : t('breeding.noNotifications')
+            }}
+          </p>
         </div>
       </template>
     </div>
@@ -654,6 +666,8 @@ async function doDismiss() {
   dismissing.value = true
   try {
     await breedingStore.dismissEvent(dismissTarget.value.id)
+    // A dismiss kept on this phone (no signal) leaves the list as it was: show the phone's own
+    await breedingStore.refreshUpcomingFromPhone()
   } catch (err) {
     if (!isOfflineError(err)) toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {

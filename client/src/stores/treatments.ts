@@ -4,12 +4,36 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { queueDeletes, writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
-import { WRITE_TIMEOUT_MS, connection, isOfflineError } from '../services/syncManager'
+import {
+  WRITE_TIMEOUT_MS,
+  connection,
+  isOfflineError,
+  queuedChanges,
+} from '../services/syncManager'
+import { readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
+import { readAnimalRows, readOneRow } from '../services/phoneFirstRows'
+import { phoneWithdrawals } from '../services/phoneWithdrawals'
 import { splitCost } from '../utils/splitCost'
 import { NON_MILKING_PHASES, maxWithdrawalDates } from '../utils/withdrawal'
 import { extractApiError } from '../utils/apiError'
+import { createChangeLog } from '../utils/changeLog'
+import { NotOnPhoneError, mayRead, phoneFinishedPull } from '../utils/phoneRead'
+import {
+  fillTreatment,
+  loadTreatmentLookups,
+  sortTreatmentsNewestFirst,
+  userNamesOf,
+} from '../utils/treatmentDisplay'
+import { mergeWithdrawals } from '../utils/withdrawalList'
 import { computeLifePhase } from './animals'
+import { useAuthStore } from './auth'
 import { useSpeciesStore } from './species'
+
+/** Copies of the treatments with tag, animal, medicines and giver filled in, for display only. */
+async function fillTreatments(rows: any[]) {
+  const lookups = await loadTreatmentLookups(rows, userNamesOf(useAuthStore().user))
+  return rows.map((r) => fillTreatment(r, lookups))
+}
 
 export const useTreatmentsStore = defineStore('treatments', () => {
   const treatments = ref<any[]>([])
@@ -19,117 +43,158 @@ export const useTreatmentsStore = defineStore('treatments', () => {
   const loadingWithdrawal = ref(false)
   const loadingOne = ref(false)
   const error = ref<string | null>(null)
+  // Where the withdrawal list on screen came from: the server (trusted), the phone's own
+  // work, or nothing yet
+  const withdrawalSource = ref<'server' | 'phone' | 'none'>('none')
+  // The phone never finished downloading and the server did not answer: what is shown
+  // (maybe nothing) may be incomplete, which is not the same as "all clear"
+  const withdrawalNotOnPhone = ref(false)
+  const cowNotOnPhone = ref(false)
 
-  async function fetchByCow(cowId: string) {
-    loadingByCow.value = true
-    error.value = null
-    try {
-      const { data } = await api.get('/treatments', { params: { animal_id: cowId } })
-      treatments.value = [...treatments.value.filter((t) => t.animal_id !== cowId), ...data]
-      await db.treatments.bulkPut(data)
-      return data
-    } catch (err) {
-      const local = await db.treatments.where('animal_id').equals(cowId).toArray()
-      treatments.value = [...treatments.value.filter((t) => t.animal_id !== cowId), ...local]
-      error.value = extractApiError(err)
-      return local
-    } finally {
-      loadingByCow.value = false
+  // What this phone saved or removed while a read was out; the read's answer never undoes it
+  const changes = createChangeLog()
+  // Only the latest read of a list applies; counters keep the spinners honest when reads overlap
+  let withdrawalSeq = 0
+  const byCowSeq = new Map<string, number>()
+  const oneSeq = new Map<string, number>()
+  const pending = { byCow: 0, one: 0 }
+
+  function startSpinner(kind: 'byCow' | 'one') {
+    const flag = kind === 'byCow' ? loadingByCow : loadingOne
+    pending[kind]++
+    flag.value = true
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      pending[kind]--
+      flag.value = pending[kind] > 0
     }
   }
 
-  async function fetchWithdrawal() {
-    loadingWithdrawal.value = true
-    error.value = null
-    try {
-      const { data } = await api.get('/treatments/withdrawal')
-      withdrawalCows.value = data
-      return data
-    } catch (err) {
-      // Offline fallback: replicate server grouping (one entry per cow, latest milk or meat withdrawal)
-      const now = new Date().toISOString()
-      const all = await db.treatments.toArray()
-      const active = all.filter(
-        (t: any) =>
-          (t.withdrawal_end_milk && t.withdrawal_end_milk > now) ||
-          (t.withdrawal_end_meat && t.withdrawal_end_meat > now)
-      )
+  /**
+   * All treatments of one cow: the phone's copy at once, the server's complete answer
+   * after. Resolves as soon as something is on screen. Never throws; a refusal sets `error`.
+   */
+  function fetchByCow(cowId: string): Promise<any[]> {
+    return new Promise((resolve) => {
+      const seq = (byCowSeq.get(cowId) ?? 0) + 1
+      byCowSeq.set(cowId, seq)
+      const isLatest = () => byCowSeq.get(cowId) === seq
+      const release = startSpinner('byCow')
+      const done = () => {
+        release()
+        resolve(getCowTreatments(cowId))
+      }
+      error.value = null
+      loadByCow(cowId, isLatest, done)
+        .catch((e) => console.warn('[treatments] load failed', e))
+        .finally(done)
+    })
+  }
 
-      const byCow: Record<string, any> = {}
-      for (const t of active) {
-        const existing = byCow[t.animal_id]
-        if (!existing) {
-          byCow[t.animal_id] = { ...t }
-          continue
-        }
-        if (
-          t.withdrawal_end_milk &&
-          (!existing.withdrawal_end_milk || t.withdrawal_end_milk > existing.withdrawal_end_milk)
-        ) {
-          existing.withdrawal_end_milk = t.withdrawal_end_milk
-          existing.medication_name = t.medication_name
-          existing.treatment_date = t.treatment_date
-        }
-        if (
-          t.withdrawal_end_meat &&
-          (!existing.withdrawal_end_meat || t.withdrawal_end_meat > existing.withdrawal_end_meat)
-        ) {
-          existing.withdrawal_end_meat = t.withdrawal_end_meat
-        }
+  async function loadByCow(cowId: string, isLatest: () => boolean, shown: () => void) {
+    const { outcome, whole } = await readAnimalRows({
+      table: 'treatments',
+      animalId: cowId,
+      allowed: mayRead('can_log_treatments'),
+      log: changes,
+      isLatest,
+      shown: () => treatments.value.filter((t) => t.animal_id === cowId),
+      show: (rows) => {
+        treatments.value = [...treatments.value.filter((t) => t.animal_id !== cowId), ...rows]
+      },
+      onShown: shown,
+      fill: fillTreatments,
+      remote: async (config) =>
+        (await api.get('/treatments', { params: { animal_id: cowId }, ...config })).data,
+      sort: sortTreatmentsNewestFirst,
+    })
+    if (outcome.stale || !isLatest()) return
+    cowNotOnPhone.value = outcome.source !== 'server' && !whole
+    if (outcome.error && !outcome.noAnswer) error.value = extractApiError(outcome.error)
+  }
+
+  /**
+   * Animals on withdrawal. The phone works the list out from its own treatments at once
+   * (the server's rules, utils/withdrawalList.ts); the server's list follows, plus
+   * treatments still unsent here. `withdrawalSource` says which one is on screen: only a
+   * server list may be trusted to clear a warning. Never throws.
+   */
+  function fetchWithdrawal(): Promise<any[]> {
+    return new Promise((resolve) => {
+      const seq = ++withdrawalSeq
+      const isLatest = () => seq === withdrawalSeq
+      loadingWithdrawal.value = true
+      error.value = null
+      const onShown = () => {
+        loadingWithdrawal.value = false
+        resolve(withdrawalCows.value)
       }
-      // Resolve sex + life phase from cached animals so the frontend can split milk vs meat
-      const animalIds = Object.keys(byCow)
-      if (animalIds.length > 0) {
-        const animalList = await db.animals.bulkGet(animalIds)
-        // Try to fetch breed types for accurate life phase thresholds
-        const breedTypeIds = [
-          ...new Set(
-            animalList.filter((a: any) => a?.breed_type_id).map((a: any) => a.breed_type_id)
-          ),
-        ]
-        const breedTypeMap: Record<string, any> = {}
-        try {
-          if (breedTypeIds.length) {
-            const bts = await db.breedTypes.bulkGet(breedTypeIds as string[])
-            for (const bt of bts) {
-              if (bt) breedTypeMap[bt.id] = bt
-            }
-          }
-        } catch {
-          // breed_types table may not exist offline — use defaults
+      loadWithdrawal(isLatest, onShown)
+        .catch((e) => console.warn('[treatments] withdrawal load failed', e))
+        .finally(() => {
+          if (isLatest()) loadingWithdrawal.value = false
+          resolve(withdrawalCows.value)
+        })
+    })
+  }
+
+  async function loadWithdrawal(isLatest: () => boolean, onShown: () => void) {
+    const sameDb = sameFarmDb()
+    if (!mayRead('can_log_treatments')) {
+      // Not this user's data: no request, none of the phone's rows, no message
+      withdrawalCows.value = []
+      withdrawalSource.value = 'none'
+      withdrawalNotOnPhone.value = false
+      onShown()
+      return
+    }
+    const mark = changes.mark()
+    const whole = await phoneFinishedPull()
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+
+    const outcome = await readLocalFirst<any[]>({
+      isLatest,
+      tryServerWithoutLocal: true,
+      local: async () => {
+        // A phone that never finished downloading can't say "none": wait for the server
+        if (!whole && !(await db.treatments.count())) return null
+        return phoneWithdrawals()
+      },
+      remote: async (config) => {
+        queuedNow = await watchQueued('treatments')
+        return (await api.get('/treatments/withdrawal', config)).data
+      },
+      apply: async (list, { fromCache }) => {
+        if (fromCache) {
+          withdrawalCows.value = list
+          withdrawalSource.value = 'phone'
+          onShown()
+          return
         }
-        for (const animal of animalList) {
-          if (animal && byCow[animal.id]) {
-            byCow[animal.id].sex = animal.sex
-            byCow[animal.id].tag_number = byCow[animal.id].tag_number || animal.tag_number
-            byCow[animal.id].animal_name = byCow[animal.id].animal_name || animal.name
-            byCow[animal.id].life_phase = computeLifePhase(
-              animal,
-              breedTypeMap[animal.breed_type_id] ?? null,
-              useSpeciesStore().lifePhasesFor(animal)
-            )
-          }
-        }
-      }
-      // Mirror server logic: null out milk withdrawal for non-milking life phases
-      const nowMs = Date.now()
-      for (const id of Object.keys(byCow)) {
-        const entry = byCow[id]
-        if (entry.sex === 'male' || NON_MILKING_PHASES.has(entry.life_phase)) {
-          entry.withdrawal_end_milk = null
-        }
-        // Drop entries with no remaining active withdrawal
-        const hasMilk =
-          entry.withdrawal_end_milk && new Date(entry.withdrawal_end_milk).getTime() > nowMs
-        const hasMeat =
-          entry.withdrawal_end_meat && new Date(entry.withdrawal_end_meat).getTime() > nowMs
-        if (!hasMilk && !hasMeat) delete byCow[id]
-      }
-      withdrawalCows.value = Object.values(byCow)
-      error.value = extractApiError(err)
-      return withdrawalCows.value
-    } finally {
-      loadingWithdrawal.value = false
+        const queued = await queuedNow!()
+        const changedIds = [...new Set([...queued.ids, ...mark.touched()])]
+        const removed = new Set([...queued.deleted, ...mark.removed()])
+        const animalIds = new Set(
+          (await db.treatments.bulkGet(changedIds)).filter(Boolean).map((t: any) => t.animal_id)
+        )
+        const phone = animalIds.size || removed.size ? await phoneWithdrawals() : []
+        if (!isLatest() || !sameDb()) return
+        withdrawalCows.value = mergeWithdrawals(list, phone, {
+          animalIds,
+          phoneOnly: removed.size > 0,
+        })
+        withdrawalSource.value = 'server'
+        onShown()
+      },
+    })
+    if (outcome.stale || !isLatest()) return
+    withdrawalNotOnPhone.value = outcome.source !== 'server' && !whole
+    if (outcome.error && !outcome.noAnswer) error.value = extractApiError(outcome.error)
+    if (outcome.source === 'none') {
+      withdrawalCows.value = []
+      withdrawalSource.value = 'none'
     }
   }
 
@@ -168,6 +233,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
 
   async function create(data: any) {
     const payload = { ...JSON.parse(JSON.stringify(data)), id: uuidv4() }
+    changes.touch(payload.id)
     const { result, queued } = await writeThrough({
       entityType: 'treatments',
       action: 'create',
@@ -200,6 +266,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     const costs = splitCost(data.total_cost, data.animal_ids.length)
     const creates = data.animal_ids.map((animalId, i) => {
       const id = uuidv4()
+      changes.touch(id)
       return {
         id,
         data: {
@@ -268,6 +335,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     const known = new Set(rows.map((r) => r.id))
     for (const t of treatments.value) if (t.batch_id === batchId) known.add(t.id)
     const ids = [...known]
+    for (const id of ids) changes.remove(id)
     const unsent = new Set<string>()
     for (const id of ids) {
       const entries = await db.syncQueue.where({ entityType: 'treatments', id }).toArray()
@@ -309,39 +377,82 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     return { count: ids.length }
   }
 
-  async function fetchOne(id: string) {
-    loadingOne.value = true
-    error.value = null
-    try {
-      const { data } = await api.get(`/treatments/${id}`)
-      if (data.batch_id) {
-        // Rows of the batch still waiting on this phone count too (Delete whole batch removes them)
-        const local = await db.treatments.where('batch_id').equals(data.batch_id).count()
-        data.batch_size = Math.max(data.batch_size ?? 0, local)
+  /** The treatment on screen replaced (or added): a detail's server copy follows the phone's. */
+  function upsert(treatment: any) {
+    const idx = treatments.value.findIndex((t) => t.id === treatment.id)
+    if (idx >= 0) treatments.value[idx] = treatment
+    else treatments.value.push(treatment)
+  }
+
+  /** The detail's row with names filled in and the batch counted on the phone too (rows still unsent count). */
+  async function fillDetail(row: any) {
+    const lookups = await loadTreatmentLookups([row], userNamesOf(useAuthStore().user))
+    // The server leaves out treatments of deleted animals; so does the phone
+    if (lookups.animals.get(row.animal_id)?.deleted_at) return null
+    const filled = fillTreatment(row, lookups)
+    if (!row.batch_id) return filled
+    const local = await db.treatments.where('batch_id').equals(row.batch_id).count()
+    return { ...filled, batch_size: Math.max(row.batch_size ?? 0, local) }
+  }
+
+  async function dropVanished(id: string) {
+    treatments.value = treatments.value.filter((t) => t.id !== id)
+    if (!(await queuedChanges('treatments')).ids.has(id)) await db.treatments.delete(id)
+  }
+
+  /**
+   * One treatment: the phone's copy at once (also after a reload without signal), the
+   * server's after. Rejects with the server's refusal, or NotOnPhoneError when the phone
+   * does not have it and nothing answered.
+   */
+  function fetchOne(id: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const seq = (oneSeq.get(id) ?? 0) + 1
+      oneSeq.set(id, seq)
+      const isLatest = () => oneSeq.get(id) === seq
+      const release = startSpinner('one')
+      error.value = null
+      let settled = false
+      const settle = (fn: () => void) => {
+        if (settled) return
+        settled = true
+        release()
+        fn()
       }
-      const idx = treatments.value.findIndex((t) => t.id === id)
-      if (idx >= 0) treatments.value[idx] = data
-      else treatments.value.push(data)
-      return data
-    } catch (err) {
-      // Fall back to cached data if available
-      const cached = treatments.value.find((t) => t.id === id)
-      if (cached) {
-        // Offline: count the batch from the phone's own copy
-        if (cached.batch_id && cached.batch_size == null) {
-          const size = await db.treatments.where('batch_id').equals(cached.batch_id).count()
-          return { ...cached, batch_size: size }
-        }
-        return cached
-      }
-      error.value = extractApiError(err)
-      throw err
-    } finally {
-      loadingOne.value = false
-    }
+      readOneRow({
+        table: 'treatments',
+        id,
+        allowed: mayRead('can_log_treatments'),
+        log: changes,
+        isLatest,
+        fill: fillDetail,
+        remote: async (config) => (await api.get(`/treatments/${id}`, config)).data,
+        show: (row) => {
+          upsert(row)
+          settle(() => resolve(row))
+        },
+      })
+        .then(async ({ outcome }) => {
+          if (outcome.stale) return settle(() => resolve(getById(id)))
+          const status = (outcome.error as any)?.response?.status
+          if (settled) {
+            // Shown from the phone, then the server says it is gone
+            if (status === 404) await dropVanished(id)
+            return
+          }
+          if (outcome.error && !outcome.noAnswer) {
+            error.value = extractApiError(outcome.error)
+            return settle(() => reject(outcome.error))
+          }
+          settle(() => reject(new NotOnPhoneError()))
+        })
+        .catch((e) => settle(() => reject(e)))
+        .finally(release)
+    })
   }
 
   async function remove(id: string) {
+    changes.remove(id)
     const backup = treatments.value.find((t) => t.id === id)
     treatments.value = treatments.value.filter((t) => t.id !== id)
     try {
@@ -370,6 +481,9 @@ export const useTreatmentsStore = defineStore('treatments', () => {
   return {
     treatments,
     withdrawalCows,
+    withdrawalSource,
+    withdrawalNotOnPhone,
+    cowNotOnPhone,
     loadingByCow,
     loadingWithdrawal,
     loadingOne,

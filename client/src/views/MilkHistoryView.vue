@@ -118,6 +118,10 @@
         {{ t('milkHistory.offlinePartial', { from: formatDate(keptFromDate) }) }}
       </p>
 
+      <p v-if="notOnPhone && !loading" class="offline-note" role="status">
+        {{ t('common.notOnPhoneYet') }}
+      </p>
+
       <!-- Loading -->
       <div v-if="loading" class="empty-state">
         <span class="spinner" />
@@ -125,7 +129,7 @@
       </div>
 
       <!-- Empty -->
-      <div v-else-if="records.length === 0" class="empty-state">
+      <div v-else-if="records.length === 0 && !notOnPhone" class="empty-state">
         <p>{{ t('milkHistory.noRecords') }}</p>
       </div>
 
@@ -177,10 +181,21 @@ import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
 import { useAuthStore } from '../stores/auth'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import api from '../services/api'
-import db from '../db/indexedDB'
+import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
+import { createChangeLog } from '../utils/changeLog'
+import { mayRead, phoneFinishedPull } from '../utils/phoneRead'
+import {
+  type MilkHistoryPage,
+  type MilkHistoryQuery,
+  knownRecorders,
+  loadMilkHistoryContext,
+  mergeServerMilkPage,
+  readMilkHistoryPage,
+  rememberRecorders,
+} from '../utils/milkHistoryFilter'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
-import { offlineWindowFrom } from '../services/syncManager'
+import { connection, offlineWindowFrom } from '../services/syncManager'
 import { formatDate } from '../utils/format'
 import { DERIVED_SESSIONS } from '../utils/milkSession'
 
@@ -219,7 +234,9 @@ const loading = ref(false)
 // Offline and the range starts before the history kept on this phone
 const partialOffline = ref(false)
 const keptFromDate = ref<string | null>(null)
-const recorders = ref([])
+const recorders = ref<Array<{ id: string; full_name: string }>>([])
+// The phone never finished downloading and the server did not answer
+const notOnPhone = ref(false)
 
 const pageLitres = computed(() => {
   const sum = records.value.reduce((acc, r) => acc + Number(r.litres), 0)
@@ -235,74 +252,143 @@ const advancedFilterCount = computed(() => {
   return n
 })
 
+// The dropdown asks the server only while online, and with a limit: offline it lists the
+// recorders the phone can name (from the rows and the people it has seen)
 async function fetchRecorders() {
+  if (!mayRead('can_record_milk')) return
+  const sameDb = sameFarmDb()
   try {
-    const { data } = await api.get('/milk-records/recorders')
+    recorders.value = knownRecorders(await loadMilkHistoryContext())
+  } catch (e) {
+    console.warn('[milkHistory] recorders not read', e)
+  }
+  if (connection.value !== 'online') return
+  try {
+    const { data } = await api.get('/milk-records/recorders', { timeout: READ_TIMEOUT_MS })
+    if (!sameDb()) return
     recorders.value = data
+    await rememberRecorders(data.map((r) => ({ recorded_by: r.id, recorded_by_name: r.full_name })))
   } catch {
-    // silently fail — dropdown just stays empty
+    // no answer: the phone's list stays
   }
 }
 
+// What this phone deleted while a page was out: a late answer must not bring it back
+const changes = createChangeLog()
+// Only the newest read counts (filters and pages change quickly)
+let fetchSeq = 0
+
+function currentQuery(): MilkHistoryQuery {
+  return {
+    // An empty date box means no bound (the API rejects from=)
+    from: dateFrom.value || undefined,
+    to: dateTo.value || undefined,
+    session: sessionFilter.value || undefined,
+    animalId: animalFilter.value || undefined,
+    recordedBy: recorderFilter.value || undefined,
+    search: searchQuery.value || undefined,
+    discarded: discardedOnly.value ? true : undefined,
+    page: page.value,
+    limit: limit.value,
+  }
+}
+
+function show(read: MilkHistoryPage) {
+  // A row of an animal the phone does not have (yet) says so instead of a blank title
+  records.value = read.rows.map((r) =>
+    r.animal_unknown ? { ...r, tag_number: t('milkHistory.unknownAnimal') } : r
+  )
+  total.value = read.total
+  loading.value = false
+}
+
 async function fetchRecords() {
+  const seq = ++fetchSeq
+  const isLatest = () => seq === fetchSeq
+  const sameDb = sameFarmDb()
   loading.value = true
   partialOffline.value = false
+  notOnPhone.value = false
   try {
-    const params: Record<string, unknown> = {
-      page: page.value,
-      limit: limit.value,
-      // An empty date box means no bound (the API rejects from=)
-      from: dateFrom.value || undefined,
-      to: dateTo.value || undefined,
-      sort: 'recording_date',
-      order: 'desc',
+    if (!mayRead('can_record_milk')) {
+      // Not this worker's data (a shared phone may hold another's): no request, no rows
+      records.value = []
+      total.value = 0
+      return
     }
-    if (searchQuery.value) params.search = searchQuery.value
-    if (sessionFilter.value) params.session = sessionFilter.value
-    if (animalFilter.value) params.animal_id = animalFilter.value
-    if (discardedOnly.value) params.discarded = true
-    if (recorderFilter.value) params.recorded_by = recorderFilter.value
+    const mark = changes.mark()
+    const query = currentQuery()
+    const whole = await phoneFinishedPull()
+    const keptFrom = await offlineWindowFrom('milkRecords')
+    const partial = !!keptFrom && (query.from ?? '') < keptFrom
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
 
-    const { data } = await api.get('/milk-records', { params })
-    let serverRecords = data.data
-    const serverTotal = data.total
-
-    // Merge unsynced local records on first page only
-    if (page.value === 1) {
-      const unsyncedLocal = await getUnsyncedLocal()
-      if (unsyncedLocal.length > 0) {
-        const serverIds = new Set(serverRecords.map((r) => r.id))
-        const missing = unsyncedLocal.filter((r) => !serverIds.has(r.id))
-        if (missing.length > 0) {
-          serverRecords = [...missing, ...serverRecords]
-          serverRecords.sort((a, b) =>
-            (b.recording_date || '').localeCompare(a.recording_date || '')
-          )
-        }
-        records.value = serverRecords
-        total.value = serverTotal + missing.length
-      } else {
-        records.value = serverRecords
-        total.value = serverTotal
-      }
-    } else {
-      records.value = serverRecords
-      total.value = serverTotal
+    const outcome = await readLocalFirst<MilkHistoryPage>({
+      isLatest,
+      tryServerWithoutLocal: true,
+      local: async () => {
+        const read = await readMilkHistoryPage(query, await loadMilkHistoryContext())
+        // Nothing here is only said when the phone finished downloading and keeps this range
+        return !read.rows.length && (!whole || partial) ? null : read
+      },
+      remote: async (config) => {
+        queuedNow = await watchQueued('milkRecords')
+        const { data } = await api.get('/milk-records', {
+          params: serverParams(query),
+          ...config,
+        })
+        return { rows: data.data, total: data.total }
+      },
+      apply: async (read, { fromCache }) => {
+        if (fromCache) return show(read)
+        const [queued, ctx] = await Promise.all([queuedNow!(), loadMilkHistoryContext()])
+        if (!isLatest() || !sameDb()) return
+        show(
+          await mergeServerMilkPage({
+            server: read,
+            query,
+            ctx,
+            queued,
+            removed: mark.removed(),
+          })
+        )
+        rememberRecorders(read.rows).catch((e) => console.warn('[milkHistory] names', e))
+      },
+    })
+    if (outcome.stale || !isLatest()) return
+    // The note is for a range the phone cannot fully hold; never while the server may still answer
+    partialOffline.value = partial && outcome.source !== 'server'
+    keptFromDate.value = keptFrom
+    if (outcome.error && !outcome.noAnswer) {
+      toast.show(resolveError(extractApiError(outcome.error), t), 'error')
+    }
+    if (outcome.source === 'none') {
+      records.value = []
+      total.value = 0
+      notOnPhone.value = !partial && !(outcome.error && !outcome.noAnswer)
     }
   } catch (err) {
-    // Offline fallback: query IndexedDB only
-    try {
-      records.value = await getLocalRecords()
-      total.value = records.value.length
-      const keptFrom = await offlineWindowFrom('milkRecords')
-      partialOffline.value = !!keptFrom && dateFrom.value < keptFrom
-      keptFromDate.value = keptFrom
-    } catch {
-      toast.show(resolveError(extractApiError(err), t), 'error')
-    }
+    if (isLatest()) toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
+}
+
+function serverParams(q: MilkHistoryQuery) {
+  const params: Record<string, unknown> = {
+    page: q.page,
+    limit: q.limit,
+    from: q.from,
+    to: q.to,
+    sort: 'recording_date',
+    order: 'desc',
+  }
+  if (q.search) params.search = q.search
+  if (q.session) params.session = q.session
+  if (q.animalId) params.animal_id = q.animalId
+  if (q.discarded) params.discarded = true
+  if (q.recordedBy) params.recorded_by = q.recordedBy
+  return params
 }
 
 // ── Delete ────────────────────────────────────────────────────────────────────
@@ -335,107 +421,21 @@ async function executeDelete() {
   const rec = deleting.value
   if (!rec) return
   deleteLoading.value = true
+  // Answers already on their way must not bring the record back, whenever they arrive
+  changes.remove(rec.id)
   try {
     await milkStore.deleteById(rec)
-    records.value = records.value.filter((r) => r.id !== rec.id)
-    total.value = Math.max(0, total.value - 1)
     toast.show(t('milkHistory.deleted'), 'success')
+    // Read the page again: it fills up to a full page and the total drops (a page that
+    // became empty gives way to the last one)
+    if (page.value > 1 && records.value.length <= 1) page.value--
+    await fetchRecords()
   } catch (err) {
     toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {
     deleting.value = null
     deleteLoading.value = false
   }
-}
-
-/** Get unsynced records from IndexedDB matching current filters */
-async function getUnsyncedLocal() {
-  try {
-    // Unsynced = still in the sync queue (cached server rows never carry synced_at)
-    // Only creates: a queued edit of a record the server has would show twice
-    const queued = await db.syncQueue.where('entityType').equals('milkRecords').toArray()
-    const creates = queued.filter((e) => e.action === 'create')
-    // A record saved offline has no recorded_by yet: it is the worker who queued it
-    const queuedBy = new Map(creates.map((e) => [e.id, e.userId ?? null]))
-    const queuedName = new Map(creates.map((e) => [e.id, e.userName ?? null]))
-    if (!queuedBy.size) return []
-    let local = (await db.milkRecords.bulkGet([...queuedBy.keys()])).map((r) =>
-      r && !r.recorded_by ? { ...r, recorded_by: queuedBy.get(r.id) } : r
-    )
-    local = local.filter((r) => {
-      if (!r) return false
-      const d = (r.recording_date || '').slice(0, 10)
-      return inDateRange(d)
-    })
-    if (sessionFilter.value) local = local.filter((r) => r.session === sessionFilter.value)
-    if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)
-    if (discardedOnly.value) local = local.filter((r) => r.milk_discarded)
-    if (recorderFilter.value) local = local.filter((r) => r.recorded_by === recorderFilter.value)
-    return await withDisplayFields(local, queuedName)
-  } catch {
-    return []
-  }
-}
-
-/**
- * Rows kept on this phone (saved offline, pushed or pulled) lack the names the server
- * joins in (tag, cow name, recorder). Fill them from local data, for display only:
- * never written back. One read of the herd; a lookup failure leaves the rows as they are.
- */
-async function withDisplayFields(rows: any[], queuedName = new Map<string, string | null>()) {
-  const animalIds = [...new Set(rows.filter((r) => !r.tag_number).map((r) => r.animal_id))]
-  let animalOf = new Map<string, any>()
-  try {
-    const animals = animalIds.length ? await db.animals.bulkGet(animalIds) : []
-    animalOf = new Map(animalIds.map((id, i) => [id, animals[i]]))
-  } catch {
-    return rows
-  }
-  const me = authStore.user
-  return rows.map((r) => {
-    const row = { ...r }
-    if (!row.tag_number) {
-      const animal = animalOf.get(r.animal_id)
-      // Gone from the phone (deleted or merged elsewhere): say so instead of a blank title
-      row.tag_number = animal?.tag_number || t('milkHistory.unknownAnimal')
-      if (!row.animal_name && animal?.name) row.animal_name = animal.name
-    }
-    if (!row.recorded_by_name) {
-      if (me && row.recorded_by === me.id) row.recorded_by_name = me.full_name
-      else if (queuedName.get(r.id)) row.recorded_by_name = queuedName.get(r.id)
-    }
-    return row
-  })
-}
-
-/** Empty from/to boxes leave that side open */
-function inDateRange(d: string) {
-  return (!dateFrom.value || d >= dateFrom.value) && (!dateTo.value || d <= dateTo.value)
-}
-
-/** Get all local records matching current filters (full offline fallback) */
-async function getLocalRecords() {
-  let local = await withDisplayFields(await db.milkRecords.toArray())
-  local = local.filter((r) => {
-    const d = (r.recording_date || '').slice(0, 10)
-    return inDateRange(d)
-  })
-  if (sessionFilter.value) local = local.filter((r) => r.session === sessionFilter.value)
-  if (animalFilter.value) local = local.filter((r) => r.animal_id === animalFilter.value)
-  if (discardedOnly.value) local = local.filter((r) => r.milk_discarded)
-  if (recorderFilter.value) local = local.filter((r) => r.recorded_by === recorderFilter.value)
-  if (searchQuery.value) {
-    const q = searchQuery.value.toLowerCase()
-    local = local.filter(
-      (r) =>
-        (r.tag_number || '').toLowerCase().includes(q) ||
-        (r.animal_name || '').toLowerCase().includes(q) ||
-        (r.recorded_by_name || '').toLowerCase().includes(q) ||
-        (r.sample_number || '').toLowerCase().includes(q)
-    )
-  }
-  local.sort((a, b) => (b.recording_date || '').localeCompare(a.recording_date || ''))
-  return local
 }
 
 function resetAndFetch() {

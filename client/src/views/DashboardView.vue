@@ -73,7 +73,7 @@
           </div>
           <div class="herd-info">
             <span class="herd-title">{{ t('dashboard.viewAnimals', { collectiveNoun }) }}</span>
-            <span v-if="!summaryLoading" class="herd-subtitle">
+            <span class="herd-subtitle">
               {{
                 t('dashboard.herdSubtitle', {
                   total: herdTotal ?? '—',
@@ -83,7 +83,6 @@
                 })
               }}
             </span>
-            <span v-else class="herd-subtitle">—</span>
           </div>
           <span class="herd-chevron">›</span>
         </RouterLink>
@@ -178,7 +177,7 @@
                 <AppIcon name="alert-triangle" :size="24" :stroke-width="1.5" />
               </div>
               <span class="option-label">{{ t('dashboard.openIssues') }}</span>
-              <span class="option-count">{{ openIssueCount }}</span>
+              <span class="option-count">{{ openIssueCount ?? '–' }}</span>
             </RouterLink>
 
             <RouterLink
@@ -191,7 +190,7 @@
                 <AppIcon name="ban" :size="24" :stroke-width="1.5" />
               </div>
               <span class="option-label">{{ t('dashboard.withdrawal') }}</span>
-              <span class="option-count">{{ withdrawalCount }}</span>
+              <span class="option-count">{{ withdrawalCount ?? '–' }}</span>
             </RouterLink>
 
             <RouterLink
@@ -213,11 +212,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useFeatureFlagsStore } from '../stores/featureFlags'
+import { useTreatmentsStore } from '../stores/treatments'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
+import { loadHerdCard, loadOpenIssueCount } from '../services/dashboardCounts'
 import api from '../services/api'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
@@ -225,18 +226,66 @@ import AppIcon from '../components/atoms/AppIcon.vue'
 const { t } = useI18n()
 const authStore = useAuthStore()
 const featureFlagsStore = useFeatureFlagsStore()
+const treatmentsStore = useTreatmentsStore()
 const { icon: speciesIcon, collectiveNoun } = useSpeciesTerms()
 
 const flags = computed(() => featureFlagsStore.flags)
 const { hasPermission } = authStore
 const hasFarmContext = computed(() => !!authStore.user?.farm_id)
 
-const summaryLoading = ref(true)
 const systemStats = ref(null)
-const herdTotal = ref(null)
-const herdPregnant = ref(null)
-const openIssueCount = ref(0)
-const withdrawalCount = ref(0)
+// null = not known (yet): shown as a dash, never as a false 0
+const herdTotal = ref<number | null>(null)
+const herdPregnant = ref<number | null>(null)
+const openIssueCount = ref<number | null>(null)
+const withdrawalAsked = ref(false)
+const withdrawalCount = computed(() =>
+  withdrawalAsked.value &&
+  treatmentsStore.withdrawalSource !== 'none' &&
+  !treatmentsStore.withdrawalNotOnPhone
+    ? treatmentsStore.withdrawalCows.length
+    : null
+)
+
+// Each card loads on its own: the phone's number first, the server's after. Only the newest
+// load of a card counts (a farm switch or a second start must not mix numbers)
+let herdSeq = 0
+let issueSeq = 0
+let withdrawalSeq = 0
+const started = { herd: false, issues: false, withdrawal: false }
+
+function startHerd() {
+  if (started.herd || !hasPermission('can_view_analytics')) return
+  started.herd = true
+  const seq = ++herdSeq
+  loadHerdCard({
+    isLatest: () => seq === herdSeq,
+    show: (card) => {
+      herdTotal.value = card.total
+      herdPregnant.value = card.pregnant
+    },
+  }).catch((e) => console.warn('[dashboard] herd card', e))
+}
+
+function startIssues() {
+  if (started.issues || !flags.value.healthIssues || !hasPermission('can_log_issues')) return
+  started.issues = true
+  const seq = ++issueSeq
+  loadOpenIssueCount({
+    isLatest: () => seq === issueSeq,
+    show: (count) => (openIssueCount.value = count),
+  }).catch((e) => console.warn('[dashboard] open issues', e))
+}
+
+function startWithdrawal() {
+  if (started.withdrawal || !flags.value.treatments || !hasPermission('can_log_treatments')) return
+  started.withdrawal = true
+  const seq = ++withdrawalSeq
+  // The same read as the withdrawal list, so both always show the same number
+  treatmentsStore.fetchWithdrawal().then(() => {
+    if (seq === withdrawalSeq) withdrawalAsked.value = true
+  })
+}
 
 onMounted(async () => {
   // Super-admin stats (no farm context)
@@ -247,61 +296,24 @@ onMounted(async () => {
     } catch {
       // silent fail
     }
-    summaryLoading.value = false
     return
   }
 
-  if (!hasFarmContext.value) {
-    summaryLoading.value = false
-    return
-  }
-
-  const canViewAnalytics = hasPermission('can_view_analytics')
-  const canLogIssues = hasPermission('can_log_issues')
-  const canLogTreatments = hasPermission('can_log_treatments')
-
-  const herdCall = canViewAnalytics ? api.get('/analytics/herd-summary') : Promise.resolve(null)
-
-  const issuesCall =
-    canLogIssues && flags.value.healthIssues
-      ? api.get('/health-issues?status=open&page=1&limit=1')
-      : Promise.resolve(null)
-
-  const withdrawalCall =
-    canLogTreatments && flags.value.treatments
-      ? api.get('/treatments/withdrawal')
-      : Promise.resolve(null)
-
-  const [herdResult, issuesResult, withdrawalResult] = await Promise.allSettled([
-    herdCall,
-    issuesCall,
-    withdrawalCall,
-  ])
-
-  // Herd summary
-  if (herdResult.status === 'fulfilled' && herdResult.value) {
-    const data = herdResult.value.data
-    // Dead animals are history: the card counts the herd the "All" list shows
-    const deadRow = (data.by_status || []).find((r) => r.status === 'dead')
-    herdTotal.value = data.total == null ? null : data.total - (deadRow ? deadRow.count : 0)
-    const pregnantRow = (data.by_status || []).find((r) => r.status === 'pregnant')
-    herdPregnant.value = pregnantRow ? pregnantRow.count : 0
-  }
-
-  // Open issues count (from X-Total-Count header)
-  if (issuesResult.status === 'fulfilled' && issuesResult.value) {
-    openIssueCount.value = parseInt(issuesResult.value.headers?.['x-total-count'], 10) || 0
-  }
-
-  // Withdrawal count
-  if (withdrawalResult.status === 'fulfilled' && withdrawalResult.value) {
-    withdrawalCount.value = Array.isArray(withdrawalResult.value.data)
-      ? withdrawalResult.value.data.length
-      : 0
-  }
-
-  summaryLoading.value = false
+  if (!hasFarmContext.value) return
+  startHerd()
+  startIssues()
+  startWithdrawal()
 })
+
+// A module switched on after the page opened (its flag arrives with the server's answer)
+watch(
+  () => [flags.value.healthIssues, flags.value.treatments],
+  () => {
+    if (!hasFarmContext.value) return
+    startIssues()
+    startWithdrawal()
+  }
+)
 </script>
 
 <style scoped>

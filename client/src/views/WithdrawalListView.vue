@@ -5,6 +5,14 @@
     <div class="page-content">
       <div v-if="loading" class="spinner-wrap"><div class="spinner" /></div>
 
+      <!-- The phone never finished downloading and nothing answered: not "all clear" -->
+      <div
+        v-else-if="store.withdrawalNotOnPhone && milkCows.length === 0 && meatCows.length === 0"
+        class="empty-state"
+      >
+        <p class="offline-note" role="status">{{ $t('common.notOnPhoneYet') }}</p>
+      </div>
+
       <!-- Global all-clear -->
       <div
         v-else-if="(!showMilk || milkCows.length === 0) && meatCows.length === 0"

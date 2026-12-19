@@ -103,6 +103,7 @@ describe('BreedingHubView', () => {
     vi.spyOn(breedingStore, 'fetchAll').mockResolvedValue([])
     vi.spyOn(breedingStore, 'fetchUpcoming').mockResolvedValue(undefined)
     vi.spyOn(animalsStore, 'fetchAll').mockResolvedValue(undefined)
+    vi.spyOn(breedingStore, 'lastCalvingDates').mockResolvedValue(new Map())
   })
 
   it('shows loading spinner while fetching', () => {
@@ -231,5 +232,80 @@ describe('BreedingHubView', () => {
     await flushPromises()
 
     expect(wrapper.find('.fab').exists()).toBe(true)
+  })
+
+  describe('phone first (Phase 26.3)', () => {
+    const daysAgo = (d) => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10)
+
+    it('loads the herd, the newest event, the alerts and the calvings side by side', async () => {
+      let release
+      const gate = new Promise((resolve) => (release = resolve))
+      animalsStore.fetchAll.mockReturnValue(gate)
+      breedingStore.fetchAll.mockReturnValue(gate)
+      breedingStore.fetchUpcoming.mockReturnValue(gate)
+
+      createWrapper()
+      await flushPromises()
+
+      // All started although none has finished
+      expect(animalsStore.fetchAll).toHaveBeenCalled()
+      expect(breedingStore.fetchAll).toHaveBeenCalledWith({ limit: 1 })
+      expect(breedingStore.fetchUpcoming).toHaveBeenCalled()
+      expect(breedingStore.lastCalvingDates).toHaveBeenCalled()
+      release()
+    })
+
+    it('"ready to breed" takes the last calving from the cached events when the animal has none', async () => {
+      breedingStore.loading = false
+      // A young animal that calved 90 days ago: ready only through the cached calving
+      animalsStore.animals = [{ id: 'c1', sex: 'female', status: 'active', dob: daysAgo(100) }]
+      breedingStore.lastCalvingDates.mockResolvedValue(new Map([['c1', daysAgo(90)]]))
+
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      expect(wrapper.findAll('.stat-num')[1].text()).toBe('1')
+    })
+
+    it('without a cached calving the same animal is not ready', async () => {
+      breedingStore.loading = false
+      animalsStore.animals = [{ id: 'c1', sex: 'female', status: 'active', dob: daysAgo(100) }]
+
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      expect(wrapper.findAll('.stat-num')[1].text()).toBe('0')
+    })
+
+    it('alerts the phone could not get: not a false zero', async () => {
+      breedingStore.loading = false
+      breedingStore.upcomingNotOnPhone = true
+
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      expect(wrapper.findAll('.stat-num')[2].text()).toBe('–')
+      expect(wrapper.findAll('.nav-card-subtitle')[0].text()).toContain('notOnPhoneYet')
+    })
+
+    it('events the phone could not get: says so instead of "no events"', async () => {
+      breedingStore.loading = false
+      breedingStore.notOnPhone = true
+
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      expect(wrapper.findAll('.nav-card-subtitle')[1].text()).toContain('notOnPhoneYet')
+    })
+
+    it('shows the newest event the store holds', async () => {
+      breedingStore.loading = false
+      breedingStore.events = [{ id: 'e1', event_type: 'calving', tag_number: 'T-9' }]
+
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      expect(wrapper.findAll('.nav-card-subtitle')[1].text()).toBe('breeding.lastEvent')
+    })
   })
 })

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useBreedingEventsStore, deriveUpcoming } from '../stores/breedingEvents'
+import { useBreedingEventsStore } from '../stores/breedingEvents'
+import { deriveUpcoming } from '../utils/breedingUpcoming'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
@@ -23,6 +24,10 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../db/indexedDB', () => ({
   default: {
+    syncMeta: {
+      get: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn().mockResolvedValue(undefined),
+    },
     breedTypes: { toArray: vi.fn().mockResolvedValue([]) },
     breedingAlertMutes: {
       toArray: vi.fn().mockResolvedValue([]),
@@ -75,177 +80,6 @@ const EVENT_FIXTURE = {
 describe('useBreedingEventsStore', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  // ─── fetchAll — paginated (no animal_id) ───────────────────────────────
-
-  describe('fetchAll (paginated, no animal_id)', () => {
-    it('stores events and total from paginated response', async () => {
-      const payload = { data: [EVENT_FIXTURE], total: 42 }
-      api.get.mockResolvedValue({ data: payload })
-
-      const store = useBreedingEventsStore()
-      const result = await store.fetchAll({ page: 1, limit: 20 })
-
-      expect(api.get).toHaveBeenCalledWith('/breeding-events', { params: { page: 1, limit: 20 } })
-      expect(store.events).toEqual([EVENT_FIXTURE])
-      expect(store.total).toBe(42)
-      expect(result).toEqual([EVENT_FIXTURE])
-    })
-
-    it('caches paginated data to IndexedDB', async () => {
-      const payload = { data: [EVENT_FIXTURE], total: 1 }
-      api.get.mockResolvedValue({ data: payload })
-
-      const { default: db } = await import('../db/indexedDB')
-      const store = useBreedingEventsStore()
-      await store.fetchAll({ page: 1, limit: 20 })
-
-      expect(db.breedingEvents.bulkPut).toHaveBeenCalledWith([EVENT_FIXTURE])
-    })
-
-    it('passes event_type filter to API', async () => {
-      const payload = { data: [], total: 0 }
-      api.get.mockResolvedValue({ data: payload })
-
-      const store = useBreedingEventsStore()
-      await store.fetchAll({ page: 1, limit: 20, event_type: 'calving' })
-
-      expect(api.get).toHaveBeenCalledWith('/breeding-events', {
-        params: { page: 1, limit: 20, event_type: 'calving' },
-      })
-    })
-
-    it('falls back to IndexedDB on error and sets total to local count', async () => {
-      const localEvents = [EVENT_FIXTURE, { ...EVENT_FIXTURE, id: 'ev-2' }]
-      api.get.mockRejectedValue(new Error('Network'))
-
-      const { default: db } = await import('../db/indexedDB')
-      ;(db.breedingEvents.orderBy as any).mockReturnValue({
-        reverse: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue(localEvents) })),
-      })
-
-      const store = useBreedingEventsStore()
-      const result = await store.fetchAll({ page: 1, limit: 20 })
-
-      expect(store.events).toEqual(localEvents)
-      expect(store.total).toBe(2)
-      expect(result).toEqual(localEvents)
-      expect(store.error).not.toBeNull()
-    })
-  })
-
-  // ─── fetchAll — per-cow (plain array) ────────────────────────────────────
-
-  describe('fetchAll (per-cow, plain array)', () => {
-    it('returns plain array and does NOT update events/total', async () => {
-      const cowEvents = [EVENT_FIXTURE]
-      api.get.mockResolvedValue({ data: cowEvents })
-
-      const store = useBreedingEventsStore()
-      const result = await store.fetchAll({ animal_id: 'cow-1' })
-
-      expect(api.get).toHaveBeenCalledWith('/breeding-events', { params: { animal_id: 'cow-1' } })
-      expect(result).toEqual(cowEvents)
-      // Per-cow fetch should NOT overwrite the global events list
-      expect(store.events).toEqual([])
-      expect(store.total).toBe(0)
-    })
-
-    it('caches per-cow data to IndexedDB', async () => {
-      api.get.mockResolvedValue({ data: [EVENT_FIXTURE] })
-
-      const { default: db } = await import('../db/indexedDB')
-      const store = useBreedingEventsStore()
-      await store.fetchAll({ animal_id: 'cow-1' })
-
-      expect(db.breedingEvents.bulkPut).toHaveBeenCalledWith([EVENT_FIXTURE])
-    })
-
-    it('falls back to IndexedDB filtered by animal_id on error', async () => {
-      api.get.mockRejectedValue(new Error('Offline'))
-
-      const { default: db } = await import('../db/indexedDB')
-      const mockEquals = vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([EVENT_FIXTURE]) }))
-      ;(db.breedingEvents.where as any).mockReturnValue({ equals: mockEquals })
-
-      const store = useBreedingEventsStore()
-      const result = await store.fetchAll({ animal_id: 'cow-1' })
-
-      expect(db.breedingEvents.where).toHaveBeenCalledWith('animal_id')
-      expect(mockEquals).toHaveBeenCalledWith('cow-1')
-      expect(result).toEqual([EVENT_FIXTURE])
-    })
-  })
-
-  // ─── fetchForCow shorthand ───────────────────────────────────────────────
-
-  describe('fetchForCow', () => {
-    it('delegates to fetchAll with animal_id', async () => {
-      api.get.mockResolvedValue({ data: [] })
-
-      const store = useBreedingEventsStore()
-      await store.fetchForCow('cow-1')
-
-      expect(api.get).toHaveBeenCalledWith('/breeding-events', { params: { animal_id: 'cow-1' } })
-    })
-  })
-
-  // ─── loading state ───────────────────────────────────────────────────────
-
-  describe('loading state', () => {
-    it('sets loading true during fetch, false after', async () => {
-      let resolveReq
-      api.get.mockReturnValue(
-        new Promise((r) => {
-          resolveReq = () => r({ data: { data: [], total: 0 } })
-        })
-      )
-
-      const store = useBreedingEventsStore()
-      const p = store.fetchAll({})
-      expect(store.loading).toBe(true)
-
-      resolveReq()
-      await p
-      expect(store.loading).toBe(false)
-    })
-  })
-
-  // ─── fetchUpcoming ──────────────────────────────────────────────────────
-
-  describe('fetchUpcoming', () => {
-    it('populates upcoming categories from API response', async () => {
-      const upcomingData = {
-        heats: [{ id: 'h1' }],
-        calvings: [{ id: 'c1' }],
-        pregChecks: [{ id: 'p1' }],
-        dryOffs: [{ id: 'd1' }],
-        needsAttention: [{ id: 'n1', alert_type: 'heat' }],
-      }
-      api.get.mockResolvedValue({ data: upcomingData })
-
-      const store = useBreedingEventsStore()
-      await store.fetchUpcoming()
-
-      expect(api.get).toHaveBeenCalledWith('/breeding-events/upcoming')
-      expect(store.upcoming.heats).toEqual([{ id: 'h1' }])
-      expect(store.upcoming.calvings).toEqual([{ id: 'c1' }])
-      expect(store.upcoming.pregChecks).toEqual([{ id: 'p1' }])
-      expect(store.upcoming.dryOffs).toEqual([{ id: 'd1' }])
-      expect(store.upcoming.needsAttention).toEqual([{ id: 'n1', alert_type: 'heat' }])
-    })
-
-    it('handles missing keys gracefully', async () => {
-      api.get.mockResolvedValue({ data: {} })
-
-      const store = useBreedingEventsStore()
-      await store.fetchUpcoming()
-
-      expect(store.upcoming.heats).toEqual([])
-      expect(store.upcoming.dryOffs).toEqual([])
-      expect(store.upcoming.needsAttention).toEqual([])
-    })
   })
 
   // Phase 20E Slice 7 — same cases as server/tests/breedingUpcoming.test.ts
@@ -350,20 +184,6 @@ describe('useBreedingEventsStore', () => {
         'calvings:i',
         'overdue-dry_off:i',
       ])
-    })
-
-    it('fetchUpcoming falls back to it when the request fails', async () => {
-      api.get.mockRejectedValue(new Error('Network'))
-      ;(db.breedingEvents.toArray as any).mockResolvedValueOnce([
-        ev('i', 'a', 'ai_insemination', -25, {
-          event_date: new Date(Date.now() - 25 * 86400000).toISOString(),
-          expected_next_heat: new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10),
-        }),
-      ])
-      ;(db.animals.toArray as any).mockResolvedValueOnce([cow('a')])
-      const store = useBreedingEventsStore()
-      await store.fetchUpcoming()
-      expect(store.upcoming.needsAttention.map((r: any) => r.alert_type)).toEqual(['heat'])
     })
   })
 
@@ -844,18 +664,12 @@ describe('useBreedingEventsStore', () => {
   // ─── computed helpers ───────────────────────────────────────────────────
 
   describe('upcomingCount', () => {
-    it('sums all upcoming categories', async () => {
-      const data = {
-        heats: [{ id: '1' }, { id: '2' }],
-        calvings: [{ id: '3' }],
-        pregChecks: [],
-        dryOffs: [{ id: '4' }],
-        needsAttention: [{ id: '5' }],
-      }
-      api.get.mockResolvedValue({ data })
-
+    it('sums all upcoming categories', () => {
       const store = useBreedingEventsStore()
-      await store.fetchUpcoming()
+      store.upcoming.heats = [{ id: '1' }, { id: '2' }]
+      store.upcoming.calvings = [{ id: '3' }]
+      store.upcoming.dryOffs = [{ id: '4' }]
+      store.upcoming.needsAttention = [{ id: '5' }]
 
       expect(store.upcomingCount).toBe(5)
     })

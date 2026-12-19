@@ -4,227 +4,23 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough, writeThroughBatch } from '../services/offlineWrite'
+import { cacheServerRows, connection, isOfflineError } from '../services/syncManager'
+import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { extractApiError } from '../utils/apiError'
+import { byDateDesc, filterBreedingEvents, withJoinedNames } from '../utils/breedingEventListFilter'
+import { createChangeLog } from '../utils/changeLog'
+import { NotOnPhoneError, mayRead, phoneFinishedPull } from '../utils/phoneRead'
 import { useAnimalsStore } from './animals'
 import { useSpeciesStore } from './species'
 import {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
-  ALERT_CLEARED_BY,
   PREGNANCY_END_EVENTS,
 } from '../config/breedingEventTypes'
 import { useBreedingAlertsStore } from './breedingAlerts'
-import { computeLifePhase } from '../utils/lifePhase'
-import { farmDate, addDays } from '../utils/farmTime'
+import { deriveUpcoming, type AlertWindows } from '../utils/breedingUpcoming'
 
 const FINAL_STATUSES = ['sold', 'dead']
-
-const DAY_MS = 86400000
-// Same windows as GET /api/breeding-events/upcoming
-const UPCOMING_HEAT_DAYS = 7
-const UPCOMING_CALVING_DAYS = 14
-const OVERDUE_LOOKBACK_DAYS = 30
-const HEIFER_READY_DAYS = 30
-const BREEDING_AGE_DEFAULT = 15
-const AVG_MONTH_MS = 30.44 * DAY_MS
-
-// Alert type raised by each expected-date column (as the server)
-const ALERT_COLUMNS = [
-  ['heat', 'expected_next_heat'],
-  ['preg_check', 'expected_preg_check'],
-  ['calving', 'expected_calving'],
-  ['dry_off', 'expected_dry_off'],
-] as const
-
-/** Keep only the latest row per animal (by the date field), sorted by it — as the server */
-function latestPerCow(arr: any[], field: string): any[] {
-  const map: Record<string, any> = {}
-  for (const e of arr) {
-    if (!map[e.animal_id] || e[field] > map[e.animal_id][field]) map[e.animal_id] = e
-  }
-  return Object.values(map).sort((a, b) => (a[field] || '').localeCompare(b[field] || ''))
-}
-
-interface DeriveOptions {
-  /** Cached breed types: the breeding age of each breed (heifers ready to breed) */
-  breedTypes?: any[]
-  /** 'cattle' | 'sheep' | … of an animal; animals without species count as cattle */
-  speciesCodeFor?: (animal: any) => string | null
-  /** Cached alert mutes: every item gets `muted` (phone alerts off, still listed) */
-  mutes?: any[]
-}
-
-// Result key of each alert type, as the server's RESULT_KEY
-const LIST_FOR_ALERT = {
-  heat: 'heats',
-  preg_check: 'pregChecks',
-  dry_off: 'dryOffs',
-  calving: 'calvings',
-  overdue: 'needsAttention',
-  heifer_ready: 'heifersReady',
-} as const
-
-/** Mark every item muted or not, as the server does (an overdue item honours its own type's mute too). */
-function flagMuted(result: Record<string, any[]>, mutes: any[]) {
-  const muted = new Set(mutes.map((m) => `${m.animal_id}:${m.event_type}`))
-  for (const [type, key] of Object.entries(LIST_FOR_ALERT)) {
-    for (const item of result[key]) {
-      item.muted =
-        muted.has(`${item.animal_id}:${type}`) ||
-        (type === 'overdue' && muted.has(`${item.animal_id}:${item.alert_type}`))
-    }
-  }
-}
-
-/**
- * Offline mirror of the server's heifersReady: uncalved female cattle that have
- * never been served and reach their breed's breeding age within the window.
- */
-function deriveHeifersReady(
-  events: any[],
-  animals: any[],
-  today: string,
-  { breedTypes = [], speciesCodeFor }: DeriveOptions
-) {
-  const served = new Set(
-    events
-      .filter((e) => e.event_type === 'ai_insemination' || e.event_type === 'bull_service')
-      .map((e) => e.animal_id)
-  )
-  const breedById = new Map(breedTypes.map((b) => [b.id, b]))
-  const horizon = Date.parse(`${addDays(today, HEIFER_READY_DAYS)}T00:00:00Z`)
-  const items: any[] = []
-  for (const a of animals) {
-    if (a.deleted_at || a.sex !== 'female' || !a.dob || served.has(a.id)) continue
-    if (a.status === 'sold' || a.status === 'dead') continue
-    if (a.life_phase_override && a.life_phase_override !== 'heifer') continue
-    const code = (a.species_id && speciesCodeFor ? speciesCodeFor(a) : null) ?? 'cattle'
-    if (code !== 'cattle') continue
-    const breed = breedById.get(a.breed_type_id)
-    const breedingAge = breed?.heifer_min_months ?? BREEDING_AGE_DEFAULT
-    const readyMs = Date.parse(String(a.dob).slice(0, 10)) + breedingAge * AVG_MONTH_MS
-    if (readyMs > horizon) continue
-    // Same phase rule as the server and the animal screens: only calves and heifers
-    const phase = computeLifePhase(a, breed ?? null)
-    if (phase !== 'calf' && phase !== 'heifer') continue
-    items.push({
-      id: a.id,
-      animal_id: a.id,
-      tag_number: a.tag_number,
-      animal_name: a.name ?? null,
-      animal_status: a.status,
-      dob: String(a.dob).slice(0, 10),
-      ready_date: new Date(readyMs).toISOString().slice(0, 10),
-      alert_type: 'heifer_ready',
-    })
-  }
-  return items.sort((a, b) => a.ready_date.localeCompare(b.ready_date))
-}
-
-/**
- * Offline mirror of GET /api/breeding-events/upcoming over the cached events and
- * animals: same windows, dismissed events left out, dry-offs only for pregnant
- * animals, and an alert clears once the animal has a later event of the alert's
- * ALERT_CLEARED_BY set (Phase 20E).
- */
-export function deriveUpcoming(
-  events: any[],
-  animals: any[],
-  now = Date.now(),
-  options: DeriveOptions = {}
-) {
-  // The farm's date (Africa/Johannesburg), as the server's /upcoming and the phone alerts use
-  const today = farmDate(now)
-  const day = (offset: number) => addDays(today, offset)
-  const animalById = new Map(animals.filter((a) => !a.deleted_at).map((a) => [a.id, a]))
-  const byAnimal: Record<string, any[]> = {}
-  for (const e of events) (byAnimal[e.animal_id] ??= []).push(e)
-
-  const replaced = (e: any, alertType: string) => {
-    const at = Date.parse(e.event_date)
-    const clearedBy = ALERT_CLEARED_BY[alertType]
-    // As the server: a positive check replaces calving/dry-off alerts only with its own dates
-    const needsOwnDate = alertType === 'calving' || alertType === 'dry_off'
-    return byAnimal[e.animal_id].some(
-      (o) =>
-        o.id !== e.id &&
-        clearedBy.includes(o.event_type) &&
-        Date.parse(o.event_date) > at &&
-        !(needsOwnDate && o.event_type === 'preg_check_positive' && !o.expected_calving)
-    )
-  }
-
-  const result = {
-    heats: [],
-    calvings: [],
-    pregChecks: [],
-    dryOffs: [],
-    needsAttention: [],
-    heifersReady: deriveHeifersReady(events, animals, today, options),
-  } as {
-    heats: any[]
-    calvings: any[]
-    pregChecks: any[]
-    dryOffs: any[]
-    needsAttention: any[]
-    heifersReady: any[]
-  }
-  const upcomingKey = {
-    heat: 'heats',
-    preg_check: 'pregChecks',
-    calving: 'calvings',
-    dry_off: 'dryOffs',
-  }
-  const upcomingDays = {
-    heat: UPCOMING_HEAT_DAYS,
-    preg_check: UPCOMING_HEAT_DAYS,
-    calving: UPCOMING_CALVING_DAYS,
-    dry_off: UPCOMING_CALVING_DAYS,
-  }
-  const overdueFrom = day(-OVERDUE_LOOKBACK_DAYS)
-  const yesterday = day(-1)
-
-  for (const [alertType, field] of ALERT_COLUMNS) {
-    const rows = events
-      .filter((e) => {
-        const animal = animalById.get(e.animal_id)
-        if (!animal || e.dismissed_at || !e[field]) return false
-        if (alertType === 'dry_off' && animal.status !== 'pregnant') return false
-        return !replaced(e, alertType)
-      })
-      .map((e) => {
-        const animal = animalById.get(e.animal_id)
-        return {
-          ...e,
-          tag_number: e.tag_number ?? animal.tag_number,
-          animal_name: e.animal_name ?? animal.name ?? null,
-          animal_status: animal.status,
-        }
-      })
-    const date = (e: any) => String(e[field]).slice(0, 10)
-    const ahead = day(upcomingDays[alertType])
-    result[upcomingKey[alertType]] = latestPerCow(
-      rows.filter((e) => date(e) >= today && date(e) <= ahead),
-      field
-    )
-    for (const e of latestPerCow(
-      rows.filter((e) => date(e) >= overdueFrom && date(e) <= yesterday),
-      field
-    )) {
-      result.needsAttention.push({
-        ...e,
-        alert_type: alertType,
-        alert_date: e[field],
-        is_overdue: true,
-      })
-    }
-  }
-  result.needsAttention.sort((a, b) =>
-    String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? ''))
-  )
-  flagMuted(result, options.mutes ?? [])
-  return result
-}
 
 export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   const events = ref<any[]>([])
@@ -240,46 +36,218 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
-  // ── Fetch all / by cow ───────────────────────────────────────────────────────
+  // ── Reads: the phone first, the server's answer after ─────────────────────────
+  //
+  // Permission: without can_log_breeding the server refuses every read, so nothing is asked
+  // and none of the phone's rows are shown (a shared phone may hold another worker's).
+  // "Nothing here" is only said once the phone finished a pull; before that the screen
+  // waits for the server, and without an answer says the data is not on this phone yet.
 
-  async function fetchAll(filters: Record<string, any> = {}) {
-    loading.value = true
+  // True when the last read had no usable data on the phone and no answer from the server
+  const notOnPhone = ref(false)
+  const upcomingLoading = ref(false)
+  const upcomingNotOnPhone = ref(false)
+
+  // What this phone saved, created or removed while a read was out: the answer is older
+  const log = createChangeLog()
+  // Only the latest list read applies; per-animal reads (plain) count on their own
+  let listSeq = 0
+  let plainSeq = 0
+  let upcomingSeq = 0
+  // The server's clock and the phone's may differ: an event saved this much after a
+  // request began is not "deleted elsewhere" just because its answer lacks it
+  const SNAPSHOT_MARGIN_MS = 5 * 60_000
+
+  /**
+   * Events by the same filters the server takes (`GET /api/breeding-events`). A per-animal
+   * request without page/limit gives a plain array and leaves the list state alone. The
+   * promise resolves with whatever is on screen first (the phone's rows, or the server's
+   * when the phone has none); `onUpdate` gets the server's rows after that.
+   */
+  function fetchAll(
+    filters: Record<string, any> = {},
+    onUpdate?: (rows: any[]) => void
+  ): Promise<any[]> {
+    return new Promise((resolve) => {
+      loadEvents(filters, resolve, onUpdate)
+        .catch((e) => console.warn('[breedingEvents] load failed', e))
+        .finally(() => resolve([]))
+    })
+  }
+
+  const isPlainRead = (filters: Record<string, any>) =>
+    !!(filters.animal_id || filters.cow_id) && !filters.page && !filters.limit
+
+  async function loadEvents(
+    filters: Record<string, any>,
+    shown: (rows: any[]) => void,
+    onUpdate?: (rows: any[]) => void
+  ) {
+    const plain = isPlainRead(filters)
+    const seq = plain ? ++plainSeq : ++listSeq
+    const isLatest = () => seq === (plain ? plainSeq : listSeq)
+    const sameDb = sameFarmDb()
+    const animalId = filters.animal_id || filters.cow_id
+    // A per-animal request with no other filter lists all her events: a complete answer
+    const complete = plain && Object.keys(filters).every((k) => k === 'animal_id' || k === 'cow_id')
+    const asked = log.mark()
+    let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
+    let startedAt = 0
+    // The phone's rows were on screen before the server answered
+    let firstShown = false
+    if (!plain) loading.value = true
     error.value = null
+    notOnPhone.value = false
+
+    const show = (rows: any[], count: number) => {
+      if (!plain) {
+        events.value = rows
+        total.value = count
+      }
+    }
+
+    if (!mayRead('can_log_breeding')) {
+      show([], 0)
+      if (!plain) loading.value = false
+      shown([])
+      return
+    }
+
+    /** The server's answer meets what this phone changed meanwhile; the screen gets the result. */
+    async function applyServer(rows: any[], count: number) {
+      const queued = await queuedNow!()
+      if (!isLatest() || !sameDb()) return
+      const protectedIds = new Set([...queued.ids, ...asked.touched()])
+      const removedIds = new Set([...queued.deleted, ...asked.removed()])
+      // Best-effort: a caching failure must not hide the answer. Rows this phone removed
+      // meanwhile are not stored again; rows it changed are kept by cacheServerRows.
+      await cacheServerRows(
+        'breedingEvents',
+        rows.filter((r) => !removedIds.has(r.id)),
+        { onlyNewer: true }
+      ).catch((e) => console.warn('[breedingEvents] offline cache failed', e))
+      if (complete) {
+        await removeVanishedEvents(
+          animalId,
+          new Set(rows.map((r) => r.id)),
+          protectedIds,
+          startedAt
+        ).catch((e) => console.warn('[breedingEvents] stale rows not removed', e))
+      }
+      if (!isLatest() || !sameDb()) return
+
+      const listed = new Set(rows.map((r) => r.id))
+      const mineMatter = [...protectedIds].some((id) => !removedIds.has(id))
+      let merged = rows.filter((r) => !removedIds.has(r.id))
+      let extra: any[] = []
+      if (mineMatter) {
+        const [all, animals] = await Promise.all([
+          db.breedingEvents.toArray(),
+          db.animals.toArray(),
+        ])
+        if (!isLatest() || !sameDb()) return
+        const animalById = new Map(animals.map((a: any) => [a.id, a]))
+        const phone = new Map(all.map((e: any) => [e.id, e]))
+        merged = merged.map((r) =>
+          protectedIds.has(r.id) && phone.has(r.id)
+            ? withJoinedNames(phone.get(r.id), animalById)
+            : r
+        )
+        // Created on this phone and not on the server's list: stays listed where the phone's
+        // own page puts it (a changed row of another page is not pulled in)
+        extra = filterBreedingEvents(all, animals, filters).rows.filter(
+          (e) => protectedIds.has(e.id) && !listed.has(e.id) && !removedIds.has(e.id)
+        )
+      }
+      const rowsOut = [...extra, ...merged].sort((a, b) => byDateDesc(a, b, !plain))
+      show(rowsOut, count - (rows.length - merged.length) + extra.length)
+      if (!plain) loading.value = false
+      // The first thing on screen settles the promise; a later answer goes through onUpdate
+      if (firstShown) onUpdate?.(rowsOut)
+      else shown(rowsOut)
+    }
+
     try {
-      const payload = (await api.get('/breeding-events', { params: filters })).data
-
-      if (filters.animal_id && !filters.page && !filters.limit) {
-        // animal_id without pagination → plain array; return directly without updating global paginated state
-        await db.breedingEvents.bulkPut(payload)
-        return payload
+      const outcome = await readLocalFirst<{ rows: any[]; total: number }>({
+        isLatest,
+        tryServerWithoutLocal: true,
+        local: async () => {
+          if (!(await phoneFinishedPull())) return null
+          const [rows, animals] = await Promise.all([
+            plain
+              ? db.breedingEvents.where('animal_id').equals(animalId).toArray()
+              : db.breedingEvents.toArray(),
+            db.animals.toArray(),
+          ])
+          const found = filterBreedingEvents(rows, animals, filters)
+          return { rows: found.rows, total: found.total }
+        },
+        remote: async (config) => {
+          queuedNow = await watchQueued('breedingEvents')
+          startedAt = Date.now() - SNAPSHOT_MARGIN_MS
+          const payload = (await api.get('/breeding-events', { params: filters, ...config })).data
+          return plain
+            ? { rows: payload, total: payload.length }
+            : { rows: payload.data, total: payload.total }
+        },
+        apply: async (answer, { fromCache }) => {
+          if (!fromCache) return applyServer(answer.rows, answer.total)
+          show(answer.rows, answer.total)
+          if (!plain) loading.value = false
+          firstShown = true
+          shown(answer.rows)
+        },
+      })
+      if (outcome.stale || !isLatest() || outcome.source === 'server') return
+      if (outcome.error && !outcome.noAnswer) {
+        error.value = extractApiError(outcome.error)
+      } else if (outcome.source === 'none') {
+        notOnPhone.value = true
       }
-
-      // Paginated response { data: [...], total: N }
-      await db.breedingEvents.bulkPut(payload.data)
-      events.value = payload.data
-      total.value = payload.total
-      return payload.data
-    } catch (err) {
-      error.value = extractApiError(err)
-      if (filters.animal_id && !filters.page && !filters.limit) {
-        // Non-paginated animal query — return plain array from IndexedDB
-        return db.breedingEvents.where('animal_id').equals(filters.animal_id).toArray()
+      // No usable rows and no answer: an empty list, said honestly by the message above
+      if (outcome.source === 'none') {
+        show([], 0)
+        shown([])
       }
-      // Paginated fallback (global or animal-filtered)
-      let local = await db.breedingEvents.orderBy('event_date').reverse().toArray()
-      if (filters.animal_id) {
-        local = local.filter((e: any) => e.animal_id === filters.animal_id)
-      }
-      events.value = local
-      total.value = local.length
-      return local
     } finally {
-      loading.value = false
+      if (!plain && isLatest()) loading.value = false
     }
   }
 
-  function fetchForCow(cowId: string) {
-    return fetchAll({ animal_id: cowId })
+  /**
+   * Remove this animal's cached events the server no longer lists (deleted elsewhere),
+   * except ones with unsent changes, ones this phone touched since the request began, and
+   * ones saved after it began. Only for a complete per-animal answer.
+   */
+  async function removeVanishedEvents(
+    animalId: string,
+    serverIds: Set<string>,
+    skip: Set<string>,
+    startedAt: number
+  ) {
+    await db.transaction('rw', db.breedingEvents, db.syncQueue, async () => {
+      const rows = await db.breedingEvents.where('animal_id').equals(animalId).toArray()
+      const gone = rows.filter(
+        (r: any) =>
+          !serverIds.has(r.id) && !skip.has(r.id) && !(Date.parse(r.updated_at) >= startedAt)
+      )
+      if (!gone.length) return
+      const queued = new Set(
+        (
+          await db.syncQueue
+            .where('id')
+            .anyOf(gone.map((r: any) => r.id))
+            .toArray()
+        ).map((e: any) => e.id)
+      )
+      await db.breedingEvents.bulkDelete(
+        gone.filter((r: any) => !queued.has(r.id)).map((r: any) => r.id)
+      )
+    })
+  }
+
+  function fetchForCow(cowId: string, onUpdate?: (rows: any[]) => void) {
+    return fetchAll({ animal_id: cowId }, onUpdate)
   }
 
   /** The animal's cached events (sync keeps them complete), no request. */
@@ -291,31 +259,185 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     }
   }
 
-  async function fetchUpcoming() {
+  /** Each animal's latest calving date from the cached events (for "ready to breed"). */
+  async function lastCalvingDates(): Promise<Map<string, string>> {
+    const dates = new Map<string, string>()
+    if (!mayRead('can_log_breeding')) return dates
     try {
-      const { data } = await api.get('/breeding-events/upcoming')
-      upcoming.heats = data.heats ?? []
-      upcoming.calvings = data.calvings ?? []
-      upcoming.pregChecks = data.pregChecks ?? []
-      upcoming.dryOffs = data.dryOffs ?? []
-      upcoming.needsAttention = data.needsAttention ?? []
-      upcoming.heifersReady = data.heifersReady ?? []
-    } catch {
-      // Offline: the same rules over the cached events and animals
-      const [events, animals, breedTypes, mutes] = await Promise.all([
-        db.breedingEvents.toArray(),
-        db.animals.toArray(),
-        db.breedTypes.toArray(),
-        db.breedingAlertMutes.toArray(),
-      ])
-      Object.assign(
-        upcoming,
-        deriveUpcoming(events, animals, Date.now(), {
-          breedTypes,
-          mutes,
-          speciesCodeFor: (a) => useSpeciesStore().speciesCodeFor(a),
-        })
+      const calvings = await db.breedingEvents.where('event_type').equals('calving').toArray()
+      for (const e of calvings) {
+        const had = dates.get(e.animal_id)
+        if (!had || Date.parse(e.event_date) > Date.parse(had)) dates.set(e.animal_id, e.event_date)
+      }
+    } catch (e) {
+      console.warn('[breedingEvents] calvings not read', e)
+    }
+    return dates
+  }
+
+  /**
+   * One event for the edit form: the server's copy when it answers within 8 s (the clash
+   * base of the edit), else the phone's; not online, the phone's copy at once. An event
+   * changed on this phone and not yet sent wins over the server's older copy.
+   * Returns null when this user may not read events.
+   */
+  async function fetchOne(id: string): Promise<any | null> {
+    if (!mayRead('can_log_breeding')) return null
+    const sameDb = sameFarmDb()
+    const asked = log.mark()
+    const phoneRow = async () => {
+      const row = await db.breedingEvents.get(id)
+      if (!row) return null
+      const animals = await db.animals.bulkGet([row.animal_id, row.sire_id].filter(Boolean))
+      return withJoinedNames(row, new Map(animals.filter(Boolean).map((a: any) => [a.id, a])))
+    }
+    if (connection.value !== 'online') {
+      const local = await phoneRow()
+      if (local) return local
+    }
+    try {
+      const queuedNow = await watchQueued('breedingEvents')
+      const { data } = await api.get(`/breeding-events/${id}`, { timeout: READ_TIMEOUT_MS })
+      if (!sameDb()) return data
+      if ((await queuedNow()).ids.has(id) || asked.touched().has(id)) {
+        return (await phoneRow()) ?? data
+      }
+      // The offspring count is the detail answer's own: not part of the stored row
+      const { registered_offspring: _count, ...row } = data
+      await cacheServerRows('breedingEvents', [row], { onlyNewer: true }).catch((e) =>
+        console.warn('[breedingEvents] offline cache failed', e)
       )
+      return data
+    } catch (err) {
+      const local = await phoneRow()
+      if (local) return local
+      if (isOfflineError(err)) throw new NotOnPhoneError()
+      throw err
+    }
+  }
+
+  // ── Upcoming alerts ──────────────────────────────────────────────────────────
+
+  // syncMeta: the farm's alert windows (days ahead per alert type), kept for the phone's own list
+  const WINDOWS_KEY = 'breedingAlertWindows'
+
+  async function readWindows(): Promise<AlertWindows> {
+    try {
+      const saved = (await db.syncMeta.get(WINDOWS_KEY))?.value
+      return saved && typeof saved === 'object' ? saved : {}
+    } catch {
+      return {}
+    }
+  }
+
+  /** Remember the farm's alert windows; the phone's own list needs them offline. Best-effort. */
+  async function refreshWindows() {
+    if (connection.value !== 'online') return
+    try {
+      const { data } = await api.get('/breeding-alerts/settings', { timeout: READ_TIMEOUT_MS })
+      const windows: Record<string, number> = {}
+      for (const [type, rule] of Object.entries<any>(data?.types ?? {})) {
+        if (Number.isInteger(rule?.days_ahead)) windows[type] = rule.days_ahead
+      }
+      await db.syncMeta.put({ key: WINDOWS_KEY, value: windows })
+    } catch (e) {
+      console.warn('[breedingEvents] alert windows not refreshed', e)
+    }
+  }
+
+  function setUpcoming(data: Record<string, any[]>) {
+    upcoming.heats = data.heats ?? []
+    upcoming.calvings = data.calvings ?? []
+    upcoming.pregChecks = data.pregChecks ?? []
+    upcoming.dryOffs = data.dryOffs ?? []
+    upcoming.needsAttention = data.needsAttention ?? []
+    upcoming.heifersReady = data.heifersReady ?? []
+  }
+
+  /** The same rules as the server over the phone's events and animals, with the farm's windows. */
+  async function deriveFromPhone() {
+    const [events, animals, breedTypes, mutes, windows] = await Promise.all([
+      db.breedingEvents.toArray(),
+      db.animals.toArray(),
+      db.breedTypes.toArray(),
+      db.breedingAlertMutes.toArray(),
+      readWindows(),
+    ])
+    return deriveUpcoming(events, animals, Date.now(), {
+      breedTypes,
+      mutes,
+      windows,
+      speciesCodeFor: (a) => useSpeciesStore().speciesCodeFor(a),
+    })
+  }
+
+  /** Show the phone's own list again (after a dismiss saved on this phone), no request. */
+  async function refreshUpcomingFromPhone() {
+    if (!mayRead('can_log_breeding') || !(await phoneFinishedPull())) return
+    setUpcoming(await deriveFromPhone())
+  }
+
+  /**
+   * The alerts list: the phone's own calculation at once, the server's list after. The
+   * promise resolves as soon as something is on screen; `upcomingLoading` shows the end.
+   */
+  function fetchUpcoming(): Promise<void> {
+    return new Promise((resolve) => {
+      loadUpcoming(resolve)
+        .catch((e) => console.warn('[breedingEvents] alerts load failed', e))
+        .finally(resolve)
+    })
+  }
+
+  async function loadUpcoming(shown: () => void) {
+    const seq = ++upcomingSeq
+    const isLatest = () => seq === upcomingSeq
+    upcomingNotOnPhone.value = false
+    if (!mayRead('can_log_breeding')) {
+      setUpcoming({})
+      upcomingLoading.value = false
+      return
+    }
+    upcomingLoading.value = true
+    refreshWindows()
+    let watches: Array<Awaited<ReturnType<typeof watchQueued>>> = []
+    try {
+      const outcome = await readLocalFirst<any>({
+        isLatest,
+        tryServerWithoutLocal: true,
+        local: async () => ((await phoneFinishedPull()) ? deriveFromPhone() : null),
+        remote: async (config) => {
+          watches = await Promise.all(
+            ['breedingEvents', 'animals', 'breedingAlertMutes'].map((t) => watchQueued(t))
+          )
+          return (await api.get('/breeding-events/upcoming', config)).data
+        },
+        apply: async (data, { fromCache }) => {
+          if (fromCache) {
+            setUpcoming(data)
+            upcomingLoading.value = false
+            shown()
+            return
+          }
+          // Changes still unsent here: the server's list does not know them yet (a dismissed
+          // alert would come back), so the phone's own calculation stays
+          const unsent = (await Promise.all(watches.map((w) => w()))).some((q) => q.ids.size)
+          if (unsent && (await phoneFinishedPull())) {
+            setUpcoming(await deriveFromPhone())
+          } else {
+            setUpcoming(data)
+          }
+        },
+      })
+      if (outcome.stale || !isLatest()) return
+      if (outcome.error && !outcome.noAnswer) {
+        error.value = extractApiError(outcome.error)
+      } else if (outcome.source === 'none') {
+        upcomingNotOnPhone.value = true
+      }
+      if (outcome.source === 'none') setUpcoming({})
+    } finally {
+      if (isLatest()) upcomingLoading.value = false
     }
   }
 
@@ -333,6 +455,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     })
     const event = queued ? { ...body, created_at: now, updated_at: now } : result
     await db.breedingEvents.put(event)
+    log.touch(event.id)
     events.value.unshift(event)
     await applyEventLocally(event)
     if (!queued) fetchUpcoming().catch(() => {})
@@ -413,6 +536,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   /** Apply a server/queued result to IndexedDB + the reactive list. */
   async function storeEvent(event: any) {
     await db.breedingEvents.put(event)
+    log.touch(event.id)
     const idx = events.value.findIndex((e) => e.id === event.id)
     if (idx !== -1) events.value[idx] = event
   }
@@ -489,6 +613,8 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
         request: (config) => api.delete(`/breeding-events/${id}`, config),
       })
       await db.breedingEvents.delete(id)
+      // Marked once it is done: a read that started meanwhile has an older answer
+      log.remove(id)
     } catch (err) {
       if (backup) events.value.unshift(backup)
       throw err
@@ -535,10 +661,16 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     loading,
     error,
     upcomingCount,
+    notOnPhone,
+    upcomingLoading,
+    upcomingNotOnPhone,
     fetchAll,
     fetchForCow,
+    fetchOne,
     cachedForCow,
+    lastCalvingDates,
     fetchUpcoming,
+    refreshUpcomingFromPhone,
     createEvent,
     updateEvent,
     dismissEvent,

@@ -1,13 +1,20 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import 'fake-indexeddb/auto'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useHealthIssuesStore } from '../stores/healthIssues'
 import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
+import db from '../db/indexedDB'
+import { connection, destroyListeners } from '../services/syncManager'
+import { NotOnPhoneError } from '../utils/phoneRead'
 
 /** Saves get the 8 s write limit (and a cancel signal) from writeThrough. */
 const WRITE_CONFIG = expect.objectContaining({ timeout: 8000 })
+/** Reads get the short limit, so a hanging line gives up and the phone's copy stays. */
+const READ_CONFIG = expect.objectContaining({ timeout: 8000 })
 
 const api = _api as unknown as MockedApi
 
+// Only the API layer is mocked: real IndexedDB and sync queue run
 vi.mock('../services/api', () => ({
   default: {
     get: vi.fn(),
@@ -17,26 +24,17 @@ vi.mock('../services/api', () => ({
   },
 }))
 
-vi.mock('../db/indexedDB', () => ({
-  default: {
-    healthIssues: {
-      bulkPut: vi.fn().mockResolvedValue(undefined),
-      put: vi.fn().mockResolvedValue(undefined),
-      get: vi.fn().mockResolvedValue(undefined),
-      delete: vi.fn().mockResolvedValue(undefined),
-      where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) })) })),
-    },
-  },
-}))
+beforeEach(async () => {
+  vi.clearAllMocks()
+  connection.value = 'online'
+  if (!db.isOpen()) await db.open()
+  for (const t of db.tables) await t.clear()
+  // A phone that finished its first download
+  await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00.000Z' })
+  await db.animals.put({ id: 'cow-1', tag_number: 'T-001', name: 'Bessie', updated_at: 'x' })
+})
 
-vi.mock('../services/syncManager', () => ({
-  connection: { value: 'online' },
-  WRITE_TIMEOUT_MS: 8000,
-  noteUnreachable: vi.fn(),
-  enqueue: vi.fn().mockResolvedValue(undefined),
-  hasPending: vi.fn().mockResolvedValue(false),
-  isOfflineError: vi.fn().mockReturnValue(false),
-}))
+afterEach(() => destroyListeners())
 
 // setup.js creates a fresh Pinia before each test
 
@@ -52,10 +50,6 @@ const ISSUE_FIXTURE = {
 }
 
 describe('useHealthIssuesStore', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
   // ─── fetchByAnimal ────────────────────────────────────────────────────────
 
   describe('fetchByAnimal', () => {
@@ -63,11 +57,17 @@ describe('useHealthIssuesStore', () => {
       api.get.mockResolvedValue({ data: [ISSUE_FIXTURE] })
 
       const store = useHealthIssuesStore()
-      const result = await store.fetchByAnimal('cow-1')
+      // The phone has none yet: the screen shows that at once, the server follows
+      expect(await store.fetchByAnimal('cow-1')).toEqual([])
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalled())
 
-      expect(api.get).toHaveBeenCalledWith('/health-issues', { params: { animal_id: 'cow-1' } })
-      expect(store.issues).toContainEqual(ISSUE_FIXTURE)
-      expect(result).toEqual([ISSUE_FIXTURE])
+      expect(api.get).toHaveBeenCalledWith('/health-issues', {
+        params: { animal_id: 'cow-1' },
+        timeout: 8000,
+      })
+      await vi.waitFor(() => expect(store.issues).toContainEqual(ISSUE_FIXTURE))
+      // The answer is kept on the phone for the next time without signal
+      await vi.waitFor(async () => expect(await db.healthIssues.get('issue-1')).toBeTruthy())
     })
 
     it('merges issues by animal_id (replaces existing for same animal)', async () => {
@@ -79,25 +79,34 @@ describe('useHealthIssuesStore', () => {
       store.issues = [oldIssue]
       await store.fetchByAnimal('cow-1')
 
-      const cowIssues = store.issues.filter((i) => i.animal_id === 'cow-1')
-      expect(cowIssues).toHaveLength(1)
-      expect(cowIssues[0].id).toBe('new')
+      await vi.waitFor(() => {
+        const cowIssues = store.issues.filter((i) => i.animal_id === 'cow-1')
+        expect(cowIssues.map((i) => i.id)).toEqual(['new'])
+      })
     })
 
-    it('falls back to IndexedDB on network error', async () => {
-      const localIssue = { ...ISSUE_FIXTURE, id: 'local-1' }
-      api.get.mockRejectedValue(new Error('Network error'))
-
-      const { default: db } = await import('../db/indexedDB')
-      ;(db.healthIssues.where as any).mockReturnValue({
-        equals: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([localIssue]) })),
-      })
+    it('without signal shows the issues kept on the phone, no error', async () => {
+      connection.value = 'offline'
+      await db.healthIssues.put({ ...ISSUE_FIXTURE, id: 'local-1' })
 
       const store = useHealthIssuesStore()
       const result = await store.fetchByAnimal('cow-1')
 
-      expect(result).toContainEqual(localIssue)
-      expect(store.error).not.toBeNull()
+      expect(result.map((i) => i.id)).toEqual(['local-1'])
+      expect(api.get).not.toHaveBeenCalled()
+      expect(store.error).toBeNull()
+    })
+
+    it("a request with no answer keeps the phone's issues and is no error", async () => {
+      await db.healthIssues.put({ ...ISSUE_FIXTURE, id: 'local-1' })
+      api.get.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+
+      const store = useHealthIssuesStore()
+      await store.fetchByAnimal('cow-1')
+      await vi.waitFor(() => expect(store.loadingByCow).toBe(false))
+
+      expect(store.getAnimalIssues('cow-1').map((i) => i.id)).toEqual(['local-1'])
+      expect(store.error).toBeNull()
     })
 
     it('sets loadingByCow true during fetch, false after', async () => {
@@ -108,8 +117,11 @@ describe('useHealthIssuesStore', () => {
         })
       )
 
+      // Nothing on the phone and not downloaded yet: the server is waited for
+      await db.syncMeta.clear()
       const store = useHealthIssuesStore()
       const fetchPromise = store.fetchByAnimal('cow-1')
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalled())
       expect(store.loadingByCow).toBe(true)
 
       resolveRequest()
@@ -127,38 +139,53 @@ describe('useHealthIssuesStore', () => {
       const store = useHealthIssuesStore()
       const result = await store.fetchOne('issue-1')
 
-      expect(api.get).toHaveBeenCalledWith('/health-issues/issue-1')
-      expect(result).toEqual(ISSUE_FIXTURE)
-      expect(store.issues).toContainEqual(ISSUE_FIXTURE)
+      expect(api.get).toHaveBeenCalledWith('/health-issues/issue-1', READ_CONFIG)
+      expect(result).toMatchObject({ id: 'issue-1' })
+      expect(store.issues[0]).toMatchObject(ISSUE_FIXTURE)
     })
 
-    it('updates an existing issue in state if already cached', async () => {
+    it('updates an existing issue in state when the server answers', async () => {
       const stale = { ...ISSUE_FIXTURE, severity: 'low' }
       const fresh = { ...ISSUE_FIXTURE, severity: 'high' }
+      await db.healthIssues.put(stale)
       api.get.mockResolvedValue({ data: fresh })
 
       const store = useHealthIssuesStore()
-      store.issues = [stale]
-
-      await store.fetchOne('issue-1')
-      expect(store.issues[0].severity).toBe('high')
+      const first = await store.fetchOne('issue-1')
+      // The phone's copy is shown at once ...
+      expect(first.severity).toBe('low')
+      // ... and the server's follows quietly
+      await vi.waitFor(() => expect(store.getById('issue-1').severity).toBe('high'))
     })
 
-    it('falls back to cached issue on network error', async () => {
-      api.get.mockRejectedValue(new Error('Offline'))
+    it('after a reload without signal opens the issue from the phone', async () => {
+      connection.value = 'offline'
+      await db.healthIssues.put({ ...ISSUE_FIXTURE, tag_number: undefined })
 
       const store = useHealthIssuesStore()
-      store.issues = [ISSUE_FIXTURE]
-
       const result = await store.fetchOne('issue-1')
-      expect(result).toEqual(ISSUE_FIXTURE)
+
+      expect(result.id).toBe('issue-1')
+      // names a pull does not carry come from the phone's animals
+      expect(result.tag_number).toBe('T-001')
+      expect(api.get).not.toHaveBeenCalled()
     })
 
-    it('throws when no cache and network fails', async () => {
-      api.get.mockRejectedValue(new Error('Offline'))
+    it('rejects with NotOnPhoneError when the phone has no copy and nothing answers', async () => {
+      api.get.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
 
       const store = useHealthIssuesStore()
-      await expect(store.fetchOne('missing-id')).rejects.toThrow()
+      await expect(store.fetchOne('missing-id')).rejects.toBeInstanceOf(NotOnPhoneError)
+    })
+
+    it('a refusal (404) from the server is an error, not "not on this phone"', async () => {
+      api.get.mockRejectedValue(
+        Object.assign(new Error('nope'), { response: { status: 404, data: { error: 'gone' } } })
+      )
+
+      const store = useHealthIssuesStore()
+      await expect(store.fetchOne('missing-id')).rejects.not.toBeInstanceOf(NotOnPhoneError)
+      expect(store.error).toBe('gone')
     })
   })
 
@@ -172,8 +199,8 @@ describe('useHealthIssuesStore', () => {
       const store = useHealthIssuesStore()
       await store.fetchAll({ page: 1, limit: 20 })
 
+      await vi.waitFor(() => expect(store.allIssuesTotal).toBe(1))
       expect(store.allIssues).toEqual(issues)
-      expect(store.allIssuesTotal).toBe(1)
     })
 
     it('sets loadingAll during fetch', async () => {
@@ -184,10 +211,13 @@ describe('useHealthIssuesStore', () => {
         })
       )
 
+      // An unfinished first download: the server is waited for
+      await db.syncMeta.clear()
       const store = useHealthIssuesStore()
       const p = store.fetchAll()
       expect(store.loadingAll).toBe(true)
 
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalled())
       resolveRequest()
       await p
       expect(store.loadingAll).toBe(false)
@@ -293,9 +323,28 @@ describe('useHealthIssuesStore', () => {
       const store = useHealthIssuesStore()
       const result = await store.fetchComments('issue-1')
 
-      expect(api.get).toHaveBeenCalledWith('/health-issues/issue-1/comments')
+      expect(api.get).toHaveBeenCalledWith('/health-issues/issue-1/comments', READ_CONFIG)
       expect(store.getComments('issue-1')).toEqual(comments)
       expect(result).toEqual(comments)
+      expect(store.commentsOffline['issue-1']).toBe(false)
+    })
+
+    it('without signal asks nothing and marks the comments as needing signal', async () => {
+      connection.value = 'weak'
+      const store = useHealthIssuesStore()
+
+      expect(await store.fetchComments('issue-1')).toEqual([])
+      expect(api.get).not.toHaveBeenCalled()
+      expect(store.commentsOffline['issue-1']).toBe(true)
+    })
+
+    it('a request with no answer marks them as needing signal, not as an error', async () => {
+      api.get.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+      const store = useHealthIssuesStore()
+
+      await store.fetchComments('issue-1')
+      expect(store.commentsOffline['issue-1']).toBe(true)
+      expect(store.error).toBeNull()
     })
   })
 

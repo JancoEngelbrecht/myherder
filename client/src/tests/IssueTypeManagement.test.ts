@@ -21,6 +21,11 @@ vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
   return {
     isOnline: ref(true),
+    connection: { value: 'online' },
+    WRITE_TIMEOUT_MS: 8000,
+    noteUnreachable: vi.fn(),
+    cacheServerRows: vi.fn().mockResolvedValue(undefined),
+    queuedChanges: vi.fn().mockResolvedValue({ ids: new Set(), deleted: new Set() }),
     pendingCount: ref(0),
     isSyncing: ref(false),
     lastSyncTime: ref(null),
