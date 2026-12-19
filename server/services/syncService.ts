@@ -10,6 +10,7 @@ const { SYNC_ENTITIES, PUSH_ENTITIES } = require('./writes')
 const { DomainError, STALE_CODE } = require('./writes/context')
 const { hasPermission } = require('./writes/policy')
 const { decodeJson } = require('./writes/jsonColumns')
+const { enrichWithMedications, activeMilkWithdrawals } = require('./treatmentReads')
 
 /** Tombstones (and sync_log) older than this are trimmed; older `since` → full pull. */
 const SYNC_RETENTION_MS = 90 * 86400 * 1000
@@ -179,6 +180,16 @@ async function pullData(
   for (const { entityType, rows, deleted: d } of results) {
     result[entityType] = rows
     deleted.push(...d)
+  }
+
+  // Every medicine of a treatment (the row itself names only the first), as GET /treatments does
+  if (result.treatments) {
+    result.treatments = await enrichWithMedications(result.treatments, farmId)
+  }
+  // The milk screen's withdrawal warning without signal: the whole (short) list on every
+  // pull, also for milkers who may not see treatments
+  if (canRead(user, SYNC_ENTITIES.milkRecords.readPermission)) {
+    result.milkWithdrawals = await activeMilkWithdrawals(farmId)
   }
 
   if (incremental) {

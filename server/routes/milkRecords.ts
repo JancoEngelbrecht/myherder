@@ -13,6 +13,7 @@ const {
 } = require('../helpers/constants')
 const milkWrites = require('../services/writes/milkRecords')
 const { withWrite } = require('../services/writes/context')
+const { activeMilkWithdrawals } = require('../services/treatmentReads')
 const { VALID_SESSIONS } = milkWrites
 
 const router = express.Router()
@@ -129,6 +130,16 @@ router.get('/', authorize('can_record_milk'), async (req, res, next) => {
       query.limit(limit).offset((page - 1) * limit),
     ])
     res.json({ data, total: Number(cnt) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/milk-records/withdrawals — cows whose milk may not go into the tank, and until when.
+// For everyone who records milk, also without can_log_treatments: only the cow and the date.
+router.get('/withdrawals', authorize('can_record_milk'), async (req, res, next) => {
+  try {
+    res.json(await activeMilkWithdrawals(req.farmId))
   } catch (err) {
     next(err)
   }

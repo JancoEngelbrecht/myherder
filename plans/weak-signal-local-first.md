@@ -322,7 +322,7 @@ _Checked 2026-12-19 against d58d1954 (main ca91c664 merged). Status: approved by
 - [ ] **Treatments already on phones:** an incremental pull only sends changed rows, so a data migration (050; 047-049 are reserved by plans 29 and 25) sets a new `updated_at` on treatments with more than one medicine. Phones fetch just those rows: no forced full download, which may never finish on a weak signal. Nothing else in the row changes. The pull's 60 s overlap must cover the time between the migration and the server restart: check the deploy order
 - [ ] **Withdrawal for milkers:** `GET /api/milk-records/withdrawals` (`can_record_milk`) returns only `[{ animal_id, withdrawal_end_milk }]`: no medicine, reason, cost or notes. Same rules as `GET /treatments/withdrawal` through one shared helper. Documented exception to "read mirrors write"
 - [ ] The pull sends the same list as `milkWithdrawals` to everyone with `can_record_milk`, complete every time (it is short); kept in `syncMeta`, so the warning also shows without signal
-- [ ] The milk screen uses this list for every user, plus this phone's own treatments when the user may see them. Only a server answer lifts a warning; a failed request or a 404 lifts nothing
+- [ ] The milk screen uses this list for every user, plus the treatments kept on this phone (also another worker's on a shared phone: only the date is used, which a milker may know). Only a server answer lifts a warning; a failed request or a 404 lifts nothing
 - [ ] Limit, stays as today: a treatment logged elsewhere after this phone's last sync is unknown without signal. The server still marks that milk as discarded when it arrives
 
 **Tests for the server changes:**
