@@ -1,11 +1,10 @@
 // Fault injections: prove the problem collector notices what it must (and only that).
 // Each kind makes a fake answer for one request and asks the page to send it; the check
-// "no problems" then FAILS (exit 1) when the collector catches it, and passes for the one
-// kind that is let through on purpose.
+// "no problems" then FAILS (exit 1) when the collector catches it: every kind must.
 //   bad-404, bad-500   an error answer on a bad network profile
-//   admin-403-animals  the known-bug request, but from the admin
-//   worker-403-detail  the known-bug status on a sub-path (/api/animals/<id>)
-//   worker-403-list    the known bug itself: let through, counted (exit 0)
+//   admin-403-animals  the herd list refused, for the admin
+//   worker-403-detail  one animal refused, for a worker
+//   worker-403-list    the herd list refused, for a worker (let through until ca91c664 fixed it)
 const { check } = require('../scripts/weak-signal-check.cjs')
 const { newPhone, loginAdmin, loginWorker, collector } = require('./browser')
 const { dataTruth } = require('./dataTruth')

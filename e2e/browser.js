@@ -11,18 +11,9 @@ const NO_ANSWER = /net::ERR|Network Error|timeout/i
 const ANSWER_LINE = /Failed to load resource: the server responded with a status/
 
 // App bugs found by this harness and not fixed here (26.T changes no app code). Each one is
-// let through by name, narrowly (who, which request, which status) and counted; every run
-// prints the count, and when the app is fixed the entry goes.
-const KNOWN_APP_BUGS = [
-  {
-    id: 'worker-403-animals',
-    role: 'worker',
-    method: 'GET',
-    pathname: '/api/animals', // the list, query string allowed, no sub-path
-    status: 403,
-    text: 'A worker without can_manage_animals gets 403 on GET /api/animals when a screen loads the herd (the milk screen does), although sync pull gives every user the animals (readPermission null in server/services/writes/animals.ts)',
-  },
-]
+// let through by name, narrowly: { id, role, method, pathname, status, text }, and counted;
+// every run prints the count, and when the app is fixed the entry goes. None at the moment.
+const KNOWN_APP_BUGS = []
 const knownHits = {}
 
 /**
@@ -31,7 +22,7 @@ const knownHits = {}
  * (the response listener also sees what the service worker asks). On a bad network profile
  * only requests that got no answer (net::ERR_*) on /api, and the console lines they cause,
  * are allowed. A scenario that makes an error answer on purpose lists it in `allowStatus`.
- * `role` is who is logged in: the known bug is let through for the worker only.
+ * `role` is who is logged in (a known bug names the role it is let through for).
  */
 function collector(base, role = 'admin') {
   const host = new URL(base).host
