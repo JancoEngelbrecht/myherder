@@ -100,7 +100,7 @@ const stubs = {
 function createWrapper() {
   api.get.mockImplementation((url) => {
     if (url === '/milk-records') return Promise.resolve({ data: [] })
-    if (url === '/treatments/withdrawal') return Promise.resolve({ data: [] })
+    if (url === '/milk-records/withdrawals') return Promise.resolve({ data: [] })
     if (url === '/animals') return Promise.resolve({ data: [] })
     if (url.includes('feature-flags'))
       return Promise.resolve({
@@ -323,7 +323,7 @@ describe('MilkRecordingView', () => {
             },
           ],
         })
-      if (url === '/treatments/withdrawal')
+      if (url === '/milk-records/withdrawals')
         return Promise.resolve({
           data: [
             {
@@ -375,7 +375,7 @@ describe('MilkRecordingView', () => {
             },
           ],
         })
-      if (url === '/treatments/withdrawal')
+      if (url === '/milk-records/withdrawals')
         return Promise.resolve({
           data: [
             {
@@ -427,7 +427,7 @@ describe('MilkRecordingView', () => {
             },
           ],
         })
-      if (url === '/treatments/withdrawal')
+      if (url === '/milk-records/withdrawals')
         return Promise.resolve({
           data: [
             {
@@ -826,7 +826,7 @@ describe('MilkRecordingView — never lists a partial herd', () => {
     // The session's records and withdrawals loaded without waiting for the herd
     const urls = api.get.mock.calls.map(([url]) => url)
     expect(urls).toContain('/milk-records')
-    expect(urls).toContain('/treatments/withdrawal')
+    expect(urls).toContain('/milk-records/withdrawals')
 
     releaseHerd()
     await flushPromises()
@@ -937,7 +937,7 @@ describe('MilkRecordingView — a cow on withdrawal never looks clean (phone fir
   it("uses the server's list once it has answered (a withdrawal lifted elsewhere clears)", async () => {
     mockPhoneTreatments.push({ id: 't1', animal_id: 'cow-2', withdrawal_end_milk: future })
     api.get.mockImplementation((url) =>
-      url === '/treatments/withdrawal' ? Promise.resolve({ data: [] }) : new Promise(() => {})
+      url === '/milk-records/withdrawals' ? Promise.resolve({ data: [] }) : new Promise(() => {})
     )
 
     const wrapper = mount(MilkRecordingView, { global: { stubs } })

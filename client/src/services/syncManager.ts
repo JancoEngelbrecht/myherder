@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid'
 import axios from 'axios'
 import db, { ensureDeviceId, openDb } from '../db/indexedDB'
 import api from './api'
+import { saveMilkWithdrawals } from './milkWithdrawals'
 
 // ── Reactive State ──────────────────────────────────────────────
 
@@ -831,6 +832,7 @@ async function pullChanges(fullPull = false) {
       }
     }
 
+    const askedAt = Date.now()
     const { data } = await api.get('/sync/pull', { params, timeout: SYNC_TIMEOUT_MS })
     const isFull = !!params.full || data.fullPull === true
 
@@ -886,6 +888,11 @@ async function pullChanges(fullPull = false) {
       await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
       if (tableName === 'animals') animalsChanged = true
       if (MILK_SCREEN_TABLES.has(tableName)) milkChanged = true
+    }
+
+    // Left out for a user who may not record milk: the kept list stays
+    if (Array.isArray(data.milkWithdrawals)) {
+      if (await saveMilkWithdrawals(data.milkWithdrawals, askedAt)) milkChanged = true
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()

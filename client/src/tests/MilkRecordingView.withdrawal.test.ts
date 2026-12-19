@@ -20,6 +20,7 @@ import _api from '../services/api'
 import type { MockedApi } from './helpers/mockedApi'
 import db from '../db/indexedDB'
 import { useMilkRecordsStore } from '../stores/milkRecords'
+import { readMilkWithdrawals, saveMilkWithdrawals } from '../services/milkWithdrawals'
 import { connection, enqueue, milkVersion, destroyListeners } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -62,7 +63,7 @@ function defer<T = any>() {
 function serverAnswers(list: Array<ReturnType<typeof defer>>) {
   let n = 0
   api.get.mockImplementation((url: string) => {
-    if (url === '/treatments/withdrawal') return (list[n++] ?? defer()).promise
+    if (url === '/milk-records/withdrawals') return (list[n++] ?? defer()).promise
     if (url === '/animals') return Promise.resolve({ data: [cow], headers: {} })
     return Promise.resolve({ data: [] })
   })
@@ -177,7 +178,7 @@ describe('MilkRecordingView withdrawal, real phone data', () => {
     expect(card(wrapper).props('onWithdrawal')).toBe(true)
   })
 
-  it('C1a: reopening the screen with no answer keeps the list the store last got', async () => {
+  it('C1a: reopening the screen with no answer keeps the list it last got', async () => {
     serverAnswers([answerWith([{ animal_id: 'cow-2', withdrawal_end_milk: future }])])
     wrapper = mount(MilkRecordingView, { global: { stubs } })
     await flushed()
@@ -238,6 +239,74 @@ describe('MilkRecordingView withdrawal, real phone data', () => {
     await flushed()
 
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a milker without the treatment permission (the phone holds no treatments)', () => {
+    const list = [{ animal_id: 'cow-2', withdrawal_end_milk: future }]
+
+    for (const state of ['weak', 'offline'] as const) {
+      it(`${state}: the list kept from the last sync flags her, and nothing is asked`, async () => {
+        await saveMilkWithdrawals(list, Date.now())
+        connection.value = state
+        const asked = serverAnswers([])
+        wrapper = mount(MilkRecordingView, { global: { stubs } })
+        await flushed()
+
+        expect(asked()).toBe(0)
+        expect(card(wrapper).props('onWithdrawal')).toBe(true)
+        expect(card(wrapper).props('withdrawalUntil')).toBe(future)
+      })
+    }
+
+    it('a hanging or refused request never lifts the kept warning, a good answer does', async () => {
+      await saveMilkWithdrawals(list, Date.now())
+      const refused = defer()
+      serverAnswers([refused, answerWith([])])
+      wrapper = mount(MilkRecordingView, { global: { stubs } })
+      await flushed()
+      expect(card(wrapper).props('onWithdrawal')).toBe(true) // still out
+
+      refused.reject({ response: { status: 404 } }) // e.g. a server that is being updated
+      await flushed()
+      expect(card(wrapper).props('onWithdrawal')).toBe(true)
+
+      milkVersion.value++
+      await flushed()
+      expect(card(wrapper).props('onWithdrawal')).toBe(false)
+      expect(await readMilkWithdrawals()).toEqual([])
+    })
+
+    it('an answer that is not a list lifts nothing', async () => {
+      await saveMilkWithdrawals(list, Date.now())
+      const odd = defer()
+      serverAnswers([odd])
+      wrapper = mount(MilkRecordingView, { global: { stubs } })
+      await flushed()
+      odd.resolve({ data: '<html>proxy page</html>' })
+      await flushed()
+      expect(card(wrapper).props('onWithdrawal')).toBe(true)
+    })
+
+    it('an expired entry of the kept list does not flag her', async () => {
+      await saveMilkWithdrawals(
+        [{ animal_id: 'cow-2', withdrawal_end_milk: new Date(Date.now() - 1000).toISOString() }],
+        Date.now()
+      )
+      connection.value = 'offline'
+      serverAnswers([])
+      wrapper = mount(MilkRecordingView, { global: { stubs } })
+      await flushed()
+      expect(card(wrapper).props('onWithdrawal')).toBe(false)
+    })
+
+    it('never asks for the treatment list, which the server would refuse', async () => {
+      serverAnswers([answerWith([])])
+      wrapper = mount(MilkRecordingView, { global: { stubs } })
+      await flushed()
+      expect(api.get.mock.calls.map(([url]: [string]) => url)).not.toContain(
+        '/treatments/withdrawal'
+      )
+    })
   })
 
   it('N6: the withdrawals are asked again when the signal returns after only that request failed', async () => {

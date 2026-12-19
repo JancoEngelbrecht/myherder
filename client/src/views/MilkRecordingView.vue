@@ -171,7 +171,6 @@ import { useAnimalsStore, computeLifePhase } from '../stores/animals'
 import { useSpeciesStore } from '../stores/species'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { isInMilkPhase } from '../utils/inMilk'
-import { useTreatmentsStore } from '../stores/treatments'
 import { useMilkRecordsStore } from '../stores/milkRecords'
 import { resolveError } from '../utils/apiError'
 import { useMilkSessionClock } from '../composables/useMilkSessionClock'
@@ -180,13 +179,13 @@ import { formatDate } from '../utils/format'
 import { deriveSession } from '../utils/milkSession'
 import { isOnline, animalsVersion, milkVersion, queuedChanges } from '../services/syncManager'
 import { watchQueued } from '../services/offlineRead'
+import { fetchMilkWithdrawals, readMilkWithdrawals } from '../services/milkWithdrawals'
 import db from '../db/indexedDB'
 
 const { t } = useI18n()
 const toast = useToast()
 
 const animalsStore = useAnimalsStore()
-const treatmentsStore = useTreatmentsStore()
 const milkStore = useMilkRecordsStore()
 
 const searchQuery = ref('')
@@ -298,20 +297,14 @@ const notInMilkMatches = computed(() => {
 
 // The cards show before the server's withdrawal list answers (a slow link), and a cow on
 // withdrawal never looks clean (her milk would go to the tank as fit):
-//  - until the newest load has a good answer, the milk withdrawals kept on this phone count
-//    next to the last good server list;
+//  - until the newest load has a good answer, the withdrawals kept on this phone count: the
+//    last server list (it comes with every sync, also for milkers who may not see
+//    treatments) and the treatments stored here;
 //  - after a good answer the server's list rules (a treatment deleted elsewhere clears), plus
 //    the phone's treatments with a change still queued: the server has not seen those yet;
 //  - a request that fails or gets no answer counts as "not answered", it never replaces the
 //    last good list; and only the newest load's answer is used.
-// Starts from what the store last got (the screen may have been open before): entries still
-// active only. They can only add flags; another farm's entries are keyed by animal ids of that
-// farm (uuids), so they never match a cow listed here.
-const serverWithdrawal = ref<any[] | null>(
-  treatmentsStore.withdrawalCows.filter(
-    (w: any) => new Date(w.withdrawal_end_milk).getTime() > Date.now()
-  )
-)
+const serverWithdrawal = ref<any[]>([])
 const phoneWithdrawal = ref<any[]>([])
 const queuedTreatments = ref<Set<string>>(new Set())
 const localWithdrawalRead = ref(false)
@@ -324,8 +317,8 @@ const endsAfter = (a: any, b: any) =>
 
 /** Rows of an answer that cannot lift a flag (not certainly good and newest): they only add. */
 function addKnownWithdrawals(rows: any[]) {
-  const known = [...(serverWithdrawal.value ?? [])]
-  for (const row of rows ?? []) {
+  const known = [...serverWithdrawal.value]
+  for (const row of rows) {
     const at = known.findIndex((w) => w.animal_id === row.animal_id)
     if (at === -1) known.push(row)
     else if (endsAfter(row, known[at])) known[at] = row
@@ -333,10 +326,11 @@ function addKnownWithdrawals(rows: any[]) {
   serverWithdrawal.value = known
 }
 
-/** The phone's active milk withdrawals (every treatment) and which have changes still queued. */
+/** The withdrawals kept on this phone: the last server list, the treatments, and which are still queued. */
 async function readLocalWithdrawal(queuedAtStart?: Awaited<ReturnType<typeof watchQueued>>) {
   try {
     const now = Date.now()
+    const saved = await readMilkWithdrawals()
     const rows = await db.treatments
       .filter(
         (t: any) =>
@@ -347,6 +341,8 @@ async function readLocalWithdrawal(queuedAtStart?: Awaited<ReturnType<typeof wat
       .toArray()
     // Queued at the start or by now: one pushed while the request was out is still unseen by its answer
     const queued = queuedAtStart ? await queuedAtStart() : await queuedChanges('treatments')
+    // A good answer that came meanwhile rules: an older kept list must not add to it
+    if (!withdrawalAnswered.value) addKnownWithdrawals(saved)
     phoneWithdrawal.value = rows
     queuedTreatments.value = queued.ids
     localWithdrawalRead.value = true
@@ -359,7 +355,7 @@ async function readLocalWithdrawal(queuedAtStart?: Awaited<ReturnType<typeof wat
 // O(1) lookup: indexed by animal_id (backend returns animal_id, not cow_id)
 const withdrawalMap = computed(() => {
   const map = {}
-  for (const w of serverWithdrawal.value ?? []) {
+  for (const w of serverWithdrawal.value) {
     map[w.animal_id] = w
   }
   for (const t of phoneWithdrawal.value) {
@@ -467,7 +463,7 @@ let withdrawalLoad = 0
  * data doesn't linger. The server's answer is not waited for: the phone's own withdrawals
  * cover the cards until it comes.
  */
-async function loadWithdrawals() {
+async function loadWithdrawals(opts: { force?: boolean } = {}) {
   const load = ++withdrawalLoad
   withdrawalAnswered.value = false
   let queuedAtStart: Awaited<ReturnType<typeof watchQueued>> | undefined
@@ -476,23 +472,26 @@ async function loadWithdrawals() {
   } catch (e) {
     console.warn('[milk] could not read the treatment queue', e)
   }
-  void treatmentsStore.fetchWithdrawal().then(async (data) => {
-    // A flag goes only on an answer that is certainly good (the store sets `error` when the
-    // request failed, and keeps the phone's list then) and the newest. Any other answer
-    // only adds what it lists.
-    if (load !== withdrawalLoad || treatmentsStore.error) return addKnownWithdrawals(data)
+  // A flag goes only on the server's own answer, and only the newest; an older one just adds
+  // what it lists. No answer, or a refusal: nothing is lifted.
+  const askServer = async () => {
+    const data = await fetchMilkWithdrawals()
+    if (load !== withdrawalLoad) return addKnownWithdrawals(data)
     await readLocalWithdrawal(queuedAtStart)
     if (load !== withdrawalLoad) return addKnownWithdrawals(data)
     serverWithdrawal.value = data
     withdrawalAnswered.value = true
-  })
+  }
+  if (isOnline.value || opts.force) {
+    void askServer().catch((e) => console.warn('[milk] no new withdrawal list', e))
+  }
   await readLocalWithdrawal(queuedAtStart)
 }
 
 /** `force`: the farmer tapped Retry, so the server is asked even on a weak signal. */
 async function loadRecords(opts: { force?: boolean } = {}) {
   await Promise.all([
-    loadWithdrawals(),
+    loadWithdrawals(opts),
     milkStore.fetchSession(selectedDate.value, selectedSession.value, opts),
   ])
 }
