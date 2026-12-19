@@ -285,14 +285,55 @@ _26.1 was built and shipped before 26.T existed: its proof is `npm run test:weak
 
 ### 26.3 Other screens: saved data first
 
-**Owns:** `client/src/utils/healthIssueListFilter.ts` (new) + test, `client/src/stores/healthIssues.ts`, `treatments.ts`, `breedingEvents.ts` (reads only, not dismiss), `breedTypes.ts`, `issueTypes.ts`, `medications.ts`, `species.ts`, `featureFlags.ts`, `client/src/views/DashboardView.vue`, `MilkHistoryView.vue`, `LogBreedingView.vue` (edit load), their tests.
+_Checked 2026-12-19 against d58d1954 (main ca91c664 merged). Status: approved by the user 2026-12-19, IN PROGRESS. Changes against the first version are marked (new)._
 
-- [ ] Health issues list works offline (new filter) and shows local first
-- [ ] Treatments (per cow, withdrawal list, detail), breeding (list, upcoming via `deriveUpcoming`), reference lists: local first
-- [ ] Dashboard counts local first, per-card permission unchanged
-- [ ] Milk History: local rows first inside the kept window
+**Owns:** `client/src/utils/healthIssueListFilter.ts`, `breedingEventListFilter.ts`, `milkHistoryFilter.ts` (new) + tests; stores `healthIssues.ts`, `treatments.ts`, `breedingEvents.ts` (read functions only), `breedTypes.ts`, `issueTypes.ts`, `medications.ts`, `species.ts`, `featureFlags.ts`, `animals.ts` (new: one read function for view-only screens); views `DashboardView`, `MilkHistoryView`, `LogBreedingView` (edit load), and (new) `AnimalDetailView`, `AnimalTreatmentHistoryView`, `AnimalIssueHistoryView`, `AnimalReproView`, `OpenIssuesView`, `IssueDetailView`, `TreatmentDetailView`, `BreedingHubView`, `BreedingNotificationsView` (load + refresh after a dismiss), `MilkRecordingView` (only how it reads the withdrawal answer); `offlineRead.ts` if a shared helper is needed; i18n en + af; `e2e/` (screens, seed, slices, a worker scenario); tests of all of these. Server (decided 2026-12-19): `services/syncService.ts`, `services/writes/treatments.ts` + `index.ts` (pull extras only), `routes/treatments.ts`, `routes/milkRecords.ts`, a shared helper for medicines and one for active withdrawals, one data migration; `syncManager.ts` (store the withdrawal list from a pull); CLAUDE.md API notes.
 
-**Verify (observable, gates A-F):** under hanging and slow: dashboard, health issues list, withdrawal list, breeding notifications each show data in < 1 s; a worker without `can_view_analytics` never sees the herd card, offline included.
+**Not touched:** `deriveUpcoming`'s rules and the dismiss functions (Phase 25), the write rules (Phase 28), table structures, the Dexie version (no new index needed). Phases 25, 27 and 28 have not started; 28 waits for this phase.
+
+**Rules for every read (new):**
+
+1. Pattern: `readLocalFirst` with `allowed`. The store's promise resolves as soon as something is on screen, as `animals.fetchAll` does. One sequence number per list, so an older answer never replaces a newer one.
+2. `allowed` only stops the request. Without the permission the phone's rows are not read either: a shared phone keeps another worker's rows when unsent changes kept the database at logout. Result: an empty list, no request, no error.
+3. "Nothing here" is shown only when the phone finished a pull (`lastPullTimestamp`); before that the screen waits for the server, and without an answer it says the data is not on this phone yet. An unfinished download must not look like "no open issues".
+4. Server rows are stored with `cacheServerRows(…, { onlyNewer: true })`, not `bulkPut`: today `fetchByAnimal`, `fetchByCow`, breeding `fetchAll` and the reference lists overwrite rows with unsent changes.
+5. An answer never puts back what this phone changed meanwhile (`watchQueued`): edited rows keep the phone's version, deleted ones stay gone, created ones stay listed. Complete per-animal lists also remove rows deleted elsewhere.
+6. No answer is not an error: no red banner when the phone's data is on screen. A real refusal (4xx) still shows.
+7. Rows from a pull have no joined names (tag, animal name, medicine, recorder): they are filled from the phone's tables for display, never written back.
+
+**Work:**
+
+- [ ] Health issues: `healthIssueListFilter` with what the screen and server really have: status, search on tag/name, page/limit, newest first (new: severity, type and animal filters dropped, neither has them). Per animal. `fetchOne` reads the phone's database (new: after a reload without signal an issue could not be opened). Comments stay online only, 8 s limit; without signal the card says they need signal (new, en + af) instead of "No comments"
+- [ ] Treatments per cow and detail (new: the detail had no fallback after a reload either)
+- [ ] Withdrawal list: the fallback becomes the local read and follows the server's rules: sold, dead and deleted animals left out (new: it lists them today). The server's answer plus treatments still queued here
+- [ ] **Milk screen safety (new):** it treats `fetchWithdrawal()` without `error` as a good server answer and then clears withdrawal flags. A local-first `fetchWithdrawal` would hand it the phone's list as "good". The store must report the source (server, phone, none); flags are lifted only on `server`. Test first, and it must fail on a naive change
+- [ ] Breeding: `breedingEventListFilter` (type, animal, animal status, dates, paging; new: offline the list ignores every filter and shows all events). `fetchUpcoming` local first through `deriveUpcoming`; while breeding or animal changes are unsent, the phone's own calculation stays (new: else a dismissed alert comes back). The farm's own alert windows (`GET /breeding-alerts/settings`) are remembered in `syncMeta` and used for the local list (new: it uses fixed defaults). A queued dismiss refreshes the list
+- [ ] Breeding hub: herd, last event and alerts side by side, not one after the other. "Ready to breed" takes the last calving from cached events when the animal row lacks it (new: pulled animals have no `last_calving_date`)
+- [ ] Animal detail, treatment, issue and repro history: animal and list load side by side. New `animals.fetchForView`: phone first, server after. `fetchOne` stays server first for edit forms (26.2 decision). Animal detail asks for her breeding events once, not twice
+- [ ] Edit of a breeding event: server first with 8 s, then the phone's copy (new: no fallback today, only an error); not online: the phone's copy at once. Same reason as `fetchOne`: it is the base of an edit
+- [ ] Reference lists (breed types, issue types, medicines, species) and feature flags: phone first. A paged admin load stays server first. A flag just switched is not undone by an older answer. Switched-off modules stay hidden on a weak start (new: all show until the server answers)
+- [ ] Dashboard: each card on its own, phone's counts first, through the same store functions as the lists so both show the same number. Dead animals not counted. "–" while a number is not known, never a false 0 (new). Permissions as today: herd `can_view_analytics`, issues `can_log_issues`, withdrawal `can_log_treatments`
+- [ ] Milk history: phone's page first, 20 at a time with the real total and the server's order (date, then id), read through the `recording_date` index (new: every record drawn at once). Filters apply offline as online. When the server does not answer and the range starts before the kept days, the existing note shows; while the request is out, no note. A record deleted here does not come back with a late answer. The recorder dropdown asks with 8 s, only when online
+- [ ] Harness: limit 1000 ms on all ten screens; the milk history text corrected; a second worker with only `can_record_milk`, good, hanging and offline: opens the dashboard, milk screen and milk history, and the addresses of the closed screens, also with another worker's rows left on the phone; sees no data, no message, and sends no refused request. `--slice 26.3`: treatment saved while hanging shows on the withdrawal list and the milk screen; a withdrawal flag stays on when only the phone answered; issue status changed while weak is not undone when the signal returns; dismissed alert stays away; milk history edit/delete survive a late answer; each checked in MariaDB
+
+**Server changes (user's decisions 2026-12-19: all medicines on the phone; milkers see the withdrawal warning):**
+
+- [ ] **All medicines of a treatment:** the pull adds `medications: [{ medication_id, medication_name, dosage }]` to every treatment, the same shape as `GET /treatments` (one shared helper, one query per pull, farm-scoped, ids in chunks). Only for users who already receive treatments. Older app versions store the extra field and work as before
+- [ ] **Treatments already on phones:** an incremental pull only sends changed rows, so a data migration (050; 047-049 are reserved by plans 29 and 25) sets a new `updated_at` on treatments with more than one medicine. Phones fetch just those rows: no forced full download, which may never finish on a weak signal. Nothing else in the row changes. The pull's 60 s overlap must cover the time between the migration and the server restart: check the deploy order
+- [ ] **Withdrawal for milkers:** `GET /api/milk-records/withdrawals` (`can_record_milk`) returns only `[{ animal_id, withdrawal_end_milk }]`: no medicine, reason, cost or notes. Same rules as `GET /treatments/withdrawal` through one shared helper. Documented exception to "read mirrors write"
+- [ ] The pull sends the same list as `milkWithdrawals` to everyone with `can_record_milk`, complete every time (it is short); kept in `syncMeta`, so the warning also shows without signal
+- [ ] The milk screen uses this list for every user, plus this phone's own treatments when the user may see them. Only a server answer lifts a warning; a failed request or a 404 lifts nothing
+- [ ] Limit, stays as today: a treatment logged elsewhere after this phone's last sync is unknown without signal. The server still marks that milk as discarded when it arrives
+
+**Tests for the server changes:**
+
+- [ ] Jest, also on MariaDB (`npm run test:mysql`): one, two and no medicines; another farm's rows never sent; a user without the permission gets neither key nor endpoint; the milker's answer holds exactly the two fields; both withdrawal routes agree (sold, dead, deleted, bull, calf, expired); the migration touches only treatments with several medicines and changes only `updated_at`
+- [ ] Docker stack: a two-medicine treatment shows both without signal after a reload; a milk-only worker sees the warning on good, hanging and offline, and the saved milk is marked as discarded in MariaDB; that worker receives no medicine name in any answer
+- [ ] Update from the live version in Docker: the old app works against the new server; treatments already on the phone get all their medicines after the update; unsent milk and treatments arrive exactly once
+
+**Order:** (0) server changes, (a) treatments + withdrawal + milk screen guard, (b) health issues, breeding, reference lists, flags, (c) animal screens, dashboard, milk history, (d) harness. Builder per part, one reviewer over the whole diff, fixes, then the gates.
+
+**Verify (observable, gates A-F):** full `npm run test:prod-e2e`: all ten screens under 1 s on every profile; worker checks green; `test:weak-signal` still passes (milk screen touched). Update test: unsent milk on the live version survives the update to this build and arrives exactly once.
 
 **Commit:** one per store group, e.g. `feat(offline): show saved <entity> first, refresh from the server after`
 
