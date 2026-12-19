@@ -89,6 +89,8 @@ async function milker({ browser, base, db, seed, shotDir }) {
 
     const answers = listen(context)
     await loginWorker(phone, base, seed.milker)
+    // The first sync as this worker (the phone already had one, so login does not wait for it)
+    await waitUntil(() => answers.some((a) => a.path === '/api/sync/pull' && a.json), 60_000)
     const left = (await phoneRows(page, 'treatments')).length
     check('milker: the other worker’s treatments are still on this phone', left > 0, `${left} rows`)
 
@@ -118,7 +120,7 @@ async function milker({ browser, base, db, seed, shotDir }) {
       await page.waitForTimeout(1000)
       check(
         `${name}: the dashboard shows no issue, withdrawal or herd numbers`,
-        (await count(page, '[data-issue-count], [data-withdrawal-count], .herd-card')) === 0
+        (await count(page, '[data-issue-count], [data-withdrawal-count], [data-herd-total]')) === 0
       )
 
       const opened = Date.now()
@@ -277,10 +279,11 @@ async function changes({ browser, base, db, seed, shotDir }) {
     const cardText = await first.innerText()
     await first.locator('.delete-btn').click()
     await page.locator('.dialog .btn-danger').click()
-    const gone = () =>
+    // Until the delete is sent the server's page still counts it: one card fewer is right then
+    const gone = (cards = 20) =>
       shown(async () => {
         const texts = await page.locator('.milk-record-card').allInnerTexts()
-        return texts.length === 20 && !texts.includes(cardText)
+        return texts.length >= cards && !texts.includes(cardText)
       })
     check('changes: the deleted milking leaves the history, the page fills up again', await gone())
     const deletedId = (await phoneRows(page, 'syncQueue')).find(
@@ -295,7 +298,7 @@ async function changes({ browser, base, db, seed, shotDir }) {
       ['the withdrawal list', '/withdrawal', listed],
       ['the issue', `/issues/${issue.id}`, treating],
       ['the alerts', '/breed/notifications', dismissed],
-      ['the milk history', '/milk/history', gone],
+      ['the milk history', '/milk/history', () => gone(19)],
     ]) {
       await page.evaluate(() => localStorage.removeItem('weak_since'))
       await page.goto(`${base}${url}`)

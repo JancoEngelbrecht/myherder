@@ -29,6 +29,7 @@ async function ready(browser, base, login) {
   watch.bad = true // the network is cut on purpose
   const phone = await newPhone(browser, watch)
   phone.watch = watch
+  watch.allowStatus = [403] // the earlier version asks a milker's phone what it may not see
   phone.pulls = []
   phone.context.on('request', (r) => {
     const url = new URL(r.url())
@@ -84,7 +85,7 @@ async function verify(db, name, list, animalId, { date, session }) {
 }
 
 /** Wait until the new version is downloaded, then move to another screen: that applies it. */
-async function takeUpdate({ page }, entry) {
+async function takeUpdate({ page, watch }, entry) {
   const waiting = await waitUntil(
     () =>
       page
@@ -99,12 +100,18 @@ async function takeUpdate({ page }, entry) {
   )
   if (!waiting && !(await running(page)).includes(entry)) return false
   await page.waitForTimeout(1500)
+  // The app reloads itself to update, which cancels what was loading
+  watch.leaving = true
   await page
     .locator('.bottom-nav a[href="/"], nav a[href="/"]')
     .first()
     .click()
     .catch(() => {})
-  return waitUntil(async () => (await running(page)).includes(entry), 60_000, 500)
+  const updated = await waitUntil(async () => (await running(page)).includes(entry), 60_000, 500)
+  await page.waitForTimeout(1000)
+  watch.leaving = false
+  watch.allowStatus = [] // this version asks for nothing it may not see
+  return updated
 }
 
 async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
@@ -218,10 +225,13 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     check('M: everything is sent', await drained(m.page, 180_000))
     await verify(db, 'M', milkM, null, when)
     check('M: takes the new version', await takeUpdate(m, entry))
-    await waitUntil(
-      async () => (await phoneRows(m.page, 'syncMeta', 'milkWithdrawals')) !== null,
-      90_000,
-      1000
+    check(
+      'M: the withdrawal list arrives soon after the app opened, on any screen',
+      await waitUntil(
+        async () => (await phoneRows(m.page, 'syncMeta', 'milkWithdrawals')) !== null,
+        20_000,
+        500
+      )
     )
     await m.context.setOffline(true)
     await m.page.goto(`${base}/milk`)

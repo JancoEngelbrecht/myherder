@@ -465,8 +465,13 @@ export const useAnimalsStore = defineStore('animals', () => {
       })
       return
     }
-    // No answer, nothing on the phone: not there for sure only when the whole herd is
-    if (!shown) emit({ animal: null, state: whole ? 'notFound' : 'notOnPhone' })
+    // No answer, nothing on the phone: she may have been added elsewhere since the last
+    // sync, so only the server can say that she does not exist
+    // (or the phone itself, when it keeps her as deleted)
+    if (!shown) {
+      const deleted = !!(await db.animals.get(id))?.deleted_at
+      emit({ animal: null, state: deleted ? 'notFound' : 'notOnPhone' })
+    }
   }
 
   async function create(data: any) {

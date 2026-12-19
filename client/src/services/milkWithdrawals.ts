@@ -21,8 +21,9 @@ export async function readMilkWithdrawals(): Promise<MilkWithdrawal[]> {
 }
 
 /**
- * Keep the server's list. `askedAt` is when its request went out: an answer that was asked
- * for before the kept one is older, and must not take a newer warning away.
+ * Keep the server's list. `askedAt` is when its request went out. Of an answer asked for
+ * before the kept one it is not sure which is newer (a slow pull may be worked out last), so
+ * it only adds warnings and never takes one away; the next list clears what is over.
  * Returns whether the list changed.
  */
 export async function saveMilkWithdrawals(
@@ -35,10 +36,26 @@ export async function saveMilkWithdrawals(
   return db.transaction('rw', db.syncMeta, async () => {
     const saved = (await db.syncMeta.get(KEY))?.value
     // A kept time in the future is a phone clock that was set back: not trusted
-    if (saved?.askedAt > askedAt && saved.askedAt <= Date.now()) return false
-    await db.syncMeta.put({ key: KEY, value: { rows: next, askedAt } })
-    return JSON.stringify(saved?.rows ?? []) !== JSON.stringify(next)
+    const unsure = saved?.askedAt > askedAt && saved.askedAt <= Date.now()
+    const keep = unsure ? withAll(saved.rows, next) : next
+    await db.syncMeta.put({
+      key: KEY,
+      value: { rows: keep, askedAt: unsure ? saved.askedAt : askedAt },
+    })
+    return JSON.stringify(saved?.rows ?? []) !== JSON.stringify(keep)
   })
+}
+
+/** Every cow of both lists, each with her latest end date, in the kept order. */
+function withAll(a: MilkWithdrawal[], b: MilkWithdrawal[]): MilkWithdrawal[] {
+  const byCow = new Map<string, MilkWithdrawal>()
+  for (const w of [...a, ...b]) {
+    const have = byCow.get(w.animal_id)
+    if (!have || Date.parse(w.withdrawal_end_milk) > Date.parse(have.withdrawal_end_milk)) {
+      byCow.set(w.animal_id, w)
+    }
+  }
+  return [...byCow.values()].sort((x, y) => x.animal_id.localeCompare(y.animal_id))
 }
 
 /** Ask the server; rejects when it gives no good answer (then no warning may be lifted). */

@@ -319,6 +319,10 @@ async function clearConflicts() {
 
 let lastPullMs = 0
 const PULL_INTERVAL_MS = 5 * 60_000 // Pull every 5 minutes even with no pending items
+/** What a pull of this build brings; a phone last synced by an older build lacks some of it. */
+const PULL_FORMAT = 2 // 2: milk withdrawals, all medicines of a treatment
+const PULL_FORMAT_KEY = 'pullFormat'
+const OPEN_SYNC_DELAY_MS = 2000
 
 // ── Sync Operations ─────────────────────────────────────────────
 
@@ -833,6 +837,7 @@ async function pullChanges(fullPull = false) {
     }
 
     const askedAt = Date.now()
+    const farmDb = db.name
     const { data } = await api.get('/sync/pull', { params, timeout: SYNC_TIMEOUT_MS })
     const isFull = !!params.full || data.fullPull === true
 
@@ -891,12 +896,13 @@ async function pullChanges(fullPull = false) {
     }
 
     // Left out for a user who may not record milk: the kept list stays
-    if (Array.isArray(data.milkWithdrawals)) {
+    if (Array.isArray(data.milkWithdrawals) && db.name === farmDb) {
       if (await saveMilkWithdrawals(data.milkWithdrawals, askedAt)) milkChanged = true
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
+    await db.syncMeta.put({ key: PULL_FORMAT_KEY, value: PULL_FORMAT })
     if (isFull && fullRequest) {
       await db.transaction('rw', db.syncMeta, async () => {
         const current = (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value
@@ -1043,6 +1049,31 @@ function autoSync() {
   if (isOnline.value) return sync()
 }
 
+let openSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Sync soon after the app opens when the phone's data is old, or was last pulled by an
+ * older build: the signal may be gone before the 5-minute poll, and the phone would go to
+ * the milking shed without new withdrawals. A phone that never pulled is left to the login
+ * (initialSync); the short delay lets that one, or the first screen, go first.
+ */
+function scheduleOpenSync() {
+  clearOpenSync()
+  openSyncTimer = setTimeout(async () => {
+    openSyncTimer = null
+    const last = (await db.syncMeta.get('lastPullTimestamp'))?.value
+    if (!last || !listening) return
+    const format = (await db.syncMeta.get(PULL_FORMAT_KEY))?.value ?? 1
+    const old = !(Date.now() - Date.parse(last) < PULL_INTERVAL_MS)
+    if (old || format < PULL_FORMAT) await autoSync()
+  }, OPEN_SYNC_DELAY_MS)
+}
+
+function clearOpenSync() {
+  if (openSyncTimer) clearTimeout(openSyncTimer)
+  openSyncTimer = null
+}
+
 let pollIntervalId = null
 
 function startPolling() {
@@ -1144,6 +1175,7 @@ function destroyListeners() {
     interceptorId = null
   }
   clearHoldTimer()
+  clearOpenSync()
   stopPolling()
 }
 
@@ -1213,6 +1245,7 @@ async function init() {
     lastSyncTime.value = meta.value
   }
   initListeners()
+  scheduleOpenSync()
 }
 
 // ── Exports ─────────────────────────────────────────────────────

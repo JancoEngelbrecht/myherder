@@ -179,10 +179,10 @@ describe('animals.fetchForView', () => {
     expect((await store.fetchForView('a1')).state).toBe('notFound')
   })
 
-  it('no animal on a phone that finished downloading: not found, without waiting for signal', async () => {
+  it('no animal on a phone that finished downloading: says so without waiting for signal (she may be new)', async () => {
     connection.value = 'weak'
     await markPulled()
-    expect((await store.fetchForView('a1')).state).toBe('notFound')
+    expect((await store.fetchForView('a1')).state).toBe('notOnPhone')
   })
 
   it('no animal, download unfinished, no answer: not on the phone yet', async () => {
