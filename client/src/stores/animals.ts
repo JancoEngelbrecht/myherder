@@ -7,6 +7,7 @@ import { cacheServerRows, connection, replaceFromServer } from '../services/sync
 import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { writeThrough } from '../services/offlineWrite'
 import { extractApiError } from '../utils/apiError'
+import { mayAskForAnimals } from '../utils/animalAccess'
 import { filterAnimals } from '../utils/animalListFilter'
 import { mergeHerd } from '../utils/localFirstMerge'
 import { computeLifePhase } from '../utils/lifePhase'
@@ -157,6 +158,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     const isLatest = () => seq === fetchSeq
     const sameDb = sameFarmDb()
     const isFull = Object.keys(params).length === 0
+    const allowed = mayAskForAnimals()
     const startTick = tick
     loading.value = true
     error.value = null
@@ -228,6 +230,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     try {
       const outcome = await readLocalFirst<HerdRead>({
         isLatest,
+        allowed,
         timeout: isFull ? FULL_HERD_TIMEOUT_MS : undefined,
         tryServerWithoutLocal: true,
         local: async () => {
@@ -311,8 +314,9 @@ export const useAnimalsStore = defineStore('animals', () => {
       const local = await db.animals.get(id)
       return local && !local.deleted_at ? local : null
     }
-    // Not online: the phone's copy at once; the server only when the phone doesn't have her
-    if (connection.value !== 'online') {
+    // Not online, or not allowed to ask: the phone's copy at once; the server only when
+    // the phone doesn't have her
+    if (connection.value !== 'online' || !mayAskForAnimals()) {
       const local = await phoneRow()
       if (local) return local
     }

@@ -65,6 +65,7 @@ import api from '../../services/api'
 import db from '../../db/indexedDB'
 import { connection } from '../../services/syncManager'
 import { readLocalFirst } from '../../services/offlineRead'
+import { mayAskForAnimals } from '../../utils/animalAccess'
 import { filterAnimals } from '../../utils/animalListFilter'
 import AppIcon from '../atoms/AppIcon.vue'
 
@@ -106,6 +107,7 @@ watch(
     }
     await readLocalFirst({
       isLatest: () => gen === loadGeneration,
+      allowed: mayAskForAnimals(),
       tryServerWithoutLocal: true,
       local: async () => {
         const local = await db.animals.get(id)
@@ -170,6 +172,7 @@ async function search() {
     // Not online: the phone's matches only, no request
     await readLocalFirst<any[]>({
       isLatest: () => gen === searchGeneration,
+      allowed: mayAskForAnimals(),
       local: () => searchIndexedDB(term, props.sexFilter, props.includeDead),
       remote: async (config) => (await api.get('/animals', { params, ...config })).data.slice(0, 8),
       apply: (rows) => {
