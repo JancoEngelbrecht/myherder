@@ -5,11 +5,12 @@
 // real CSP, a seeded farm; Playwright at phone size through five network profiles (good,
 // offline, hanging, slow, flapping). Data truth is read from MariaDB.
 //
-//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1 + 26.2, baseline
+//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1-26.3, baseline
 //   npm run test:prod-e2e -- --smoke       gate F: the main screens + one milking checked in MariaDB
 //   npm run test:prod-e2e -- --data-truth  gate E: milkings under flapping / offline, read from MariaDB
 //   npm run test:prod-e2e -- --inject <kind>  a fault injection that the collector must catch (exit 1), see e2e/inject.js
-//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1 or 26.2), data check in MariaDB
+//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1, 26.2 or 26.3), data check in MariaDB
+//   npm run test:prod-e2e -- --update-from origin/main   phones on that version, with unsent work, get this one
 //   npm run test:prod-e2e -- --profile slow   the baseline for one network profile only
 //   --dist <folder>   test a ready client build instead of building from the source
 //   --seed <n>        seed of the flapping profile (printed on every run)
@@ -22,6 +23,7 @@
 // stopped with Ctrl+C. PROD_E2E_BREAK=delete-milking is a test hook that proves the data
 // check notices a lost milking (it takes one out of MariaDB before the check).
 const fs = require('fs')
+const net = require('net')
 const path = require('path')
 const stack = require('../e2e/stack')
 const { waitForDb } = require('../e2e/db')
@@ -33,6 +35,7 @@ const { dataTruth } = require('../e2e/dataTruth')
 const { SLICES, runSlice } = require('../e2e/slices')
 const { baseline } = require('../e2e/baseline')
 const { inject } = require('../e2e/inject')
+const { updateTest } = require('../e2e/update')
 const { PROFILES } = require('../e2e/profiles')
 const { writeBaseline } = require('../e2e/report')
 const { phoneDate } = require('../e2e/clock')
@@ -50,6 +53,7 @@ function parseArgs(argv) {
     if (arg === '--smoke') opts.smoke = true
     else if (arg === '--data-truth') opts.dataTruth = true
     else if (arg === '--inject') opts.inject = value()
+    else if (arg === '--update-from') opts.updateFrom = value()
     else if (arg === '--slice') opts.slices.push(value())
     else if (arg === '--profile') opts.profiles.push(value())
     else if (arg === '--dist') opts.dist = path.resolve(value())
@@ -68,7 +72,12 @@ function parseArgs(argv) {
     throw new Error('--seed needs a whole number')
   opts.flapSeed = opts.seed ?? Math.floor(Math.random() * 1e6)
   const picked =
-    opts.smoke || opts.dataTruth || opts.inject || opts.slices.length || opts.profiles.length
+    opts.updateFrom ||
+    opts.smoke ||
+    opts.dataTruth ||
+    opts.inject ||
+    opts.slices.length ||
+    opts.profiles.length
   opts.all = !picked
   return opts
 }
@@ -81,6 +90,16 @@ function tearDownOnce() {
   stack.teardown()
 }
 
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+
 async function waitForApp(base) {
   for (let i = 0; i < 60; i++) {
     const res = await api(base, '/api/sync/health').catch(() => null)
@@ -91,6 +110,7 @@ async function waitForApp(base) {
 }
 
 async function steps(opts, ctx) {
+  if (opts.updateFrom) return updateTest(ctx)
   if (opts.inject) await inject(opts.inject, ctx)
   if (opts.smoke || opts.all) await smoke(ctx)
   if (opts.dataTruth || opts.all) await dataTruth(ctx)
@@ -135,7 +155,14 @@ async function main() {
   let db
   try {
     console.log('Building the server and the client ...')
-    stack.prepareBuild({ dist: opts.dist })
+    if (opts.updateFrom) {
+      // The earlier version first, server and client as they were deployed
+      const root = stack.sourcesOf(opts.updateFrom)
+      stack.prepareBuild({ root, dist: path.join(root, 'client', 'dist') })
+      process.env.E2E_APP_PORT = String(await freePort())
+    } else {
+      stack.prepareBuild({ dist: opts.dist })
+    }
     console.log('Building the image, starting MariaDB ...')
     const running = stack.start()
     db = await waitForDb(running.dbPort)
@@ -158,7 +185,16 @@ async function main() {
     const { chromium } = require(path.join(ROOT, 'node_modules', 'playwright'))
     browser = await chromium.launch()
     const shotDir = path.join(REPORTS, 'screens', opts.shots || '26.T')
-    await steps(opts, { browser, base, db, seed: data, shotDir, flapSeed: opts.flapSeed })
+    await steps(opts, {
+      browser,
+      base,
+      db,
+      seed: data,
+      shotDir,
+      flapSeed: opts.flapSeed,
+      dist: opts.dist,
+      waitForApp,
+    })
   } catch (err) {
     aborted = true
     console.error('\nE2E aborted:', err.stack || err.message)

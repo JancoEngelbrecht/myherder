@@ -3,16 +3,20 @@
 const { check, expected, results, SCENARIOS, session } = require('../scripts/weak-signal-check.cjs')
 const { collector, phoneOptions } = require('./browser')
 const { avoidBoundary } = require('./clock')
+const { slice263 } = require('./slice263')
 
 const SLICES = {
   26.1: ['main', 'offline', 'reload', 'syncnow', 'late', 'flapping'],
   26.2: ['open', 'merge', 'restart'],
+  26.3: slice263, // its own scenarios: more screens and a worker who may only record milk
 }
 // Longest a scenario runs (flapping waits out the two-minute hold more than once)
 const RUN_MS = 10 * 60_000
 
-async function runSlice(id, { browser, base, db, seed }) {
+async function runSlice(id, ctx) {
+  const { browser, base, db, seed } = ctx
   console.log(`\n── slice ${id}`)
+  if (typeof SLICES[id] === 'function') return SLICES[id](ctx)
   expected.length = 0
   const before = new Set((await db.rows('select id from milk_records')).map((r) => r.id))
   for (const name of SLICES[id]) {

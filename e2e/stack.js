@@ -7,6 +7,8 @@ const path = require('path')
 const ROOT = path.resolve(__dirname, '..')
 const DIR = path.join(ROOT, 'docker', 'prod-e2e')
 const BUILD = path.join(DIR, 'build')
+// Sources of an earlier version (update test), inside the repo so it finds node_modules
+const LIVE_SRC = path.join(DIR, 'live-src')
 const COMPOSE = path.join(DIR, 'docker-compose.yml')
 const PROJECT = 'mh-prod-e2e'
 const SUPER_PASSWORD = 'e2e-super-password'
@@ -60,26 +62,39 @@ function buildClient(outDir) {
   if (res.status !== 0) throw new Error(`client build failed:\n${res.stdout}\n${res.stderr}`)
 }
 
-/** What the deploy tarball ships, in docker/prod-e2e/build (ignored by git). */
-function prepareBuild({ dist }) {
+/** The committed files of a git ref (with the client/dist that was deployed). Returns its folder. */
+function sourcesOf(ref) {
+  fs.rmSync(LIVE_SRC, { recursive: true, force: true })
+  fs.mkdirSync(LIVE_SRC, { recursive: true })
+  const tar = path.join(LIVE_SRC, 'src.tar')
+  const archive = run('git', ['archive', '--format=tar', '-o', tar, ref])
+  if (archive.status !== 0) throw new Error(`git archive ${ref} failed: ${archive.stderr}`)
+  const untar = run('tar', ['-xf', 'src.tar'], { cwd: LIVE_SRC })
+  if (untar.status !== 0) throw new Error(`tar failed: ${untar.stderr}`)
+  fs.rmSync(tar)
+  return LIVE_SRC
+}
+
+/** What the deploy tarball ships, in docker/prod-e2e/build (ignored by git). `root`: the sources. */
+function prepareBuild({ dist, root = ROOT }) {
   fs.rmSync(BUILD, { recursive: true, force: true })
   fs.mkdirSync(BUILD, { recursive: true })
   const tsc = run(process.execPath, [
     path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'),
     '-p',
-    'server/tsconfig.json',
+    path.join(root, 'server', 'tsconfig.json'),
     '--outDir',
     path.join(BUILD, 'dist'),
   ])
   if (tsc.status !== 0) throw new Error(`tsc failed:\n${tsc.stdout}\n${tsc.stderr}`)
   for (const file of ['package.json', 'package-lock.json', 'knexfile.js', 'app.js']) {
-    fs.copyFileSync(path.join(ROOT, file), path.join(BUILD, file))
+    fs.copyFileSync(path.join(root, file), path.join(BUILD, file))
   }
-  fs.cpSync(path.join(ROOT, 'server', 'migrations'), path.join(BUILD, 'server', 'migrations'), {
+  fs.cpSync(path.join(root, 'server', 'migrations'), path.join(BUILD, 'server', 'migrations'), {
     recursive: true,
   })
   fs.cpSync(
-    path.join(ROOT, 'server', 'seeds', 'production'),
+    path.join(root, 'server', 'seeds', 'production'),
     path.join(BUILD, 'server', 'seeds', 'production'),
     { recursive: true }
   )
@@ -111,6 +126,16 @@ function start() {
   }
 }
 
+/** Like the deploy: new image, migrations while the old server still runs, then the new server. */
+function update() {
+  mustCompose(['build', 'app'])
+  mustCompose([
+    ...['run', '--rm', '--no-deps', 'app'],
+    ...['npx', 'knex', 'migrate:latest', '--env', 'production'],
+  ])
+  mustCompose(['up', '-d', 'app'])
+}
+
 const logs = () => compose(['logs', '--no-color', '--tail', '80', 'app']).stdout
 
 /** Everything of this project: containers, volumes, network, images built for it. */
@@ -118,6 +143,7 @@ function teardown() {
   const down = compose(['down', '-v', '--remove-orphans', '--rmi', 'local'])
   if (down.status !== 0) console.error('compose down failed:', down.stderr)
   fs.rmSync(BUILD, { recursive: true, force: true })
+  fs.rmSync(LIVE_SRC, { recursive: true, force: true })
   return down.status === 0
 }
 
@@ -125,7 +151,9 @@ module.exports = {
   SUPER_PASSWORD,
   dockerAvailable,
   prepareBuild,
+  sourcesOf,
   start,
+  update,
   logs,
   teardown,
   mustCompose,

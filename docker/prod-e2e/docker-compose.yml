@@ -33,4 +33,5 @@ services:
       LOGIN_RATE_LIMIT_MAX: '10000'
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD}
     ports:
-      - '127.0.0.1::3000'
+      # a fixed port for the update test: the phone keeps its data per address
+      - '127.0.0.1:${E2E_APP_PORT:-}:3000'

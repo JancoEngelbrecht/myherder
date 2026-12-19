@@ -13,6 +13,8 @@ const { SUPER_PASSWORD } = require('./stack')
 const FARM = { code: 'E2E', name: 'E2E Farm' }
 const ADMIN = { username: 'admin', password: 'admin123', farm: FARM.code }
 const WORKER = { username: 'sipho', pin: '1234', farm: FARM.code }
+// Records milk and nothing else: may not see treatments, issues or breeding
+const MILKER = { username: 'milla', pin: '4321', farm: FARM.code }
 const COWS = 100 // in milk: C001-C100 (the last one is on milk withdrawal)
 const DAY = 86_400_000
 
@@ -106,6 +108,19 @@ async function seed({ base, db }) {
     },
   })
 
+  await mustApi(base, '/api/users', {
+    method: 'POST',
+    token: admin,
+    body: {
+      username: MILKER.username,
+      full_name: 'Milla',
+      role: 'worker',
+      pin: MILKER.pin,
+      language: 'en',
+      permissions: ['can_record_milk'],
+    },
+  })
+
   const cows = await animals(
     base,
     admin,
@@ -168,13 +183,13 @@ async function seed({ base, db }) {
   const meds = (await mustApi(base, '/api/medications', { token: admin })).json.filter(
     (m) => m.withdrawal_milk_hours > 0
   )
-  const treat = (tag, medication, when) =>
+  const treat = (tag, medication, when, ...more) =>
     mustApi(base, '/api/treatments', {
       method: 'POST',
       token: admin,
       body: {
         animal_id: byTag[tag].id,
-        medications: [{ medication_id: medication.id, dosage: '10 ml' }],
+        medications: [medication, ...more].map((m) => ({ medication_id: m.id, dosage: '10 ml' })),
         treatment_date: when.toISOString(),
         cost: 120,
       },
@@ -182,6 +197,10 @@ async function seed({ base, db }) {
   for (const [i, days] of [60, 75, 90].entries())
     await treat('C020', meds[i % meds.length], new Date(Date.now() - days * DAY))
   await treat('C021', meds[0], new Date(Date.now() - 70 * DAY))
+  // Two medicines in one treatment: the phone must know both
+  const TWO = 'C022'
+  const twoMeds = [meds[0], meds[1]]
+  const two = (await treat(TWO, meds[0], new Date(Date.now() - 80 * DAY), meds[1])).json
   const onWithdrawal = `C${COWS}`
   await treat(onWithdrawal, meds[1 % meds.length], new Date(Date.now() - 3_600_000))
 
@@ -218,12 +237,16 @@ async function seed({ base, db }) {
     workerId: worker.json.id,
     admin: ADMIN,
     worker: WORKER,
+    milker: MILKER,
     inMilk: kpis.cows_expected,
     herdTotal: summary.total - dead,
     openIssues: Number(open.get('x-total-count')),
     withdrawalCount: withdrawal.length,
     milkRows,
     withdrawalTag: onWithdrawal,
+    allMeds: meds.map((m) => m.name),
+    twoMeds: { id: two.id, animalId: byTag[TWO].id, names: twoMeds.map((m) => m.name) },
+    idOf: Object.fromEntries(cows.map((c) => [c.tag_number, c.id])),
     treatedTag: 'C020',
     treatedId: byTag.C020.id,
   }
