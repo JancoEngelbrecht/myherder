@@ -1,6 +1,7 @@
 // @ts-nocheck
 const express = require('express')
 const db = require('../../config/database')
+const { getExpectedCalvings } = require('../../services/breedingDueService')
 const {
   toStr,
   round2,
@@ -92,15 +93,7 @@ router.get('/breeding-overview', async (req, res, next) => {
           .countDistinct('animal_id as count')
           .first(),
         // Expected calvings per month (next 6 months)
-        db('breeding_events')
-          .where('farm_id', farmId)
-          .whereNotNull('expected_calving')
-          .whereBetween('expected_calving', [todayStr, futureStr])
-          .whereNull('dismissed_at')
-          .select(db.raw(`${monthExpr('expected_calving')} as month`))
-          .count('* as count')
-          .groupByRaw(monthExpr('expected_calving'))
-          .orderBy('month'),
+        getExpectedCalvings(db, farmId, { from: todayStr, to: futureStr }),
         // Positive checks for services per conception
         db('breeding_events')
           .where('farm_id', farmId)
@@ -153,10 +146,17 @@ router.get('/breeding-overview', async (req, res, next) => {
     const pregnancy_rate =
       eligibleFemales > 0 ? round2((pregPositiveCount / eligibleFemales) * 100) : null
 
-    const calvings_by_month = calvingRows.map((r) => ({
-      month: r.month,
-      count: Number(r.count),
-    }))
+    const calvingMonths = new Map()
+    for (const row of calvingRows) {
+      const month = toStr(row.expected_calving).slice(0, 7)
+      const entry = calvingMonths.get(month) || { month, count: 0, confirmed: 0, unchecked: 0 }
+      entry.count++
+      entry[row.confirmed ? 'confirmed' : 'unchecked']++
+      calvingMonths.set(month, entry)
+    }
+    const calvings_by_month = [...calvingMonths.values()].sort((a, b) =>
+      a.month.localeCompare(b.month)
+    )
 
     const serviceCountMap = await batchCountServices(positiveChecks, farmId)
 
