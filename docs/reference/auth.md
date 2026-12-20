@@ -19,7 +19,7 @@ Frontend: `authStore.hasPermission(perm)` checks permission (admin always true).
 
 ## Endpoints
 
-- **Read-mirrors-write model:** GET routes require the same permission as their corresponding write routes. Workers only see data for features they have permission to use. Sync pull (`/api/sync/pull`) also filters entities by permission — unpermitted entity keys are omitted entirely.
+- **Read-mirrors-write model:** GET routes require the same permission as their corresponding write routes. Workers only see data for features they have permission to use. Sync pull (`/api/sync/pull`) also filters entities by permission — unpermitted entity keys are omitted entirely. **Exception:** `GET /api/milk-records/withdrawals` and the pull's `milkWithdrawals` give every milker the cow and the date of a milk withdrawal, nothing else of the treatment.
 - `POST /api/farms/:id/enter` — super-admin only; issues 4h farm-scoped JWT for cross-farm management
 - `POST /api/farms/:id/revoke-all-sessions` — super-admin only; bumps `token_version` for all farm users
 - `POST /api/users/:id/revoke-sessions` — admin only; bumps individual user's `token_version`
