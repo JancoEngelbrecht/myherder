@@ -1,0 +1,47 @@
+# Frontend components and design
+
+Moved out of `CLAUDE.md` (the rules most tasks need stay there). Keep this file current when the behaviour changes.
+
+## i18n
+
+Two locales: `en.json` and `af.json` in `client/src/i18n/`. Locale persisted to `localStorage('locale')`. All user-facing strings must have entries in both files. Keys are namespaced: `nav`, `login`, `dashboard`, `cows`, `cowForm`, `cowDetail`, `status`, `sex`, `analytics`, `common`, `sync`, `placeholder`, `featureFlags`, `users`, `settings`, `audit`, `profile`, `superAdmin`, `systemHealth`.
+
+## Frontend Component Architecture (Atomic Design)
+
+All frontend components live under `client/src/components/` in atomic tiers:
+
+| Tier          | Path                    | Contents                                                                                                                                                                               |
+| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                                                                             |
+| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ChipMultiSelect** (one row of toggle chips), **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog |
+| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard, **AnimalGroupPicker** (group chips + tick list, `v-model` = animal ids; logic in `composables/useAnimalGroupFilter.ts`)                              |
+| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                                                                      |
+
+**Rules:**
+
+- Always import from the correct tier path (e.g. `../components/organisms/AppHeader.vue`)
+- Never place components in the flat `components/` root — always use a tier subfolder
+- New components must be assigned to the lowest fitting tier
+- **Reuse before building:** before writing new UI, check `components/` tiers and the global classes in `client/src/style.css` (e.g. `.btn-icon`, `.chip`, `.badge`, `.card`) and use what exists — never re-create an existing style/component under a new name; override only size/colour in scoped CSS. When the same markup or styling is needed in a second place, extract it into a shared component (lowest fitting tier) or a global class instead of copying it
+- **Every delete action** must use `ConfirmDialog` (`molecules/ConfirmDialog.vue`) — never inline a delete dialog
+  - Props: `:show`, `:message`, `:confirm-label`, `:cancel-label`, `:loading`; emits `@confirm`, `@cancel`
+- Display issue types via `issueTypesStore.getByCode(code)?.name|emoji` — never i18n keys
+- Milk withdrawal badge: always guard with `if (animal.value?.sex === 'male') return false`
+- **Date fields** use `DateInput` (`molecules/DateInput.vue`) — never a native `type="date"`; date+time fields use `DateTimeInput` (v-model local `YYYY-MM-DDTHH:mm`, `min`/`max` the same format) — never `type="datetime-local"`. It always shows dd/mm/yyyy and keeps ISO `YYYY-MM-DD` in `v-model` (`''` while incomplete/invalid); props `min`, `max`, `required`, `disabled`, `id`; emits `change`. Display dates with `formatDate()`/`formatDateTime()` from `utils/format.ts` (day first on every locale), never bare `toLocaleDateString()`
+
+**Action buttons in detail views:**
+
+- Use `.actions-section` flex container + `.action-btn` class
+- Mobile: `flex: 1 1 100%` (stacked, full width)
+- Desktop ≥600px: `flex: 0 1 auto; width: auto` (side by side, auto width)
+
+## Design System
+
+CSS custom properties defined in `client/src/style.css`:
+
+- Colors: primary `#2D6A4F`, danger `#D62828`, warning `#E07C24`, bg `#F4F1EC`, surface `#FFFFFF`, border `#E5E0D8`
+- Fonts: DM Sans (body), JetBrains Mono (numbers/tags/badges)
+- Border radius: 12px default, 8px small, 16px large
+- Global utility classes: `.btn-primary`, `.btn-secondary`, `.btn-danger`, `.card`, `.badge`, `.badge-{status}`, `.form-group`, `.form-input`, `.page`, `.fab`, `.spinner`, `.empty-state`, `.mono`
+- Note: `.btn-*` classes all have `width: 100%` by default — override with `.btn-sm-pill` or scoped `width: auto`
+- **Filter chips:** `.filter-chips` (scrollable row) + `.chip` + `.chip-count` are global. Direct children of `.page-content` get full-bleed scroll (negative margins extend to viewport edges). Use `.filter-chips-wrap` for wrapping (non-scrolling) chip rows inside panels.

@@ -1,0 +1,102 @@
+# API reference
+
+Moved out of `CLAUDE.md` (the rules most tasks need stay there). Keep this file current when the behaviour changes.
+
+Sync endpoints: `offline-sync.md`. Breeding, alerts, life phase: `breeding.md`. Tokens and farm switching: `auth.md`.
+
+- All routes except `/api/auth/*` require `Authorization: Bearer <token>`
+- `GET /api/animals` returns a **plain array**, not `{ cows: [] }`
+- `GET /api/animals/:id` returns animal with `sire_name`/`dam_name` strings + `breed_type_name`/`breed_type_code` via left-joins
+- `POST /api/animals/batch` — body `{ defaults: { sex, status, breed_type_id?, life_phase_override? }, tags: [...] }` (`life_phase_override: 'cow'` adds an existing herd as cows); max 500 per batch; rejects duplicates within batch (400) or existing in farm (409); requires `can_manage_animals`
+- **Taken tag (Phase 24):** create/update with a tag held by any non-deleted animal of the farm (dead/sold included, letter case ignored) → 409 `{ error, code: 'TAG_TAKEN', existing: { id, tag_number, name, status } }`; sync push returns it as a permanent `error` with `code: 'TAG_TAKEN'` (never a conflict, so the farmer's new animal is not swapped for the existing one)
+- `POST /api/animals/batch-delete` — body `{ ids: [uuid] }`; max 500; admin only; soft-delete; all-or-nothing
+- Animal date field is `dob`, not `date_of_birth`
+- `GET /api/analytics/herd-summary` returns `{ total, by_status: [{status, count}], milking_count, dry_count, heifer_count, males, females, replacement_rate }` — `milking_count` = animals in milk (see Life phase below); `heifer_count` = live females in the heifer phase (age-based or set by hand); cattle only, so 0 on sheep farms (ewes are `ewe` from lamb age), and `replacement_rate` with it
+- `GET /api/analytics/unhealthiest?from&to` — top 10 cows by issue count; returns `[{ id, tag_number, name, sex, issue_count }]`
+- `GET /api/analytics/milk-trends?from&to` — monthly milk totals (default last 12 months); returns `{ months: [{ month, total_litres, record_count, avg_per_cow }] }`
+- `GET /api/analytics/top-producers?from&to` — top 10 cows by avg daily litres (min 3 recording days); returns `[{ id, tag_number, name, total_litres, days_recorded, avg_daily_litres }]`
+- `GET /api/analytics/wasted-milk?from&to` — monthly discarded milk; returns `{ months: [{ month, discarded_litres, discard_count }], total_discarded }`
+- `GET /api/analytics/breeding-overview?from&to` — returns `{ pregnant_count, not_pregnant_count, repro_status: { pregnant, not_pregnant, bred_awaiting_check, dry, heifer_not_bred }, abortion_count, pregnancy_rate, calvings_by_month: [{ month, count }], avg_services_per_conception }`
+- `GET /api/analytics/breeding-activity?from&to` — monthly inseminations vs conceptions; returns `{ months: [{ month, inseminations, conceptions }] }`
+- `GET /api/analytics/treatment-costs?from&to` — monthly treatment spend; returns `{ months: [{ month, total_cost, treatment_count }], grand_total }`
+- `GET /api/analytics/seasonal-prediction` — top 3 predicted issue types for next 2 months; returns `{ predictions: [{ month, month_name, issues: [{ type, code, emoji, historical_avg }] }], years_of_data }`
+- `GET /api/analytics/daily-kpis` — today's snapshot: `{ litres_today, litres_7day_avg, cows_milked_today, cows_expected, active_health_issues, breeding_actions_due }` — `cows_expected` = animals in milk
+- `GET /api/analytics/litres-per-cow?from&to` — monthly avg litres per cow per day; returns `{ months: [{ month, avg_litres_per_cow_per_day, animal_count }] }`
+- `GET /api/analytics/bottom-producers?from&to` — bottom 10 cows by avg daily litres (min 3 recording days); returns `[{ id, tag_number, name, total_litres, days_recorded, avg_daily_litres }]`
+- `GET /api/analytics/calving-interval?from&to` — avg days between successive calvings per cow; returns `{ avg_calving_interval_days, animal_count, intervals: [{ animal_id, tag_number, name, interval_days, calving_count }] }`
+- `GET /api/analytics/days-open?from&to` — avg days from calving to next confirmed pregnancy; returns `{ avg_days_open, animal_count, records: [{ animal_id, tag_number, name, days_open }] }`
+- `GET /api/analytics/conception-rate?from&to` — first-service conception rate; returns `{ first_service_rate, total_first_services, first_service_conceptions, by_month: [{ month, rate, total, conceptions }] }`
+- `GET /api/analytics/issue-frequency?from&to` — issue count by type + trend by month; returns `{ by_type: [{ code, name, emoji, count }], by_month: [{ month, counts: { code: count } }] }`
+- `GET /api/analytics/mastitis-rate?from&to` — mastitis cases per 100 cows per month; returns `{ months: [{ month, rate, cases, herd_size }], avg_rate }`
+- `GET /api/analytics/withdrawal-days?from&to` — milk withdrawal days lost per month; returns `{ months: [{ month, total_withdrawal_days, cows_affected }], grand_total_days }`
+- `GET /api/analytics/age-distribution` — count by age bracket + sex split; returns `{ brackets: [{ label, count, males, females }], total, males, females }`
+- `GET /api/analytics/breed-composition` — count by breed type; returns `{ breeds: [{ name, code, count }], total }`
+- `GET /api/analytics/mortality-rate?from&to` — sold + dead as % of herd per month; returns `{ months: [{ month, sold, dead, rate_pct }], total_lost, avg_rate_pct }`
+- `GET /api/analytics/herd-turnover?from&to` — monthly additions vs removals; returns `{ months: [{ month, additions, removals, net }], total_additions, total_removals }`
+- `GET /api/analytics/herd-size-trend?from&to` — cumulative herd size over time; returns `{ months: [{ month, total }] }`
+- `GET /api/analytics/health-resolution-stats?from&to` — combined health stat chips; returns `{ total_issues, resolved_count, cure_rate, avg_days_to_resolve, recurrence_rate, top_incidence: [{ code, name, emoji, rate }] }`
+- `GET /api/analytics/health-resolution-by-type?from&to` — avg resolution days per issue type; returns `{ by_type: [{ code, name, emoji, avg_days, count }] }`
+- `GET /api/analytics/health-recurrence?from&to` — per-type recurrence rate (60-day window); returns `{ by_type: [{ code, name, emoji, rate, resolved, recurred }] }`
+- `GET /api/analytics/health-cure-rate-trend?from&to` — monthly cure rate; returns `{ months: [{ month, rate, total, resolved }] }`
+- `GET /api/analytics/slowest-to-resolve?from&to` — top 10 cows by avg resolution time; returns `[{ id, tag_number, name, avg_days, issue_count }]`
+- Cows API supports `search`, `status`, `exclude_status` (leave one status out: the herd list "All" chip sends `dead` only without a search term, so a typed search finds dead animals too (Phase 24); `AnimalSearchDropdown` sends `dead`; history filters and sire/dam pickers pass `include-dead`), `sex`, `breed_type_id`, `life_phase`, `in_milk` (`1`/`0`), `species_id`, `pregnant`, `dim_min`/`dim_max`, `calving_after`/`calving_before`, `yield_min`/`yield_max`, `page`, `limit` query params. Offline the store applies the same filters, sort and paging to the phone's herd (`utils/animalListFilter.ts`); `dim_*`/`calving_*`/`yield_*` can't be applied offline and the herd list says so. `fetchAll({}, { cacheFirst: true })` shows the phone's herd at once (milk screen, treat-a-group picker) so they never list a leftover herd-list page. The phone's herd counts as whole only after a finished pull (`lastPullTimestamp`) or a saved full herd load (`syncMeta.herdSavedAt`); otherwise `cacheFirst` waits for the server and offline the store sets `partialHerd` (milk screen and herd list show `animals.herdIncomplete`). The animal form checks a new or changed tag against the phone's herd (`animalsStore.findTagOwner`, dead/sold included, case ignored) and shows the server's `TAG_TAKEN` the same way
+- Soft delete: `DELETE /api/animals/:id` sets `deleted_at` and renames `tag_number` to `<tag>__del_<ms>_<rand4>` (admin only) — frees the tag slot for immediate re-use; `POST /api/animals/batch-delete` does the same rename per animal inside a single transaction
+- **Animal IDs are UUIDs** — never use `Number(route.params.id)`
+- `GET /api/medications` — active only; `?all=1` for all (admin)
+- `GET /api/milk-records` — **dual mode**: without `page`/`limit` returns plain array (legacy recording page); with `page`/`limit` returns `{ data: [...], total: N }` (history view). Optional filters: `date`, `from`/`to` (date range), `session`, `animal_id`, `recorded_by`, `search` (LIKE on tag_number/animal_name/recorded_by_name/sample_number), `discarded` (boolean). Sort: `sort=recording_date|litres|tag_number`, `order=asc|desc` (default: recording_date desc). Joined fields: `tag_number`, `animal_name`, `recorded_by_name`
+- **Milk sessions (Phase 30):** `morning` (00:00-08:59), `late_morning` (09:00-11:59), `afternoon` (12:00-17:59), `evening` (18:00-23:59), fixed for every farm and derived on the phone from the recording time (`client/src/utils/milkSession.ts`); server list `server/helpers/milkSessions.ts` (parity-tested). The column is an enum, so a new session needs a migration. Sort sessions with `sessionOrderSql()`, never by the column. The recording screen's date/time live in `composables/useMilkSessionClock.ts`: an hour after the last typed litres it moves to the clock's session, otherwise (typing, `milkStore.hasUnsaved()`, session set by hand) a notice with a switch button stays
+- `GET /api/milk-records/recorders` — distinct users who recorded milk on the farm; returns `[{ id, full_name }]`
+- `GET /api/milk-records/summary?date=YYYY-MM-DD` — session totals for a date
+- `GET /api/milk-records/:id` — single record with joins
+- `POST /api/milk-records` — create; auto-flags withdrawal; unique per cow/session/date (409 on duplicate). Optional `sample_number` (lab bottle no., free text max 20, trimmed, stored in capitals, blank → NULL; migration 045); never unique-checked: the recording screen warns when two cows in one session share one, and a sample number is only saved with litres
+- `PUT /api/milk-records/:id` — update litres/discard/`sample_number` (patch: only the fields sent); owner or admin only, except a patch with only `sample_number`, which anyone with `can_record_milk` may send for any milking of the farm (labelling bottles)
+- `DELETE /api/milk-records/:id` — the recorder or an admin (`can_record_milk`; same rule for sync push `delete`); hard delete + sync tombstone. On the recording screen an empty litres box removes the record (a typed `0` saves 0 L); Milk History shows a bin to the same people
+- `GET /api/treatments?animal_id=X` — with medication/user names joined; `GET /api/treatments/withdrawal` — latest per cow on withdrawal; POST auto-calculates `withdrawal_end_milk`/`withdrawal_end_meat`
+- `POST /api/treatments/batch` — "treat a group" (`can_log_treatments`); body `{ batch_id, treatments: [{ id?, animal_id }] (1..500), treatment_date, medications[], total_cost?, is_vet_visit?, vet_name?, notes? }`. One treatment per animal in one transaction (all-or-nothing), each with its own withdrawal dates; `total_cost` split in cents, remainder on the first animal; same `batch_id` again returns the existing batch (200, else 201); 404 if an animal or medication is missing/other farm. Returns `{ batch_id, count, treatments[] }`. `DELETE /api/treatments/batch/:batchId` — admin only; deletes the whole batch + a sync tombstone per treatment, one audit entry. `GET /api/treatments/:id` adds `batch_size` when `batch_id` is set. Treatment rows carry nullable `batch_id` (migration 043); queued offline creates send it per row through the normal create path
+- `GET/POST /api/health-issues`, `PATCH /api/health-issues/:id/status`, `DELETE /api/health-issues/:id`
+- `affected_teats` stored as JSON string in SQLite — always `JSON.parse()` when reading
+- `GET /api/issue-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if `code` referenced in `health_issues`; `code` is immutable slug auto-generated from `name`
+- `GET /api/breed-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if cows reference breed; `code` is immutable slug auto-generated from `name`
+- `GET /api/feature-flags` — returns all flags as `{ breeding, milkRecording, healthIssues, treatments, analytics }` (camelCase); DB stores snake_case keys
+- `PATCH /api/feature-flags` — admin only; body `{ flagKey: bool }` (camelCase); returns updated full flags object
+- `GET /api/users` — admin only; returns all users (sanitized, no hashes). `?active_only=1` for active users only
+- `POST /api/users` — admin only; create user with `{ username, full_name, role, pin?, password?, permissions[], language }`
+- `PATCH /api/users/:id` — admin only; update user fields. Cannot change own role
+- `DELETE /api/users/:id` — admin only; soft-deactivates (sets `is_active: false`). Cannot deactivate self
+- `GET /api/settings` — **public** (no auth); returns key-value object `{ farm_name, default_language }`
+- `PATCH /api/settings` — admin only; upserts settings `{ farm_name?, default_language? }`
+- `GET /api/export` — admin only; JSON dump of all tables (hashes stripped)
+- `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header. A report with no rows shows "No records in this period." instead of its TOTAL row.
+  - `GET /api/reports/treatment-history` — all treatments with medications, costs, vet visits, linked health issues
+  - `GET /api/reports/discarded-milk` — all discarded milk records with reasons
+  - `GET /api/reports/medication-usage` — grouped by medication: usage count, total cost, % of treatments
+  - `GET /api/reports/milk-production` — per-cow production summary with session averages
+  - `GET /api/reports/milk-samples` — lab sheet: Date, Session, Tag #, Litres, Sample No.; only milkings with a `sample_number` (deleted animals left out), sorted date → session → sample no. (shorter first, so 9 before 10); summary row = total litres + sample count ("1 sample" / "N samples")
+  - `GET /api/reports/breeding` — all breeding events with type breakdown
+  - `GET /api/reports/herd-health` — health issues with severity, resolution time, linked treatment count
+- `GET /api/audit-log` — admin only; paginated `{ data: [...], total }`. Filters: `entity_type`, `entity_id`, `user_id`, `action`, `from`, `to`
+- `GET /api/farms` — super-admin only; returns farms array with `user_count`, `animal_count` stats. `?active=0|1` filter
+- `GET /api/farms/:id` — super-admin only; farm detail with `users` array (sanitized)
+- `POST /api/farms` — super-admin only; atomic create: farm + admin user + seed defaults (breed types, issue types, medications, feature flags, settings). Body: `{ name, code, admin_username, admin_password, admin_full_name }`. Code: uppercase alphanumeric 3-10 chars
+- `PATCH /api/farms/:id` — super-admin only; update `{ name?, code?, is_active? }`. Use `{ is_active: false/true }` for deactivation/reactivation
+- `DELETE /api/farms/:id` — super-admin only; **hard delete** — permanently removes farm and all tenant-scoped data in a transaction. Returns 409 if super-admin users are assigned to the farm
+- `GET /api/global-defaults/:type` — super-admin only; list defaults (`?all=1` for inactive too). Types: `breed-types`, `issue-types`, `medications`
+- `POST /api/global-defaults/:type` — super-admin only; create default
+- `PATCH /api/global-defaults/:type/:id` — super-admin only; update default
+- `DELETE /api/global-defaults/:type/:id` — super-admin only; soft deactivate. With `?hard=1` and item already inactive: permanent hard delete
+- `POST /api/global-defaults/:type/push` — super-admin only; push defaults to farms. Body: `{ farm_ids: 'all' | [...] }`. Returns `{ pushed, skipped, farms_affected }`
+- `GET /api/farms/export` — super-admin only; cross-farm JSON dump (sensitive fields stripped)
+- `GET /api/farms/stats` — super-admin only; aggregate counts `{ total_farms, active_farms, total_users, active_users, total_cows, active_cows }`
+- `GET /api/farm-groups` — super-admin only; list all farm groups with member farms. Returns `[{ id, name, created_at, updated_at, farms: [{ id, name, code, is_active }] }]`
+- `POST /api/farm-groups` — super-admin only; create group. Body: `{ name, farm_ids: [...] }` (min 2 farms). Returns group with farms. 409 if any farm already in a group
+- `PATCH /api/farm-groups/:id` — super-admin only; update name. Body: `{ name }`
+- `DELETE /api/farm-groups/:id` — super-admin only; delete group (unlinks all farms)
+- `POST /api/farm-groups/:id/farms` — super-admin only; add farms to group. Body: `{ farm_ids: [...] }`. 409 if farm already in a group
+- `DELETE /api/farm-groups/:id/farms/:farmId` — super-admin only; remove farm from group. Auto-deletes group if < 2 farms remain
+- `GET /api/announcements/active` — public (no auth); active non-expired announcements
+- `GET /api/announcements` — super-admin only; all announcements
+- `POST /api/announcements` — super-admin only; create. Body: `{ type: info|warning|maintenance, title, message?, starts_at?, expires_at? }`
+- `PATCH /api/announcements/:id` — super-admin only; update
+- `DELETE /api/announcements/:id` — super-admin only; soft deactivate
+- `POST /api/announcements/:id/dismiss` — authenticated; dismiss for current user (idempotent)
+- `GET /api/system/health` — super-admin only; operational metrics snapshot. Returns `{ node_version, uptime_seconds, memory: { rss_mb, heap_used_mb, heap_total_mb }, disk: { total_gb, used_gb, available_gb, used_pct } | null, database: { size_mb, tables: [{ name, rows, size_mb }] } | null, requests: { started_at, total, errors_4xx, errors_5xx, error_rate_5xx_pct, avg_response_ms, p95_response_ms, window_size }, recent_errors: [{ timestamp, method, path, status, message }], last_5xx_error: { at, method, path, status, message } | null, thresholds: { memory_status, disk_status, response_status, error_status } }`. Threshold values: `green` / `yellow` / `red` / `unknown`. Recent errors: last 20 5xx errors (in-memory, newest first, resets on restart). `last_5xx_error`: present when `recent_errors` is empty but a persisted error exists in `system_kv` (survives Passenger restart)
