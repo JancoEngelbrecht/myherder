@@ -412,7 +412,7 @@ describe('alerts, phone first', () => {
     expect(store.upcoming.heats).toEqual([])
   })
 
-  it('a dismiss queued while weak leaves the list after refreshUpcomingFromPhone', async () => {
+  it('a dismiss queued while weak leaves the list at once', async () => {
     await markPulled()
     await phoneHas([withHeat('h1', 'a1', 2)])
     await store.fetchUpcoming()
@@ -420,7 +420,6 @@ describe('alerts, phone first', () => {
 
     connection.value = 'weak'
     await store.dismissEvent('h1')
-    await store.refreshUpcomingFromPhone()
 
     expect(store.upcoming.heats).toEqual([])
   })

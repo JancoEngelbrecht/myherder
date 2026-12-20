@@ -137,11 +137,13 @@ export const useMedicationsStore = defineStore('medications', () => {
       error.value = extractApiError(outcome.error)
       return
     }
-    // A paged load that got no answer: the phone's rows, as before
-    if (outcome.source === 'none' && paged) {
+    // No answer and nothing shown: what the phone holds (a paged load; or nothing at all,
+    // and then another farm's list must not stay on screen)
+    if (outcome.source === 'none') {
       const local = await db.medications.toArray()
       if (!isLatest() || !sameDb()) return
       medications.value = visible(local).sort(byName)
+      total.value = medications.value.length
     }
   }
 

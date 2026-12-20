@@ -53,12 +53,15 @@ export function mergeReferenceRows({
   startIds,
   phone,
   queued,
+  page = false,
 }: {
   server: any[]
   current: any[]
   startIds: Set<string>
   phone: Map<string, any>
   queued: { ids: Set<string>; deleted: Set<string> }
+  /** The answer is one page: rows of another page still on screen don't belong in it. */
+  page?: boolean
 }): any[] {
   const nowIds = new Set(current.map((r) => r.id))
   const listed = new Set<string>()
@@ -72,7 +75,7 @@ export function mergeReferenceRows({
   }
   for (const row of current) {
     if (listed.has(row.id) || queued.deleted.has(row.id)) continue
-    if (!startIds.has(row.id) || queued.ids.has(row.id)) rows.push(row)
+    if (!startIds.has(row.id) || (!page && queued.ids.has(row.id))) rows.push(row)
   }
   return rows
 }
@@ -119,6 +122,7 @@ export function readReferenceList(options: ReferenceReadOptions): Promise<ReadOu
           startIds: answer.startIds,
           phone,
           queued,
+          page: serverFirst,
         })
       )
       options.onShown?.()

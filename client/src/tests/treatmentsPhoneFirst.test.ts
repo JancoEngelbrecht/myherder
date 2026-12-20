@@ -307,8 +307,8 @@ describe('withdrawal list (fetchWithdrawal)', () => {
     request.resolve({
       data: [{ animal_id: 'cow-1', withdrawal_end_meat: later(100), withdrawal_end_milk: null }],
     })
-    await vi.waitFor(() => expect(store.withdrawalSource).toBe('server'))
-    expect(store.withdrawalCows).toEqual([])
+    await vi.waitFor(() => expect(store.withdrawalCows).toEqual([]))
+    expect(store.withdrawalSource).toBe('phone')
   })
 
   it('an unfinished download is not "all clear": nothing, flagged, after a failed request', async () => {

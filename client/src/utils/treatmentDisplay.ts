@@ -65,8 +65,9 @@ export function fillTreatment(row: any, lookups: TreatmentLookups): any {
     ''
   return {
     ...row,
-    tag_number: row.tag_number ?? animal?.tag_number,
-    animal_name: row.animal_name ?? animal?.name,
+    // The synced animal first: a tag changed since the row was stored shows the new one
+    tag_number: animal?.tag_number ?? row.tag_number,
+    animal_name: animal ? animal.name : row.animal_name,
     sex: row.sex ?? animal?.sex,
     administered_by_name: row.administered_by_name ?? lookups.userNames[row.administered_by],
     medication_name: medicationName,

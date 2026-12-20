@@ -57,8 +57,9 @@ export function filterHealthIssues(
     if (!issue || issue.deleted_at || !animal || animal.deleted_at) continue
     rows.push({
       ...issue,
-      tag_number: issue.tag_number ?? animal.tag_number,
-      animal_name: issue.animal_name ?? animal.name,
+      // The synced animal's: a tag changed since the row was stored shows the new one
+      tag_number: animal.tag_number,
+      animal_name: animal.name,
       reported_by_name: issue.reported_by_name ?? reporterNames[issue.reported_by],
     })
   }

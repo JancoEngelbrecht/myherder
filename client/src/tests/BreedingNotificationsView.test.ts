@@ -228,23 +228,6 @@ describe('BreedingNotificationsView', () => {
     expect(wrapper.find('.confirm-dialog').attributes('data-show')).toBe('true')
   })
 
-  it('a dismiss saved on the phone refreshes the list from the phone', async () => {
-    vi.spyOn(store, 'dismissEvent').mockResolvedValue({} as any)
-    const refresh = vi.spyOn(store, 'refreshUpcomingFromPhone').mockResolvedValue(undefined)
-    seedUpcoming(store, {
-      needsAttention: [{ id: 'n1', animal_id: 'c1', tag_number: 'C001', alert_type: 'heat' }],
-    })
-    const wrapper = createWrapper()
-    await flushPromises()
-
-    await wrapper.findAll('.btn-sm-dismiss')[1].trigger('click')
-    wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
-    await flushPromises()
-
-    expect(store.dismissEvent).toHaveBeenCalledWith('n1')
-    expect(refresh).toHaveBeenCalled()
-  })
-
   it('alerts the phone never got: says so instead of "no notifications"', async () => {
     store.upcomingNotOnPhone = true
     const wrapper = createWrapper()

@@ -114,7 +114,8 @@ export const useBreedTypesStore = defineStore('breedTypes', () => {
       })
         .then((outcome) => {
           // Nothing on the phone and no answer: the built-in breeds, so forms still work
-          if (isLatest() && outcome.source === 'none' && !types.value.length) {
+          // (never the list of another farm that was open before)
+          if (isLatest() && outcome.source === 'none') {
             types.value = [...FALLBACK]
           }
         })

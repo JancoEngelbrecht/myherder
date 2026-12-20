@@ -666,8 +666,6 @@ async function doDismiss() {
   dismissing.value = true
   try {
     await breedingStore.dismissEvent(dismissTarget.value.id)
-    // A dismiss kept on this phone (no signal) leaves the list as it was: show the phone's own
-    await breedingStore.refreshUpcomingFromPhone()
   } catch (err) {
     if (!isOfflineError(err)) toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {

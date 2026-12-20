@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useIssueTypesStore } from '../stores/issueTypes'
+import { useMedicationsStore } from '../stores/medications'
 import { useSpeciesStore } from '../stores/species'
 import { mergeReferenceRows } from '../services/referenceRead'
 import _api from '../services/api'
@@ -310,5 +311,35 @@ describe('species, phone first', () => {
   it('no answer with nothing stored resolves quietly', async () => {
     api.get.mockRejectedValue(noAnswer())
     await expect(useSpeciesStore().fetchAll()).resolves.toBeUndefined()
+  })
+})
+
+describe('what does not belong on screen', () => {
+  it('another farm’s list goes when this phone has none and nothing answers', async () => {
+    api.get.mockRejectedValue(noAnswer())
+    const breeds = useBreedTypesStore()
+    breeds.types = [breed('other-farm')]
+    const meds = useMedicationsStore()
+    meds.medications = [{ id: 'other-farm', name: 'X', is_active: true }]
+
+    await Promise.all([breeds.fetchAll(), meds.fetchAll()])
+
+    await vi.waitFor(() => {
+      expect(breeds.types.map((t) => t.id)).not.toContain('other-farm')
+      expect(breeds.types.length).toBeGreaterThan(0) // the built-in breeds
+      expect(meds.medications).toEqual([])
+    })
+  })
+
+  it('an unsent row of page 1 is not added to page 2', () => {
+    const rows = mergeReferenceRows({
+      server: [breed('b')],
+      current: [breed('a')],
+      startIds: new Set(['a']),
+      phone: new Map(),
+      queued: { ids: new Set(['a']), deleted: new Set() },
+      page: true,
+    })
+    expect(rows.map((r) => r.id)).toEqual(['b'])
   })
 })

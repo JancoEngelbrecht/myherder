@@ -371,3 +371,48 @@ describe('comments', () => {
     )
   })
 })
+
+describe('names on screen', () => {
+  it('a status changed without signal keeps the tag and name on screen, stored without them', async () => {
+    await db.healthIssues.put(issue('i1'))
+    connection.value = 'weak'
+    const store = useHealthIssuesStore()
+    await store.fetchOne('i1')
+
+    const updated = await store.updateStatus('i1', 'treating')
+
+    const onScreen = { status: 'treating', tag_number: 'T-001', animal_name: 'Bessie' }
+    expect(updated).toMatchObject(onScreen)
+    expect(store.getById('i1')).toMatchObject(onScreen)
+    expect(await db.healthIssues.get('i1')).toEqual(issue('i1', { status: 'treating' }))
+  })
+
+  it('a renamed tag shows the new one, also on a row stored with the old', async () => {
+    await db.healthIssues.put(issue('i1', { tag_number: 'OLD-9', animal_name: 'Old' }))
+    connection.value = 'weak'
+    const store = useHealthIssuesStore()
+    expect(await store.fetchOne('i1')).toMatchObject({ tag_number: 'T-001' })
+    await store.fetchAll({ search: 't-001', page: 1, limit: 20 })
+    expect(store.allIssues.map((i) => i.id)).toEqual(['i1'])
+  })
+
+  it('a list asked for while a status save is out does not undo it', async () => {
+    await db.healthIssues.put(issue('i1'))
+    const save = deferred<any>()
+    const list = deferred<any>()
+    api.patch.mockReturnValue(save.promise)
+    api.get.mockReturnValue(list.promise)
+    const store = useHealthIssuesStore()
+    const saving = store.updateStatus('i1', 'treating')
+    await new Promise((r) => setTimeout(r, 20))
+    await store.fetchByAnimal('cow-1') // asked before the save is done
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalled())
+    save.resolve({ data: issue('i1', { status: 'treating' }) })
+    await saving
+    list.resolve(page([issue('i1')])) // read on the server before the save
+    await new Promise((r) => setTimeout(r, 50))
+
+    expect(store.getAnimalIssues('cow-1').map((i) => i.status)).toEqual(['treating'])
+    expect((await db.healthIssues.get('i1')).status).toBe('treating')
+  })
+})

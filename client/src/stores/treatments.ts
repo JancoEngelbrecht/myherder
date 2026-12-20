@@ -185,7 +185,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
           animalIds,
           phoneOnly: removed.size > 0,
         })
-        withdrawalSource.value = 'server'
+        withdrawalSource.value = removed.size ? 'phone' : 'server'
         onShown()
       },
     })
@@ -242,6 +242,8 @@ export const useTreatmentsStore = defineStore('treatments', () => {
       request: async (config) => (await api.post('/treatments', payload, config)).data,
     })
     const treatment = queued ? await buildLocalTreatment(payload) : result
+    // Again after the save: a read that started while it was out may miss it too
+    changes.touch(payload.id)
     await db.treatments.put(treatment)
     treatments.value.unshift(treatment)
     return treatment
@@ -314,6 +316,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
           }))
         )
       : result.treatments
+    for (const c of creates) changes.touch(c.id)
     await db.treatments.bulkPut(rows)
     treatments.value.unshift(...rows)
     return { batchId, count: rows.length, queued }
@@ -369,6 +372,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
       // batch (rows it has now, and a tombstone so rows still on their way are refused);
       // if none of it arrived, the delete is applied as a no-op.
       if (serverUnreachable) await queueDeletes('treatments', [batchId])
+      for (const id of ids) changes.remove(id)
       await db.treatments.bulkDelete(ids)
     } catch (err) {
       treatments.value.unshift(...backup)
@@ -463,6 +467,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
         data: { id },
         request: (config) => api.delete(`/treatments/${id}`, config),
       })
+      changes.remove(id)
       await db.treatments.delete(id)
     } catch (err) {
       if (backup) treatments.value.unshift(backup)

@@ -32,8 +32,8 @@ export function computeWithdrawals(treatments: any[], ctx: WithdrawalContext): a
     const row = {
       ...t,
       medication_name: t.medication_name || ctx.medicationNames.get(t.medication_id) || '',
-      tag_number: t.tag_number ?? animal.tag_number,
-      animal_name: t.animal_name ?? animal.name,
+      tag_number: animal.tag_number,
+      animal_name: animal.name,
       sex: animal.sex,
       status: animal.status,
       life_phase: lifePhase,

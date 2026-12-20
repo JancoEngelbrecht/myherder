@@ -578,6 +578,8 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
     if (!queued) fetchUpcoming().catch(() => {})
+    // Kept on this phone (no signal): the phone's own list leaves it out
+    else await refreshUpcomingFromPhone().catch((e) => console.warn('[breedingEvents] alerts', e))
     return event
   }
 

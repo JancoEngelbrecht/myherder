@@ -30,12 +30,16 @@ async function animalsOf(issues: any[]) {
 async function fillIssues(issues: any[]) {
   const animals = await animalsOf(issues)
   const names = userNamesOf(useAuthStore().user)
-  return issues.map((i) => ({
-    ...i,
-    tag_number: i.tag_number ?? animals.get(i.animal_id)?.tag_number,
-    animal_name: i.animal_name ?? animals.get(i.animal_id)?.name,
-    reported_by_name: i.reported_by_name ?? names[i.reported_by],
-  }))
+  return issues.map((i) => {
+    const animal = animals.get(i.animal_id)
+    return {
+      ...i,
+      // The synced animal first: a tag changed since the row was stored shows the new one
+      tag_number: animal?.tag_number ?? i.tag_number,
+      animal_name: animal ? animal.name : i.animal_name,
+      reported_by_name: i.reported_by_name ?? names[i.reported_by],
+    }
+  })
 }
 
 export const useHealthIssuesStore = defineStore('healthIssues', () => {
@@ -201,6 +205,8 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     const issue = queued
       ? { ...payload, status: payload.status || 'open', created_at: now, updated_at: now }
       : result
+    // Again after the save: a read that started while it was out may miss it too
+    changes.touch(payload.id)
     await db.healthIssues.put(issue)
     issues.value.unshift(issue)
     return issue
@@ -218,6 +224,8 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
       request: async (config) =>
         (await api.patch(`/health-issues/${id}/status`, { status }, config)).data,
     })
+    // Again after the save: a read that started while it was out may miss it too
+    changes.touch(id)
     // Offline with no cached copy: keep the change queued, but don't store a
     // half row ({ id, status }) that lists would render as an empty issue
     const inList = issues.value.find((i) => i.id === id)
@@ -225,9 +233,11 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     const cached = existing ?? (inList ? JSON.parse(JSON.stringify(inList)) : null)
     const issue = queued ? { ...cached, id, status } : result
     if (!queued || cached) await db.healthIssues.put(issue)
+    // The stored row of a pulled issue has no tag or name: the screen keeps what it shows
+    const shown = queued ? { ...cached, ...inList, id, status } : result
     const idx = issues.value.findIndex((i) => i.id === id)
-    if (idx >= 0) issues.value[idx] = issue
-    return issue
+    if (idx >= 0) issues.value[idx] = shown
+    return shown
   }
 
   async function remove(id: string) {
@@ -242,6 +252,7 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
         data: { id },
         request: (config) => api.delete(`/health-issues/${id}`, config),
       })
+      changes.remove(id)
       await db.healthIssues.delete(id)
     } catch (err) {
       if (backup) issues.value.unshift(backup)
