@@ -116,6 +116,168 @@ describe('GET /api/analytics/breeding-overview', () => {
     expect(monthEntry.count).toBeGreaterThanOrEqual(1)
   })
 
+  describe('calvings_by_month split', () => {
+    const day = (n) => new Date(Date.now() + n * 86400000).toISOString()
+    const due = day(60).slice(0, 10)
+    const otherDue = day(100).slice(0, 10)
+
+    // What one scenario adds to the farm's totals
+    async function added(status, events) {
+      const totals = async () => {
+        const res = await request(app)
+          .get('/api/analytics/breeding-overview')
+          .set('Authorization', adminToken())
+        expect(res.status).toBe(200)
+        const sum = { confirmed: 0, unchecked: 0 }
+        for (const m of res.body.calvings_by_month) {
+          expect(m.count).toBe(m.confirmed + m.unchecked)
+          sum.confirmed += m.confirmed
+          sum.unchecked += m.unchecked
+        }
+        return sum
+      }
+      const before = await totals()
+      const animalId = await createAnimal(status)
+      for (const [event_type, daysAgo, expected_calving, extra] of events) {
+        await createBreedingEvent(animalId, {
+          event_type,
+          event_date: day(-daysAgo),
+          expected_calving: expected_calving || null,
+          ...extra,
+        })
+      }
+      const after = await totals()
+      return [after.confirmed - before.confirmed, after.unchecked - before.unchecked]
+    }
+
+    const AI = 'ai_insemination'
+    const POS = 'preg_check_positive'
+    it.each([
+      ['service only', {}, [[AI, 100, due]], [0, 1]],
+      [
+        'service + positive check',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+        ],
+        [1, 0],
+      ],
+      [
+        'positive check without a date',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60],
+        ],
+        [1, 0],
+      ],
+      [
+        'check dated differently',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, otherDue],
+        ],
+        [1, 0],
+      ],
+      [
+        'two checks',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+          [POS, 30, due],
+        ],
+        [1, 0],
+      ],
+      [
+        'repeat service',
+        {},
+        [
+          [AI, 100, due],
+          [AI, 79, otherDue],
+        ],
+        [0, 1],
+      ],
+      [
+        'served again after a check',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+          [AI, 20, otherDue],
+        ],
+        [0, 1],
+      ],
+      [
+        'negative check',
+        {},
+        [
+          [AI, 100, due],
+          ['preg_check_negative', 60],
+        ],
+        [0, 0],
+      ],
+      [
+        'abortion',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+          ['abortion', 30],
+        ],
+        [0, 0],
+      ],
+      [
+        'already calved',
+        {},
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+          ['calving', 1],
+        ],
+        [0, 0],
+      ],
+      [
+        'check from an earlier pregnancy',
+        {},
+        [
+          [POS, 300],
+          ['calving', 150],
+          [AI, 60, due],
+        ],
+        [0, 1],
+      ],
+      [
+        'dried off',
+        { status: 'dry' },
+        [
+          [AI, 100, due],
+          [POS, 60, due],
+          ['dry_off', 5],
+        ],
+        [1, 0],
+      ],
+      ['dismissed alert', {}, [[AI, 100, due, { dismissed_at: day(-1) }]], [0, 1]],
+      ['sold', { status: 'sold' }, [[AI, 100, due]], [0, 0]],
+      ['dead', { status: 'dead' }, [[AI, 100, due]], [0, 0]],
+      ['deleted', { deleted_at: day(-1) }, [[AI, 100, due]], [0, 0]],
+      ['overdue', {}, [[AI, 290, day(-5).slice(0, 10)]], [0, 0]],
+      [
+        'service and check at the same moment',
+        {},
+        [
+          [AI, 0, due, { event_date: '2026-01-05T08:00:00.000Z' }],
+          [POS, 0, otherDue, { event_date: '2026-01-05T08:00:00.000Z' }],
+        ],
+        [1, 0],
+      ],
+    ])('%s', async (_name, animal, events, expected) => {
+      expect(await added(animal, events)).toEqual(expected)
+    })
+  })
+
   it('respects from/to date range for abortion_count', async () => {
     const animalId = await createAnimal()
     await createBreedingEvent(animalId, {

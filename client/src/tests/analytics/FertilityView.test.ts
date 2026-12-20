@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -77,6 +77,11 @@ const api = _api as unknown as MockedApi
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+interface BarProps {
+  data: { datasets: { label: string; data: number[] }[] }
+  options: { scales: Record<'x' | 'y', { stacked?: boolean }> }
+}
+
 const stubs = {
   AppHeader: { template: '<div class="app-header"><slot /></div>' },
 }
@@ -94,7 +99,7 @@ const BREEDING_RESPONSE = {
     },
     abortion_count: 1,
     pregnancy_rate: 18.5,
-    calvings_by_month: [{ month: '2026-03', count: 2 }],
+    calvings_by_month: [{ month: '2026-03', count: 3, confirmed: 2, unchecked: 1 }],
     avg_services_per_conception: 1.5,
   },
 }
@@ -273,6 +278,22 @@ describe('FertilityView', () => {
 
     // Expected Calvings section renders (i18n key shows in test)
     expect(wrapper.text()).toContain('analytics.expectedCalvings')
+  })
+
+  it('stacks confirmed and not-yet-checked calvings', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const charts = wrapper
+      .findAllComponents('[data-testid="bar-chart"]')
+      .map((c) => (c as unknown as VueWrapper).props() as BarProps)
+    const chart = charts.find(
+      (p) => p.data.datasets[0].label === 'analytics.fertility.calvingsConfirmed'
+    )
+    expect(chart?.data.datasets.map((d) => d.data)).toEqual([[2], [1]])
+    expect(chart?.data.datasets[1].label).toBe('analytics.fertility.calvingsUnchecked')
+    expect(chart?.options.scales.x.stacked).toBe(true)
+    expect(chart?.options.scales.y.stacked).toBe(true)
   })
 
   it('shows empty states when no data', async () => {

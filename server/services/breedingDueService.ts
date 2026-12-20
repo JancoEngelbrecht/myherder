@@ -228,6 +228,49 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
   }
 }
 
+/**
+ * Expected calvings between two dates, one per cow, from her current pregnancy
+ * only (same replacement rule as the calving alert). Confirmed = a positive
+ * check on that pregnancy; otherwise she was served but not checked yet.
+ * A dismissed alert still counts: dismissing hides a reminder, not a calving.
+ * @returns [{ animal_id, expected_calving, confirmed }]
+ */
+async function getExpectedCalvings(db, farmId, { from, to }) {
+  const q = db('breeding_events as be')
+    .join('animals as a', 'be.animal_id', 'a.id')
+    .where('be.farm_id', farmId)
+    .whereNull('a.deleted_at')
+    .whereNotIn('a.status', ['sold', 'dead'])
+    .whereBetween('be.expected_calving', [from, to])
+    .orderBy('be.expected_calving', 'asc')
+    .select(
+      'be.animal_id',
+      'be.event_type',
+      'be.expected_calving',
+      // A check without its own date leaves the service's date standing
+      db('breeding_events as pc')
+        .whereRaw('pc.farm_id = be.farm_id')
+        .whereRaw('pc.animal_id = be.animal_id')
+        .whereRaw('pc.event_date >= be.event_date')
+        .where('pc.event_type', 'preg_check_positive')
+        .count('*')
+        .as('positive_checks')
+    )
+  whereNotReplaced(db, q, 'calving')
+
+  // Two events at the same moment don't replace each other: the check wins
+  const perCow = new Map()
+  for (const row of await q) {
+    if (perCow.has(row.animal_id) && row.event_type !== 'preg_check_positive') continue
+    perCow.set(row.animal_id, {
+      animal_id: row.animal_id,
+      expected_calving: row.expected_calving,
+      confirmed: Number(row.positive_checks) > 0,
+    })
+  }
+  return [...perCow.values()]
+}
+
 /** Animal + alert type pairs the farm has muted, as `animalId:type` keys. */
 async function loadMuted(db, farmId) {
   const rows = await db('breeding_alert_mutes')
@@ -252,6 +295,7 @@ function flagMuted(due, muted) {
 
 module.exports = {
   getDueByType,
+  getExpectedCalvings,
   loadMuted,
   isMuted,
   flagMuted,

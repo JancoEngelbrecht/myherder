@@ -141,11 +141,11 @@
         <!-- 7. Expected Calvings -->
         <section class="analytics-card">
           <h2 class="analytics-title">{{ t('analytics.expectedCalvings') }}</h2>
-          <p class="chart-subtitle">{{ t('analytics.fertility.expectedCalvingsDesc') }}</p>
+          <p class="chart-subtitle">{{ t('analytics.fertility.expectedCalvingsDesc', sp) }}</p>
           <div v-if="overviewLoading" class="center-spinner"><div class="spinner" /></div>
           <template v-else-if="breedingData && breedingData.calvings_by_month.length > 0">
             <div class="chart-wrap">
-              <Bar :data="calvingsMonthChart" :options="barChartOptions" />
+              <Bar :data="calvingsMonthChart" :options="calvingsMonthOptions" />
             </div>
           </template>
           <div v-else class="empty-state-mini">{{ t('analytics.noData') }}</div>
@@ -469,19 +469,38 @@ const conceptionTrendOptions = computed(() => ({
   },
 }))
 
-// ── Chart data: Expected Calvings (unchanged) ─────────
+// ── Chart data: Expected Calvings ─────────────────────
 
 const calvingsMonthChart = computed(() => ({
   labels: (breedingData.value?.calvings_by_month || []).map((m) => formatMonth(m.month)),
   datasets: [
     {
-      label: t('analytics.expectedCalvings'),
-      data: (breedingData.value?.calvings_by_month || []).map((m) => m.count),
-      backgroundColor: chartColors.purple,
+      label: t('analytics.fertility.calvingsConfirmed'),
+      data: (breedingData.value?.calvings_by_month || []).map((m) => m.confirmed),
+      backgroundColor: chartColors.primary,
+      borderRadius: 4,
+    },
+    {
+      label: t('analytics.fertility.calvingsUnchecked'),
+      data: (breedingData.value?.calvings_by_month || []).map((m) => m.unchecked),
+      backgroundColor: chartColors.warning,
       borderRadius: 4,
     },
   ],
 }))
+
+const calvingsMonthOptions = {
+  ...barChartOptions,
+  plugins: { legend: { display: true, position: 'bottom' as const } },
+  scales: {
+    x: { ...barChartOptions.scales.x, stacked: true },
+    y: {
+      ...barChartOptions.scales.y,
+      stacked: true,
+      ticks: { ...barChartOptions.scales.y.ticks, precision: 0 },
+    },
+  },
+}
 
 // ── Fetch data ────────────────────────────────────────
 
