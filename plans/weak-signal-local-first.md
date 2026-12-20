@@ -24,7 +24,7 @@ Reproduced on the production build with a headless browser (script below):
 - Every screen shows what the phone already has **straight away**; fresh data from the server replaces it quietly when it arrives. No screen waits 15 s.
 - A save on a weak signal is kept on the phone at once (sync queue) instead of spinning; it is sent when the signal is good.
 - The sync dot in the header shows "weak signal" (tap it for "showing saved data") instead of errors while the connection is bad.
-- After the first install: "Ready to use without signal" once, and the sync panel shows whether the offline copy is ready.
+- Once the app and the farm's data are both on the phone: a short "you can now work without signal" message, once. The sync panel always shows whether the phone is ready.
 
 ## Facts checked against the code (2026-12-17)
 
@@ -75,7 +75,14 @@ Reproduced on the production build with a headless browser (script below):
 
 ### Offline-ready
 
-- `useAppUpdate` reads `offlineReady` (not used anywhere today): one toast "Ready to use without signal" (en/af) the first time; SyncPanel line "Offline copy: ready / not yet" (`navigator.serviceWorker.controller` present = ready).
+_Rewritten 2026-12-20 (the first version called the phone ready when only the app itself was saved)._
+
+- **Ready = two things on this phone:** (1) the app is saved: the service worker registration has an `active` worker (it only gets there when every file was stored); (2) the first download of **this farm** finished: `lastPullTimestamp` in the open farm database. Feature flags and species are not waited for: they have safe fallbacks.
+- **Worked out from the phone's state, not from the plugin's `offlineReady` event.** That event fires once, at install, usually on the login screen and before any data is there; a phone closed halfway would never get the message.
+- **Strict check:** `phoneFinishedPull()` answers yes when it cannot read the database (right for lists, wrong here). Ready uses its own check: cannot read = not ready. `lastSyncTime` is not used as proof either: it keeps the previous farm's time after a switch. It is only a signal to check again.
+- **Message:** the app's toast (type success, 8 s), once per worker per farm on this phone, remembered in `localStorage` (logout deletes the farm database, so the mark cannot live there). Marked when it shows, not before.
+- **It waits** while: nobody is logged in or no farm is open, a form screen is open (`meta.form`, which includes the milk screen), the Update banner shows (the update reloads the page and would swallow it), or the app is in the background. It shows on the next moment none of these hold. Never for a super admin looking into a farm.
+- **SyncPanel** always tells the truth for the farm open now: ready / not ready yet. No "shown once" rule there.
 
 ## How each slice is built: sub-agent pipeline
 
@@ -161,8 +168,8 @@ Each agent writes its report to `plans/phase-26-reports/<slice>-<role>-<round>.m
 | 26.1  | Weak-signal check script + connection state + saves and login kept at once                  | 26.0, Phase 24 merged | 26.4                                           | DONE + DEPLOYED (1469c31f on main, 2026-12-17) |
 | 26.2  | Milk screen + herd: saved data first                                                        | 26.1                  | 26.4                                           | DEPLOYED (dfd56d5a, 2026-12-18)                |
 | 26.3  | Other screens: health list offline filter, treatments, breeding, reference lists, dashboard | 26.1                  | 26.4 (not 26.2: shared `offlineRead.ts` tests) | DEPLOYED (6da938d9, 2026-12-20)                |
-| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | TODO                                           |
-| 26.5  | Docs (CLAUDE.md Offline/PWA, help topic, MEMORY)                                            | 26.1-26.4             | -                                              | TODO                                           |
+| 26.4  | Offline-ready toast + SyncPanel line                                                        | -                     | 26.1, 26.2, 26.3                               | IN PROGRESS (2026-12-20)                       |
+| 26.5  | Docs (offline-sync.md, help topic, MEMORY)                                                  | 26.1-26.4             | -                                              | TODO                                           |
 
 ## Slices
 
@@ -339,17 +346,50 @@ _Checked 2026-12-19 against d58d1954 (main ca91c664 merged). Status: approved by
 
 ### 26.4 Offline-ready
 
-**Owns:** `client/src/composables/useAppUpdate.ts`, `client/src/components/molecules/UpdateBanner.vue` (toast call), SyncPanel "offline copy" line (coordinate with 26.1 if run alongside: 26.1 owns the weak line, 26.4 adds one line below it), i18n `sync.offlineReady*`, `client/src/tests/useAppUpdate.test.ts`.
+_Checked 2026-12-20 against 7942415f (main 6da938d9). Status: approved by the user 2026-12-20, IN PROGRESS. Changes against the first version are marked (new)._
 
-- [ ] Toast once on `offlineReady`; SyncPanel status
+**Owns:** `client/src/composables/useOfflineReady.ts` (new), `client/src/components/molecules/UpdateBanner.vue` (starts it, passes `needRefresh`), `client/src/components/molecules/SyncPanel.vue` (one line), `client/src/utils/phoneRead.ts` (strict check), `client/src/services/syncManager.ts` (only the two fixes below), i18n `sync.offlineReady*` en + af, their tests, `e2e/`. `useAppUpdate.ts` and `public/sw-custom.js` need no change.
 
-**Verify (observable, gates A-F):** fresh browser profile on the Docker stack → toast once after the service worker finishes; not on the second visit; SyncPanel says ready; under slow profile the toast waits until the install really finished. Security review (service worker).
+**What happens when:**
 
-**Commit:** `feat(pwa): tell the farmer when the app is ready to use without signal`
+| Situation                                            | Message                              | SyncPanel                             |
+| ---------------------------------------------------- | ------------------------------------ | ------------------------------------- |
+| New phone, login screen                              | no                                   | not visible                           |
+| Logged in, data still downloading                    | no                                   | not ready yet                         |
+| Both saved, on the dashboard                         | yes, once                            | ready                                 |
+| Both saved while on the milk screen or another form  | after leaving it                     | ready                                 |
+| Second visit, reload, later app updates              | no                                   | ready                                 |
+| Phones already in use, first start with this version | yes, once                            | ready                                 |
+| Second worker logs in on a shared phone              | yes, once for that worker            | not ready until the download finished |
+| Same worker logs in again                            | no                                   | not ready until the download finished |
+| Switched to another farm                             | once per farm, when its data is here | that farm's own state                 |
+
+- [ ] `useOfflineReady`: state from the service worker and the farm database; checks again on service worker activation, after a pull, on login and farm switch, on a route change and when the app comes back into view
+- [ ] Toast with the waiting rules under Design; SyncPanel line
+- [ ] Texts. Toast: "This phone is ready. You can now work without signal." / "Hierdie foon is reg. Jy kan nou sonder sein werk." Panel: "Work without signal" / "Werk sonder sein": "Ready" / "Reg", or "Not ready yet. Keep the app open while you have signal." / "Nog nie reg nie. Hou die toep oop terwyl jy sein het."
+- [ ] **Fix: a farm switch while a download runs (new; found by reading, not reproduced yet).** `pullChanges` asks for farm A, but writes into whichever database is open when the answer arrives. After a switch that is farm B: A's animals land in B and B is marked as downloaded. B's own first download is also skipped, because a sync is already running. Test first (must fail); then an answer for a farm that is no longer open is thrown away, also halfway through writing, and the open farm gets its own download
+- [ ] **Fix: an interrupted first download (new).** After a reload or a closed app during the first download, `scheduleOpenSync` does nothing (it leaves a phone without data to the login), so the phone waits up to 5 minutes. It starts the download again after 2 s, on a good connection, only with a farm open
+- [ ] Unit tests: every row of the table; unreadable database = not ready; only app or only data = not ready; held back by form, Update banner and background
+
+**Verify (observable, gates A-F), `--slice 26.4` in the Docker harness:**
+
+- Fresh phone on good and slow: no message while either part is missing, then exactly one. The slow profile does not slow the service worker's own requests, so the scenario holds back one app file, and separately the pull, through the context route
+- SyncPanel line right before and after; still "not ready yet" when the pull is cut
+- Second visit and reload: no message. Worker who goes straight to the milk screen: nothing there, message after leaving
+- Second worker on the same phone; farm switch, also during a running download (no rows of the other farm in the database)
+- After "ready": no signal, close and open the app, all ten screens open with data, save a milking; it reaches MariaDB once
+- Update run (`--update-from origin/main`): never together with the Update banner; once after this update. A second update shows nothing (unit test)
+
+Security review as well (farm data separation, service worker state).
+
+**Commit:** `feat(pwa): tell the worker when the phone is ready to use without signal`; the two sync fixes as their own `fix(sync)` commits
 
 ### 26.5 Docs
 
-**Owns:** CLAUDE.md Offline/PWA paragraph (connection states, local-first reads, per-request timeouts, `test:prod-e2e` and its profiles), help topic for workers (en/af), MEMORY.
+**Owns:** `docs/reference/offline-sync.md` (what "ready" means, the message's rules, the two sync fixes; connection states, phone-first reads and timeouts are already there), help topic, `PLAN.md` status, Claude's memory notes. (new) `CLAUDE.md` gets one line only: the `npm run test:prod-e2e` command.
+
+- [ ] (new) Help topic "Working without signal" / "Werk sonder sein" under Daily Tasks: `helpTopicData.ts`, `HelpLibraryView.vue`, en + af. Covers: check that the phone is ready before you leave signal, what the dot in the header means, saves stay on the phone and send themselves, don't log out with unsent work, what needs signal
+- [ ] Phase 26 marked COMPLETE in `PLAN.md` and here once deployed
 
 **Commit:** `docs: weak-signal behaviour (phase 26)`
 
@@ -382,3 +422,4 @@ Verdict: PASS WITH CHANGES; changes applied above.
 - 2026-12-19: The worker herd fix (a) is DEPLOYED (main ca91c664, 08:04 SA time). Checked first on the Docker stack: 10 unsent milkings on the old version survive the update and arrive once, also when the app updates before it can send (16/16). This branch still has to merge main and drop the `KNOWN_APP_BUGS` entry.
 - 2026-12-20: 26.3 built, with both server changes (milkers see the withdrawal warning; phones get every medicine of a treatment). Two reviews: SHIP WITH NOTES, SHIP WITH NOTES; report in `phase-26-reports/26.3-report.md`. origin/main cbf5976a merged. Docker full run 263/263, all ten screens under 0.5 s on every profile with the limit on (`26.3-after.md`). On the client build that would ship: update from the live version cbf5976a 36/36 (unsent milk and treatments arrive exactly once, also when the app updates before it can send), slice 26.3 71/71, `test:weak-signal` 68/68. Client 1793 tests, backend 1229, 50/50 files on MariaDB, lint, both typechecks; knip same as main. The update test found that the app did not sync when it opened: fixed (564973cf). Not run: `test:push-e2e` (push code not touched). Not pushed: ask about milking and unsent phones first.
 - 2026-12-20: 26.3 DEPLOYED (main 6da938d9, about 11:58 SA time; the user confirmed nobody was recording milk). The first try stopped at the upload (GitHub could not reach the server, timeout); the old version kept running and a rerun of the same commit went through. Checked: health OK, live index matches the build, service worker lists the same 160 files, migration 050 ran, record counts and milk litres the same as before the push. The newest milk save on the server was 2026-12-18 11:21 SA time.
+- 2026-12-20: 26.4 and 26.5 checked against 7942415f and rewritten. "Ready" now needs the app and the farm's data; message once per worker per farm, never on a form screen or next to the Update banner. Two sync problems found by reading the code: a farm switch during a download can put one farm's rows in the other farm's database, and an interrupted first download waits up to 5 minutes. Waiting for the user's approval.
