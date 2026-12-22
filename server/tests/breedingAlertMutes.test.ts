@@ -131,7 +131,9 @@ describe('POST /api/breeding-alerts/mutes', () => {
 
   it('needs can_log_breeding', async () => {
     const animal = await createAnimal()
-    expect((await mute(animal, 'heat', workerTokenWith(['can_record_milk']))).status).toBe(403)
+    expect((await mute(animal, 'heat', await workerTokenWith(['can_record_milk']))).status).toBe(
+      403
+    )
     expect((await mute(animal, 'heat', workerToken())).status).toBe(201)
   })
 })
@@ -183,7 +185,7 @@ describe('sync', () => {
     await mute(animal)
     const withPermission = await pull(null, workerToken())
     expect(withPermission.body.breedingAlertMutes).toHaveLength(1)
-    const without = await pull(null, workerTokenWith(['can_record_milk']))
+    const without = await pull(null, await workerTokenWith(['can_record_milk']))
     expect(without.body.breedingAlertMutes).toBeUndefined()
   })
 

@@ -100,7 +100,7 @@ describe('GET /api/sync/pull — milk history window', () => {
   it('worker without milk permission gets no milk records and no windows', async () => {
     const res = await request(app)
       .get('/api/sync/pull?full=1&windowed=1')
-      .set('Authorization', workerTokenWith(['can_manage_animals']))
+      .set('Authorization', await workerTokenWith(['can_manage_animals']))
     expect(res.status).toBe(200)
     expect(res.body).not.toHaveProperty('milkRecords')
     expect(res.body.windows).toEqual({})

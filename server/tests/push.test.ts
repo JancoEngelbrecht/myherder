@@ -91,7 +91,7 @@ describe('POST /api/push/subscribe', () => {
   })
 
   it('a worker without can_log_breeding gets 403', async () => {
-    const res = await subscribe(workerTokenWith(['can_record_milk']))
+    const res = await subscribe(await workerTokenWith(['can_record_milk']))
     expect(res.status).toBe(403)
     expect(await db('push_subscriptions')).toHaveLength(0)
   })
@@ -278,12 +278,15 @@ describe('the phone follows whoever is logged in', () => {
 
   async function otherFarmUser(code: string, { permissions }: { permissions?: string[] } = {}) {
     const farmId = await seedFarm(db, code, `Farm ${code}`)
-    const userId = await seedFarmUser(db, farmId, { username: `u_${code}`, password: 'x' })
-    await db('feature_flags').insert({ farm_id: farmId, key: 'breeding', enabled: true })
-    const token = tokenForFarm(farmId, userId, {
+    const perms = permissions ?? ['can_log_breeding']
+    const userId = await seedFarmUser(db, farmId, {
+      username: `u_${code}`,
+      password: 'x',
       role: 'worker',
-      permissions: permissions ?? ['can_log_breeding'],
+      permissions: perms,
     })
+    await db('feature_flags').insert({ farm_id: farmId, key: 'breeding', enabled: true })
+    const token = tokenForFarm(farmId, userId, { role: 'worker', permissions: perms })
     return { farmId, userId, token }
   }
 

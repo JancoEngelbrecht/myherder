@@ -498,13 +498,13 @@ describe('GET /api/breeding-events query validation', () => {
 
 describe('GET /api/breeding-events permission enforcement', () => {
   it('returns 403 for worker without can_log_breeding', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/breeding-events').set('Authorization', token)
     expect(res.status).toBe(403)
   })
 
   it('returns 403 for GET /upcoming without can_log_breeding', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/breeding-events/upcoming').set('Authorization', token)
     expect(res.status).toBe(403)
   })

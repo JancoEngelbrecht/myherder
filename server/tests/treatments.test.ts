@@ -598,13 +598,13 @@ describe('GET /api/treatments pagination (13B.4)', () => {
 
 describe('GET /api/treatments permission enforcement', () => {
   it('returns 403 for worker without can_log_treatments', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/treatments').set('Authorization', token)
     expect(res.status).toBe(403)
   })
 
   it('returns 403 for GET /withdrawal without can_log_treatments', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/treatments/withdrawal').set('Authorization', token)
     expect(res.status).toBe(403)
   })
