@@ -57,7 +57,7 @@ Sync endpoints: `offline-sync.md`. Breeding, alerts, life phase: `breeding.md`. 
 - `GET/POST /api/health-issues`, `PATCH /api/health-issues/:id/status`, `DELETE /api/health-issues/:id`
 - `affected_teats` stored as JSON string in SQLite — always `JSON.parse()` when reading
 - `GET /api/issue-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if `code` referenced in `health_issues`; `code` is immutable slug auto-generated from `name`
-- `GET /api/breed-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if cows reference breed; `code` is immutable slug auto-generated from `name`
+- `GET /api/breed-types` — active only; `?all=1` for all; CRUD admin-only; DELETE blocked if cows reference breed; `code` is immutable slug auto-generated from `name`; `PUT /:id` that changes `heat_cycle_days`, `preg_check_days`, `gestation_days` or `dry_off_days` moves the dates of the breed's open cycles (Phase 25, see `breeding.md`) and answers with `recalculated_events` + `recalculated_animals` (REST only; a sync push stores the plain row)
 - `GET /api/feature-flags` — returns all flags as `{ breeding, milkRecording, healthIssues, treatments, analytics }` (camelCase); DB stores snake_case keys
 - `PATCH /api/feature-flags` — admin only; body `{ flagKey: bool }` (camelCase); returns updated full flags object
 - `GET /api/users` — admin only; returns all users (sanitized, no hashes). `?active_only=1` for active users only
