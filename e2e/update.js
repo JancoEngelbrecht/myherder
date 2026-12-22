@@ -161,7 +161,26 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
       await phone.page.goto(`${base}/milk`)
       await phone.page.locator('.milk-entry-card').first().waitFor({ timeout: 30_000 })
       for (const [tag, litres] of list) await saveMilk(cardOf(phone.page, tag), litres)
-      phone.unsent = list.length + (cow ? 1 : 0)
+      // Phase 25: B also dismisses an overdue alert the old way (the whole event, dismissed_at)
+      if (name === 'B') {
+        await phone.page.goto(`${base}/breed/notifications`)
+        await phone.page
+          .locator('.attention-row .btn-sm-dismiss')
+          .first()
+          .click({ timeout: 30_000 })
+        await phone.page.locator('.dialog-actions button').first().click()
+        await waitUntil(
+          async () =>
+            (await phoneRows(phone.page, 'syncQueue')).some(
+              (e) => e.entityType === 'breedingEvents'
+            ),
+          10_000
+        )
+        phone.dismissedId = (await phoneRows(phone.page, 'syncQueue')).find(
+          (e) => e.entityType === 'breedingEvents'
+        )?.id
+      }
+      phone.unsent = list.length + (cow ? 1 : 0) + (phone.dismissedId ? 1 : 0)
       const queue = await idb(phone.page, 'syncQueue')
       check(
         `${name}: ${phone.unsent} changes unsent on the phone`,
@@ -215,6 +234,14 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     b.link.restore()
     check('B: everything is sent when the signal returns', await drained(b.page, 240_000))
     await verify(db, 'B', milkB, cowB, when)
+    const [dismissed] = await db.rows('select dismissed_at from breeding_events where id = ?', [
+      b.dismissedId ?? '',
+    ])
+    check(
+      'B: the alert dismissed on the earlier version is dismissed in MariaDB',
+      !!dismissed?.dismissed_at,
+      b.dismissedId ?? 'no dismiss queued'
+    )
 
     for (const [name, phone] of [
       ['A', a],

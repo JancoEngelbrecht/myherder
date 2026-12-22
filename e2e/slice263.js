@@ -335,10 +335,16 @@ async function changes({ browser, base, db, seed, shotDir }) {
     )
     const [dbIssue] = await db.rows('select status from health_issues where id = ?', [issue.id])
     check('changes: MariaDB has the issue as treating', dbIssue?.status === 'treating')
-    const [event] = await db.rows('select dismissed_at from breeding_events where id = ?', [
-      queued[0]?.id ?? '',
-    ])
-    check('changes: MariaDB has the alert dismissed', !!event?.dismissed_at)
+    const [event] = await db.rows(
+      'select dismissed_at, dismissed_alerts from breeding_events where id = ?',
+      [queued[0]?.id ?? '']
+    )
+    // Phase 25: one alert of the event (dismissed_alerts); an old build hides all of them
+    check(
+      'changes: MariaDB has the alert dismissed',
+      !!event?.dismissed_at || JSON.parse(event?.dismissed_alerts || '[]').length === 1,
+      JSON.stringify(event)
+    )
     check(
       'changes: the milking is gone from MariaDB',
       !!deletedId &&
