@@ -109,19 +109,19 @@ Found on Angora, 2026-12-17:
 
 ## Progress Board
 
-| Slice | What                                                            | Depends on      | Can run alongside | Status                 |
-| ----- | --------------------------------------------------------------- | --------------- | ----------------- | ---------------------- |
-| A1    | Server: `dismissed_alerts`, dismiss routes, due queries         | —               | —                 | DONE (b398c16b)        |
-| A2    | Client store + offline mirror for dismiss                       | A1 contract     | A1                | DONE (b398c16b)        |
-| A3    | Alert row component + Dismiss on every row                      | A2              | C1                | DONE (b398c16b)        |
-| B1    | Server: 2-day heat window                                       | A1              | A3, C1            | DONE (b398c16b)        |
-| B2    | Client: heat window offline + labels                            | A3, B1 contract | C1                | DONE (b398c16b)        |
-| C1    | Server: `recalcOpenCycles` + breed type hook                    | A1              | A3, B2            | DONE (d5d5672d)        |
-| C2    | Admin UI note + toast; one-off script                           | C1              | —                 | DONE (d5d5672d)        |
-| C3    | Animal breed change recalcs (after Phase 24 ships)              | C1, Phase 24    | —                 | DONE (d5d5672d)        |
-| D     | Docs + full gate + manual check                                 | all above       | —                 | DONE (c3e5be58)        |
-| H     | Docker harness `--slice 25` + slice 26.3 check update           | A3, B2, C2      | —                 | DONE (0a06f103)        |
-| E     | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H            | —                 | REVIEWED; ship pending |
+| Slice | What                                                            | Depends on      | Can run alongside | Status          |
+| ----- | --------------------------------------------------------------- | --------------- | ----------------- | --------------- |
+| A1    | Server: `dismissed_alerts`, dismiss routes, due queries         | —               | —                 | DONE (b398c16b) |
+| A2    | Client store + offline mirror for dismiss                       | A1 contract     | A1                | DONE (b398c16b) |
+| A3    | Alert row component + Dismiss on every row                      | A2              | C1                | DONE (b398c16b) |
+| B1    | Server: 2-day heat window                                       | A1              | A3, C1            | DONE (b398c16b) |
+| B2    | Client: heat window offline + labels                            | A3, B1 contract | C1                | DONE (b398c16b) |
+| C1    | Server: `recalcOpenCycles` + breed type hook                    | A1              | A3, B2            | DONE (d5d5672d) |
+| C2    | Admin UI note + toast; one-off script                           | C1              | —                 | DONE (d5d5672d) |
+| C3    | Animal breed change recalcs (after Phase 24 ships)              | C1, Phase 24    | —                 | DONE (d5d5672d) |
+| D     | Docs + full gate + manual check                                 | all above       | —                 | DONE (c3e5be58) |
+| H     | Docker harness `--slice 25` + slice 26.3 check update           | A3, B2, C2      | —                 | DONE (0a06f103) |
+| E     | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H            | —                 | DONE (cd478d3d) |
 
 ## Progress Log
 
@@ -132,6 +132,7 @@ Found on Angora, 2026-12-17:
 - 2026-12-22: audited against main d8ae0c93 (see Audit section); live read-only counts taken; user approved, decision A = a moved date lifts its dismissal. Worktree `phase-25` created.
 - 2026-12-22: built A1–A3, B1–B2, C1–C3, H, D docs in the worktree (commits b398c16b, d5d5672d, 0a06f103, c3e5be58). Review (separate auditor): fixed Dismiss all > 100 (chunks of 100), empty→0 timing missed, second dismiss wiped the reason, heat day 2 hidden by "This week", Date-safe day10. Accepted (documented in breeding.md): legacy `dismissed_at` stays hidden after a recalc; an offline dismiss sent after a breed change hides the alert at its new date; the daily overdue push keeps listing late calvings until logged or dismissed (2 live cows on ANGORA today).
 - 2026-12-22: checks on the final build (index-CfPBkIev.js): lint, typecheck server + client, npm test 1270/1270, client 1834/1834, MariaDB 53/53 files, prod-e2e full run 331/332 (only slice 25's own test value: preg check 12 < allowed 14; fixed, slice 25 rerun 20/20), --update-from origin/main 40/40 (after skipping an outdated "earlier version never says ready" check: 26.4 is live), weak-signal 68/68, push-e2e 46/46 (midnight case updated to the 2-day heat window). knip: no findings in changed files. Next: slice E (ask the user before pushing; then the Ayrshire one-off: two runs, see Audit).
+- 2026-12-22: shipped. Pushed cd478d3d to main (user: not milking). The first CI run failed on MilkHistoryPhoneFirst.test.ts (2 tests, a timing flake: passes locally in UTC and SA, file not touched); the rerun passed and deployed. Live: index-CfPBkIev.js, /api/sync/health 200, migration 049 ran (column present). Ayrshire one-off on ANGORA with user OK at each step: pass 1 `--old {"preg_check_days":35,"dry_off_days":60}` applied 82 events / 34 animals (digest 6c0b05aa634a); pass 2 with `"gestation_days":283` added applied 3 events / 2 animals (2411, 2412; digest 503d2d77ff88). Nothing left kept.
 
 ---
 

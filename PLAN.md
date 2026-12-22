@@ -1126,7 +1126,7 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 25: Dismiss Upcoming Breeding Alerts — BUILT (branch phase-25-dismiss-alerts, all checks green 2026-12-22; deploy + Ayrshire one-off pending)
+### Phase 25: Dismiss Upcoming Breeding Alerts — DEPLOYED 2026-12-22 (main cd478d3d; Ayrshire one-off applied on prod)
 
 **Goal:** Found on Angora (2026-12-17): a heat alert can only be dismissed once it is overdue, and dismissing hides every alert of that breeding event (heat, preg check, calving, dry-off), not just the one tapped. Make a dismissal per alert type (new `breeding_events.dismissed_alerts`, migration 049), then show Dismiss on coming-up heats, preg checks and calvings too.
 
