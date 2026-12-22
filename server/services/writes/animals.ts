@@ -5,6 +5,8 @@ const { DomainError, validate } = require('./context')
 const { assertAllowed } = require('./policy')
 const { findAnimal, findExistingForCreate, assertNotStale, changedFields } = require('./lookups')
 const { audit } = require('./audit')
+const { getBreedTimings } = require('../../helpers/breedingCalc')
+const { recalcOpenCycles } = require('./breedingEvents')
 const { ISO_DATE_RE, ANIMAL_STATUSES } = require('../../helpers/constants')
 import type { WriteContext } from './context'
 
@@ -231,6 +233,17 @@ export async function update(
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
   const updated = await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).first()
   await audit(ctx, 'update', AUDIT_TYPE, id, { oldValues: existing, newValues: updated })
+  // Phase 25: another breed (or none) = other timings for her open cycle's dates
+  if (
+    'breed_type_id' in changes &&
+    (existing.breed_type_id || null) !== (updated.breed_type_id || null)
+  ) {
+    await recalcOpenCycles(ctx, {
+      animalId: id,
+      oldTimings: await getBreedTimings(existing.breed_type_id, ctx.farmId, ctx.trx),
+      newTimings: await getBreedTimings(updated.breed_type_id, ctx.farmId, ctx.trx),
+    })
+  }
   return updated
 }
 

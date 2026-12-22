@@ -27,6 +27,7 @@
           </div>
 
           <h4 class="section-label">{{ t('breedTypes.timingDefaults') }}</h4>
+          <p v-if="formMode === 'edit'" class="hint-text">{{ t('breedTypes.timingsHint') }}</p>
 
           <div class="timing-grid">
             <div class="form-group">
@@ -221,9 +222,16 @@ import AppHeader from '../../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
 import { useBreedTypesStore } from '../../stores/breedTypes'
 import { extractApiError, resolveError } from '../../utils/apiError'
+import { useToast } from '../../composables/useToast'
 
 const { t } = useI18n()
 const store = useBreedTypesStore()
+const toast = useToast()
+
+// The four timings stored on breeding events (heifer/calf/bull ages are worked out live)
+const TIMING_FIELDS = ['heat_cycle_days', 'preg_check_days', 'gestation_days', 'dry_off_days']
+const timingsChanged = (before, after) =>
+  TIMING_FIELDS.some((f) => Number(before?.[f]) !== Number(after?.[f]))
 
 const formMode = ref(null) // null | 'add' | 'edit'
 const editing = ref(null)
@@ -292,7 +300,14 @@ async function save() {
     if (formMode.value === 'add') {
       await store.create(form.value)
     } else {
-      await store.update(editing.value.id, form.value)
+      const before = editing.value
+      const { queued, extras } = await store.updateWithInfo(before.id, form.value)
+      // Phase 25: changed timing days also move the dates of cows in an open cycle
+      const moved = Number(extras.recalculated_animals ?? 0)
+      if (moved > 0) toast.show(t('breedTypes.recalculated', { n: moved }), 'success')
+      else if (queued && timingsChanged(before, form.value)) {
+        toast.show(t('breedTypes.recalcQueued'), 'success')
+      }
     }
     formMode.value = null
     editing.value = null

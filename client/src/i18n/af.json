@@ -1096,7 +1096,10 @@
     "sortOrder": "Sorteer Volgorde",
     "deleteConfirm": "Verwyder hierdie rastipe? Dit kan nie ongedaan gemaak word nie.",
     "deleteBlocked": "Kan nie verwyder nie: hierdie ras is aan {count} koei(e) toegewys.",
-    "timingDefaults": "Tydsberekening & Fase Verstek"
+    "timingDefaults": "Tydsberekening & Fase Verstek",
+    "timingsHint": "As jy hierdie dae verander, skuif die datums van koeie in ’n oop siklus ook (gedek, nog nie gekalf nie). Klaar siklusse bly soos hulle is.",
+    "recalculated": "Datums opgedateer vir {n} koeie.",
+    "recalcQueued": "Die koeie se datums word opgedateer wanneer dit sinkroniseer."
   },
   "users": {
     "title": "Gebruikerbestuur",

@@ -19,6 +19,15 @@ interface CodedReferenceConfig {
   schema: any
   /** Fill derived fields before insert (e.g. species_id). */
   prepareCreate?: (ctx: WriteContext, value: Record<string, any>) => Promise<void>
+  /**
+   * Runs in the update's transaction after the row changed (e.g. breed timings move
+   * open cycles' dates). Its result is added to the REST answer only.
+   */
+  afterUpdate?: (
+    ctx: WriteContext,
+    before: Record<string, any>,
+    after: Record<string, any>
+  ) => Promise<Record<string, unknown> | void>
   /** Returns a 409 message when the type is still in use, else null. */
   inUseMessage: (ctx: WriteContext, existing: Record<string, any>) => Promise<string | null>
 }
@@ -75,7 +84,9 @@ export function codedReferenceService(config: CodedReferenceConfig) {
     await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
     const updated = await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).first()
     await audit(ctx, 'update', auditType, id, { oldValues: existing, newValues: updated })
-    return updated
+    const extra = config.afterUpdate ? await config.afterUpdate(ctx, existing, updated) : undefined
+    // The sync push stores the row on the device: only REST gets the extra fields
+    return extra && ctx.source === 'rest' ? { ...updated, ...extra } : updated
   }
 
   async function remove(ctx: WriteContext, id: string) {

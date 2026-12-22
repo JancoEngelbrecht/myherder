@@ -1096,7 +1096,10 @@
     "sortOrder": "Sort Order",
     "deleteConfirm": "Delete this breed type? This cannot be undone.",
     "deleteBlocked": "Cannot delete: this breed is assigned to {count} cow(s).",
-    "timingDefaults": "Timing & Phase Defaults"
+    "timingDefaults": "Timing & Phase Defaults",
+    "timingsHint": "Changing these days also moves the dates of cows that are in an open cycle (served, not calved yet). Finished cycles stay as they are.",
+    "recalculated": "Updated dates for {n} cows.",
+    "recalcQueued": "Cows' dates will update when this syncs."
   },
   "users": {
     "title": "User Management",

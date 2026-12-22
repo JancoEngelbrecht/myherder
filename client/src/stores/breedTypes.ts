@@ -128,10 +128,12 @@ export const useBreedTypesStore = defineStore('breedTypes', () => {
   const fetchAll = () => load('/breed-types?all=1', false)
   const fetchActive = () => load('/breed-types', true)
 
-  const { create, update, remove } = offlineCrud({
+  const { create, update, updateWithInfo, remove } = offlineCrud({
     entityType: 'breedTypes',
     endpoint: '/breed-types',
     list: types,
+    // Phase 25: how many open-cycle events/cows a timing change moved
+    responseExtras: ['recalculated_events', 'recalculated_animals'],
     localExtras: (payload) => ({
       code: toCode(payload.name),
       is_active: payload.is_active ?? true,
@@ -159,6 +161,7 @@ export const useBreedTypesStore = defineStore('breedTypes', () => {
     fetchActive,
     create,
     update,
+    updateWithInfo,
     remove,
     activeTypes,
     getById,

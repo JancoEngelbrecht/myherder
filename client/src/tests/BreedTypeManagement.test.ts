@@ -16,9 +16,13 @@ vi.mock('../services/api', () => ({
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
+    put: vi.fn(),
     delete: vi.fn(),
   },
 }))
+
+const toastShow = vi.fn()
+vi.mock('../composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 
 vi.mock('../services/syncManager', () => {
   const { ref } = require('vue')
@@ -210,5 +214,53 @@ describe('BreedTypeManagement', () => {
     // First card (Holstein) should show correct timing values
     expect(timingSummaries[0].text()).toContain('280d gest')
     expect(timingSummaries[0].text()).toContain('21d heat')
+  })
+
+  it('timing change: shows how many cows got new dates; the count is not stored (phase 25)', async () => {
+    const api = (await import('../services/api')).default as unknown as MockedApi
+    const db = (await import('../db/indexedDB')).default as any
+    api.get.mockResolvedValue({ data: MOCK_BREED_TYPES })
+    api.put.mockResolvedValue({
+      data: {
+        ...MOCK_BREED_TYPES[0],
+        preg_check_days: 60,
+        recalculated_events: 5,
+        recalculated_animals: 3,
+      },
+    })
+    const wrapper = mount(BreedTypeManagement, {
+      global: { stubs, mocks: { $route: { path: '/admin/breed-types' } } },
+    })
+    await flushPromises()
+    await wrapper.findAll('.btn-secondary.btn-sm')[0].trigger('click')
+    expect(wrapper.text()).toContain('breedTypes.timingsHint')
+    await wrapper.find('#bt-preg').setValue(60)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(api.put).toHaveBeenCalledWith(
+      '/breed-types/bt1',
+      expect.objectContaining({ preg_check_days: 60 }),
+      WRITE_CONFIG
+    )
+    expect(toastShow).toHaveBeenCalledWith('breedTypes.recalculated', 'success')
+    const stored = db.breedTypes.put.mock.calls.at(-1)[0]
+    expect(stored.preg_check_days).toBe(60)
+    expect(stored.recalculated_events).toBeUndefined()
+  })
+
+  it('a name-only edit shows no dates message', async () => {
+    const api = (await import('../services/api')).default as unknown as MockedApi
+    api.get.mockResolvedValue({ data: MOCK_BREED_TYPES })
+    api.put.mockResolvedValue({ data: { ...MOCK_BREED_TYPES[0], name: 'Holstein X' } })
+    const wrapper = mount(BreedTypeManagement, {
+      global: { stubs, mocks: { $route: { path: '/admin/breed-types' } } },
+    })
+    await flushPromises()
+    await wrapper.findAll('.btn-secondary.btn-sm')[0].trigger('click')
+    await wrapper.find('#bt-name').setValue('Holstein X')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(toastShow).not.toHaveBeenCalled()
   })
 })
