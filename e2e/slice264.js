@@ -329,10 +329,15 @@ async function milkFirst({ browser, base, seed }) {
     await countMessages(context)
     const gate = await holdPulls(context)
     await loginWorker(phone, base, seed.milker, { waitForSync: false })
+    // Before the first download this worker has no cows to show yet: the screen just opens
     await page.goto(`${base}/milk`)
-    await page.locator('.milk-entry-card').first().waitFor({ timeout: 30_000 })
+    await page.waitForTimeout(2000)
     gate.release()
     await waitUntil(() => pulled(page, seed.farmId), 60_000)
+    check(
+      'milk first: the cows appear on the milk screen once the data is here',
+      await waitUntil(async () => (await page.locator('.milk-entry-card').count()) > 0, 30_000)
+    )
     await page.waitForTimeout(6000)
     check('milk first: no message on the milk screen', (await messages(page)).length === 0)
     await page.locator('.bottom-nav a[href="/"]').first().click()

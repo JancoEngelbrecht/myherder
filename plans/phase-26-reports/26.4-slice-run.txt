@@ -1,0 +1,78 @@
+
+> myherder@1.0.0 test:prod-e2e
+> node scripts/prod-e2e.js --slice 26.4 --dist client/dist --shots 26.4
+
+Building the server and the client ...
+Building the image, starting MariaDB ...
+Migrating and seeding the super admin (like the deploy) ...
+Seeding the farm (http://localhost:63950) ...
+Seeded: 145 animals, 100 in milk, 9000 milk records
+
+── slice 26.4
+
+── fresh
+PASS  fresh: app saved, farm data not yet: no message
+PASS  fresh: SyncPanel says not ready yet  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  fresh: the message shows when the data is saved
+PASS  fresh: exactly once  (1 messages)
+PASS  fresh: only when the app and the farm data were both on the device  ({"at":1797927046804,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  fresh: SyncPanel says ready  (Work without signal Ready)
+PASS  fresh: not again on the next screens or after a reload
+PASS  fresh: no message on the second visit
+PASS  fresh, no signal after "ready": Milk recording opens with its data
+PASS  fresh, no signal after "ready": Herd list opens with its data
+PASS  fresh, no signal after "ready": Dashboard opens with its data
+PASS  fresh, no signal after "ready": Health issues opens with its data
+PASS  fresh, no signal after "ready": Withdrawal list opens with its data
+PASS  fresh, no signal after "ready": Breeding hub opens with its data
+PASS  fresh, no signal after "ready": Breeding notifications opens with its data
+PASS  fresh, no signal after "ready": Animal detail opens with its data
+PASS  fresh, no signal after "ready": Treatments of one cow opens with its data
+PASS  fresh, no signal after "ready": Milk history opens with its data
+PASS  fresh: the milking saved without signal is sent
+PASS  fresh: it is in MariaDB once, with the right litres  ([{"litres":"12.50"}])
+PASS  fresh: no page errors, console errors, error answers or foreign requests
+
+── appLast
+PASS  app last: the farm data is saved first
+PASS  app last: one app file is held back
+PASS  app last: the app is not saved yet
+PASS  app last: no message
+PASS  app last: SyncPanel says not ready yet  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  app last: the message once the app is saved
+PASS  app last: with both on the device  ({"at":1797927188264,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  app last: no page errors, console errors, error answers or foreign requests
+
+── slow
+  slow: download not finished after 241 s
+PASS  slow: no message before the app and the data were both saved  ([])
+PASS  slow: SyncPanel says not ready yet while the download is unfinished  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  slow: the message once the data is really saved
+PASS  slow: exactly once  (1 messages)
+PASS  slow: with both on the device  ({"at":1797927439737,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  slow: no page errors, console errors, error answers or foreign requests
+
+── milkFirst
+PASS  milk first: the cows appear on the milk screen once the data is here
+PASS  milk first: no message on the milk screen
+PASS  milk first: the message after leaving it
+PASS  milk first: shown on the dashboard  (/)
+PASS  shared device: the second worker gets the message once
+PASS  shared device: the first worker does not get it again
+PASS  shared device: SyncPanel says ready  (Work without signal Ready)
+PASS  milk first: no page errors, console errors, error answers or foreign requests
+
+── farmSwitch
+PASS  switch: the first farm’s message
+PASS  switch: the second farm downloads its data at once
+PASS  switch: the second farm holds only its own animals  (F001,F002,F003,F004,F005)
+PASS  switch: the first farm has none of the second farm’s animals  (150 animals)
+PASS  switch: the second farm’s message, once
+PASS  switch: SyncPanel says ready for the second farm  (Work without signal Ready)
+PASS  switch: back on the first farm, no message again
+PASS  switch: no page errors, console errors, error answers or foreign requests
+
+Removing the stack ...
+
+Production-stack end-to-end test
+51/51 checks passed
