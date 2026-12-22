@@ -226,7 +226,7 @@ async function alerts(ctx) {
       await mustApi(base, `/api/breed-types/${breed.id}`, {
         method: 'PUT',
         token,
-        body: { preg_check_days: 12 },
+        body: { preg_check_days: 14 },
       })
     ).json
     check(
@@ -238,9 +238,9 @@ async function alerts(ctx) {
       events.H26.id,
     ])
     check(
-      'breed change: MariaDB has H26’s preg check 12 days after her service',
-      h26?.expected_preg_check === phoneDate(2),
-      `${h26?.expected_preg_check} (want ${phoneDate(2)})`
+      'breed change: MariaDB has H26’s preg check 14 days after her service',
+      h26?.expected_preg_check === phoneDate(4),
+      `${h26?.expected_preg_check} (want ${phoneDate(4)})`
     )
     await page.click('.sync-indicator')
     await page.click('.panel-actions .btn-primary')
@@ -248,8 +248,8 @@ async function alerts(ctx) {
     await page.locator('.sync-panel .btn-close').click()
     await openAlerts(page, base)
     check(
-      'breed change: after its sync the device lists H26’s preg check, due in 2 days',
-      await shown(async () => (await badgeOf(page, CHECKS, 'H26')) === '2d'),
+      'breed change: after its sync the device lists H26’s preg check, due in 4 days',
+      await shown(async () => (await badgeOf(page, CHECKS, 'H26')) === '4d'),
       await badgeOf(page, CHECKS, 'H26')
     )
     await screenshot(page, shotDir, 'after-breed-change')
