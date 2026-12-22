@@ -234,6 +234,8 @@ async function seed({ base, db }) {
   const withdrawal = (await mustApi(base, '/api/treatments/withdrawal', { token: admin })).json
   return {
     farmId,
+    // The super admin's 2FA is set up once: later steps reuse this token
+    superToken: sup,
     workerId: worker.json.id,
     admin: ADMIN,
     worker: WORKER,
@@ -252,4 +254,4 @@ async function seed({ base, db }) {
   }
 }
 
-module.exports = { seed }
+module.exports = { seed, superToken, login }

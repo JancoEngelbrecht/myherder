@@ -4,11 +4,13 @@ const { check, expected, results, SCENARIOS, session } = require('../scripts/wea
 const { collector, phoneOptions } = require('./browser')
 const { avoidBoundary } = require('./clock')
 const { slice263 } = require('./slice263')
+const { slice264 } = require('./slice264')
 
 const SLICES = {
   26.1: ['main', 'offline', 'reload', 'syncnow', 'late', 'flapping'],
   26.2: ['open', 'merge', 'restart'],
   26.3: slice263, // its own scenarios: more screens and a worker who may only record milk
+  26.4: slice264, // when the device says it is ready to work without signal
 }
 // Longest a scenario runs (flapping waits out the two-minute hold more than once)
 const RUN_MS = 10 * 60_000

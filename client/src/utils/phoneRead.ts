@@ -2,6 +2,7 @@
  * Small checks every phone-first read needs (see services/offlineRead.ts).
  */
 import db from '../db/indexedDB'
+import { farmDbName } from '../db/dbName'
 import { useAuthStore } from '../stores/auth'
 
 /**
@@ -14,6 +15,22 @@ export async function phoneFinishedPull(): Promise<boolean> {
     return !!(await db.syncMeta.get('lastPullTimestamp'))?.value
   } catch {
     return true
+  }
+}
+
+/**
+ * Whether this farm's first download is really on this device. The strict sibling of
+ * phoneFinishedPull(), for promising that work without signal is possible: when it can't
+ * tell, or another farm's database is still open, the answer is no.
+ */
+export async function farmIsOnDevice(farmId: string): Promise<boolean> {
+  const name = farmDbName(farmId)
+  try {
+    if (db.name !== name) return false
+    const last = (await db.syncMeta.get('lastPullTimestamp'))?.value
+    return !!last && db.name === name
+  } catch {
+    return false
   }
 }
 

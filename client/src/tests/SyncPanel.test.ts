@@ -278,3 +278,33 @@ describe('SyncPanel', () => {
     })
   })
 })
+
+describe('SyncPanel — ready to work without signal', () => {
+  it('says not ready until the app and the farm data are both on the device, then ready', async () => {
+    const { offlineReady } = await import('../composables/useOfflineReady')
+    const { useAuthStore } = await import('../stores/auth')
+    useAuthStore().user = { id: 'u1', farm_id: 'f1', role: 'worker', permissions: [] }
+    offlineReady.value = false
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    // The check found no service worker here (jsdom): not ready
+    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyNo')
+    offlineReady.value = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyYes')
+  })
+
+  it('has no such line for a super admin without a farm', async () => {
+    const { useAuthStore } = await import('../stores/auth')
+    useAuthStore().user = { id: 's1', farm_id: null, role: 'super_admin' }
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="offline-ready"]').exists()).toBe(false)
+  })
+})

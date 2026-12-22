@@ -59,7 +59,7 @@
   },
   "animals": {
     "offlineFiltersSkipped": "Vanlyn: die filters vir dae in melk, kalfdatum en melkopbrengs het 'n verbinding nodig.",
-    "herdIncomplete": "Hierdie foon het nog nie die hele kudde afgelaai nie, so sommige diere kan ontbreek. Koppel aan die internet om klaar te maak.",
+    "herdIncomplete": "Hierdie toestel het nog nie die hele kudde afgelaai nie, so sommige diere kan ontbreek. Koppel aan die internet om klaar te maak.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Soek op naam of tag...",
     "filterAll": "Almal",
@@ -527,7 +527,7 @@
     "bulkCostNoTotal": "Totale koste (R), verdeel oor {n}",
     "bulkTooMany": "Kies hoogstens {max} diere op 'n slag",
     "bulkSaved": "Behandeling gestoor vir {n} diere",
-    "bulkSavedOffline": "Op hierdie foon gestoor vir {n} diere. Dit sinkroniseer wanneer jy aanlyn is.",
+    "bulkSavedOffline": "Op hierdie toestel gestoor vir {n} diere. Dit sinkroniseer wanneer jy aanlyn is.",
     "bulkUndone": "Groep verwyder",
     "undo": "Ontdoen",
     "logTitle": "Teken Behandeling aan",
@@ -569,7 +569,7 @@
     "loading": "Laai...",
     "error": "Iets het verkeerd gegaan",
     "retry": "Probeer weer",
-    "notOnPhoneYet": "Dit is nog nie op hierdie foon nie. Koppel aan die internet om dit te laai.",
+    "notOnPhoneYet": "Dit is nog nie op hierdie toestel nie. Koppel aan die internet om dit te laai.",
     "back": "Terug",
     "save": "Stoor",
     "saving": "Stoor...",
@@ -615,8 +615,12 @@
     "offline": "Vanlyn",
     "offlinePending": "Vanlyn ({count} hangend)",
     "weakSignal": "Swak sein",
-    "weakPending": "Swak sein ({count} op hierdie foon)",
-    "weakSignalHint": "Wys data wat op hierdie foon gestoor is. Nuwe veranderinge word hier bewaar en gestuur wanneer die sein goed is. Sinkroniseer Nou probeer in elk geval.",
+    "weakPending": "Swak sein ({count} op hierdie toestel)",
+    "weakSignalHint": "Wys data wat op hierdie toestel gestoor is. Nuwe veranderinge word hier bewaar en gestuur wanneer die sein goed is. Sinkroniseer Nou probeer in elk geval.",
+    "offlineReadyToast": "Hierdie toestel is reg. Jy kan nou sonder sein werk.",
+    "offlineReadyLabel": "Werk sonder sein",
+    "offlineReadyYes": "Reg",
+    "offlineReadyNo": "Nog nie reg nie. Hou die toep oop terwyl jy sein het.",
     "pendingCount": "Hangend ({count})",
     "panelTitle": "Sinkronisasie Status",
     "lastSync": "Laaste sinkronisasie",
@@ -653,7 +657,7 @@
     "conflictsHint": "Iemand het hierdie rekords eers op 'n ander toestel verander, of die bediener het die verandering geweier. Die toep wys nou die gestoorde weergawe — kontroleer dit en voer jou verandering weer in indien nodig.",
     "conflictEditedElsewhere": "Eers op 'n ander toestel verander",
     "dismiss": "Maak toe",
-    "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Hulle word van hierdie foon verwyder. Dit kan nie ontdoen word nie.",
+    "clearFailedConfirm": "Gooi {count} verandering(e) weg wat nie gestoor kon word nie? Hulle word van hierdie toestel verwyder. Dit kan nie ontdoen word nie.",
     "yourEntry": "Jou inskrywing",
     "conflictDuplicate": "Reeds op 'n ander toestel aangeteken",
     "conflictDeleted": "Hierdie rekord is op 'n ander toestel uitgevee",
@@ -737,7 +741,7 @@
     "empty": "Geen probleemtipes gedefinieer nie"
   },
   "milkRecording": {
-    "offlineNotice": "Vanlyn: wys die rekords wat op hierdie foon gestoor is. Hulle sal sinkroniseer sodra jy weer aanlyn is.",
+    "offlineNotice": "Vanlyn: wys die rekords wat op hierdie toestel gestoor is. Hulle sal sinkroniseer sodra jy weer aanlyn is.",
     "title": "Melk Optekening",
     "morning": "Oggend",
     "late_morning": "Laatoggend",
@@ -800,7 +804,7 @@
     "filterRecordedBy": "Opgeteken deur",
     "filterAllRecorders": "Alle opnemers",
     "filterAllSessions": "Alle sessies",
-    "offlinePartial": "Sonder internet het hierdie foon net melkrekords vanaf {from}. Koppel om ouer rekords te sien."
+    "offlinePartial": "Sonder internet het hierdie toestel net melkrekords vanaf {from}. Koppel om ouer rekords te sien."
   },
   "breeding": {
     "title": "Teel & Reproduksie",
@@ -972,7 +976,7 @@
     "herdManagementDesc": "Voeg diere in groot maat by of verwyder verskeie tegelyk",
     "alerts": {
       "title": "Teelwaarskuwings",
-      "desc": "Boodskappe op die foon oor teelwerk wat gedoen moet word. Elke werker skakel dit self aan op sy Profiel.",
+      "desc": "Boodskappe op jou toestel oor teelwerk wat gedoen moet word. Elke werker skakel dit self aan op sy Profiel.",
       "master": "Stuur teelwaarskuwings",
       "masterDesc": "Skakel alle teelwaarskuwings vir hierdie plaas aan of af.",
       "types": {
@@ -1036,7 +1040,7 @@
     "notFound": "Rekord nie gevind nie",
     "server": "Bedienerfout — probeer asseblief weer",
     "generic": "Iets het verkeerd geloop",
-    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie foon gehou word. Koppel aan die internet om dit te sien of op te teken."
+    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie toestel gehou word. Koppel aan die internet om dit te sien of op te teken."
   },
   "featureFlags": {
     "sectionTitle": "Modules",
@@ -1184,24 +1188,24 @@
     "roleSuperAdmin": "Super Admin",
     "push": {
       "title": "Teelwaarskuwings op hierdie toestel",
-      "statusOn": "Aan: hierdie foon kry teelwaarskuwings.",
-      "statusOff": "Af: skakel aan om teelwaarskuwings op hierdie foon te kry.",
-      "statusUnavailable": "Hierdie foon kan nie waarskuwings kry nie.",
+      "statusOn": "Aan: hierdie toestel kry teelwaarskuwings.",
+      "statusOff": "Af: skakel aan om teelwaarskuwings op hierdie toestel te kry.",
+      "statusUnavailable": "Hierdie toestel kan nie waarskuwings kry nie.",
       "enable": "Skakel waarskuwings aan",
       "disable": "Skakel waarskuwings af",
       "test": "Stuur 'n toetswaarskuwing",
-      "enabled": "Waarskuwings is aan vir hierdie foon.",
+      "enabled": "Waarskuwings is aan vir hierdie toestel.",
       "alertWaiting": "'n Nuwe teelwaarskuwing wag. Maak eers klaar waarmee jy besig is, maak dit dan oop.",
       "alertOpen": "Maak oop",
-      "disabled": "Waarskuwings is af vir hierdie foon.",
-      "testSent": "Toetswaarskuwing gestuur. Dit behoort binne 'n minuut op hierdie foon te wys.",
+      "disabled": "Waarskuwings is af vir hierdie toestel.",
+      "testSent": "Toetswaarskuwing gestuur. Dit behoort binne 'n minuut op hierdie toestel te wys.",
       "testFailed": "Die toetswaarskuwing kon nie afgelewer word nie. Probeer weer, of skakel waarskuwings af en weer aan.",
       "needsConnection": "Koppel aan die internet om dit te verander.",
       "hintIos": "Op iPhone, voeg eers MyHerder by jou Tuisskerm (Deel, dan Voeg by Tuisskerm), maak dit daar oop, en kom terug hierheen. Vereis iOS 16.4 of nuwer.",
-      "hintNoPush": "Hierdie foon of blaaier kan nie waarskuwings kry nie (sommige fone sonder Google-dienste, of 'n ou blaaier). Alles wys steeds onder Teel, Kennisgewings.",
-      "hintBlocked": "Kennisgewings is geblokkeer vir MyHerder. Laat dit toe in die foon se instellings vir hierdie toep, en kom dan terug hierheen."
+      "hintNoPush": "Hierdie toestel of blaaier kan nie waarskuwings kry nie (sommige toestelle sonder Google-dienste, of 'n ou blaaier). Alles wys steeds onder Teel, Kennisgewings.",
+      "hintBlocked": "Kennisgewings is geblokkeer vir MyHerder. Laat dit toe in die toestel se instellings vir hierdie toep, en kom dan terug hierheen."
     },
-    "logoutConfirmPending": "Jy het {count} ongestuurde verandering(e). Dit bly op hierdie foon en word gestuur die volgende keer as jy hier aanmeld. Teken uit?"
+    "logoutConfirmPending": "Jy het {count} ongestuurde verandering(e). Dit bly op hierdie toestel en word gestuur die volgende keer as jy hier aanmeld. Teken uit?"
   },
   "twoFactor": {
     "title": "Twee-Faktor Verifikasie",
@@ -1743,6 +1747,33 @@
           "Gebruik die 'Weggegooi'-filter om slegs melk te sien wat as weggegooi gemerk is (bv. weens onttrekking).",
           "Die bladsynommering wys 20 rekords per bladsy — gebruik die bladsybeheerknoppies onderaan om te navigeer.",
           "Vir gedetailleerde analise van melkproduksietendense, besoek die Analise-afdeling."
+        ]
+      },
+      "working-without-signal": {
+        "title": "Werk sonder sein",
+        "what": "Die toep hou die plaas se data op hierdie toestel, sodat jy melk, behandelings en meer kan aanteken waar daar geen sein is nie. Alles wat jy stoor wag op die toestel en word vanself gestuur.",
+        "when": "Voor jy na die melkstal of die veld gaan, en wanneer die sein swak of weg is.",
+        "flow": {
+          "connect": "Maak die toep oop waar daar sein is",
+          "ready": "Is hierdie toestel reg?",
+          "readyYes": "Gaan werk sonder sein",
+          "readyNo": "Hou die toep oop met sein tot dit Reg sê",
+          "save": "Stoor soos gewoonlik: dit word op die toestel gehou",
+          "send": "Terug in sein: dit word vanself gestuur"
+        },
+        "steps": [
+          "Die eerste keer, meld aan waar daar sein is en hou die toep oop. Wanneer alles gestoor is, sien jy: \"Hierdie toestel is reg. Jy kan nou sonder sein werk.\"",
+          "Nie seker nie? Tik die kolletjie bo-aan die skerm. Die lyn \"Werk sonder sein\" sê Reg, of Nog nie reg nie.",
+          "Werk soos gewoonlik. Sonder sein, of met swak sein, wys die toep wat op die toestel gestoor is en hou elke stoor daar.",
+          "Die kolletjie wys hoe dit gaan: groen is alles gestuur, oranje is stoorsels wat nog wag, ’n oranje ring is swak sein, rooi is geen sein. ’n Getal daarop is hoeveel stoorsels nog wag.",
+          "Terug in sein word die stoorsels vanself gestuur. Om dadelik te stuur, tik die kolletjie en dan Sinkroniseer Nou."
+        ],
+        "next": "Wanneer alles gestuur is, word die kolletjie groen. Veranderinge wat ander maak, kom op hierdie toestel die volgende keer as dit sein het.",
+        "tips": [
+          "Moenie afmeld terwyl stoorsels nog wag nie: hulle word eers gestuur wanneer jy weer op hierdie toestel aanmeld.",
+          "Sommige dinge het sein nodig: opmerkings by gesondheidsprobleme, baie ou melkgeskiedenis, verslae en die meeste admin-skerms.",
+          "’n Ander werker gebruik dieselfde toestel? Hulle meld ook eers een keer met sein aan voor hulle daarsonder werk.",
+          "As ’n stoor nie gestuur kon word nie, wys die kolletjie dit. Tik die kolletjie om te sien wat gebeur het."
         ]
       },
       "adding-cow": {

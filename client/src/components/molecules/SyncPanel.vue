@@ -28,6 +28,14 @@
               <span class="info-value">{{ t('sync.neverSynced') }}</span>
             </div>
 
+            <!-- App and farm data both saved here? Not for a super admin without a farm -->
+            <div v-if="authStore.user?.farm_id" class="info-row" data-test="offline-ready">
+              <span class="info-label">{{ t('sync.offlineReadyLabel') }}</span>
+              <span class="info-value ready-value" :class="{ 'is-ready': offlineReady }">{{
+                offlineReady ? t('sync.offlineReadyYes') : t('sync.offlineReadyNo')
+              }}</span>
+            </div>
+
             <!-- Pending items -->
             <div v-if="syncStore.activePendingCount > 0" class="section">
               <h4 class="section-title">{{ t('sync.pendingItems') }}</h4>
@@ -152,7 +160,9 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '../../stores/auth'
 import { useSyncStore } from '../../stores/sync'
+import { checkOfflineReady, offlineReady } from '../../composables/useOfflineReady'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps({ show: { type: Boolean, default: false } })
@@ -160,6 +170,7 @@ defineEmits(['close'])
 
 const { t } = useI18n()
 const syncStore = useSyncStore()
+const authStore = useAuthStore()
 
 const pendingByType = ref<Record<string, number>>({})
 const showClearConfirm = ref(false)
@@ -170,6 +181,7 @@ watch(
   () => props.show,
   async (visible) => {
     if (visible) {
+      checkOfflineReady()
       pendingByType.value = await syncStore.getPendingByType()
     }
   },
@@ -378,6 +390,17 @@ async function handleClearFailed() {
 
 .info-value {
   font-weight: 500;
+}
+
+/* Not ready: a sentence, so it wraps beside its label */
+.ready-value {
+  max-width: 60%;
+  text-align: right;
+  color: var(--warning);
+}
+
+.ready-value.is-ready {
+  color: var(--success);
 }
 
 .section {

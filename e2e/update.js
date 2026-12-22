@@ -17,6 +17,7 @@ const stack = require('./stack')
 const { newPhone, loginWorker, collector } = require('./browser')
 const { phoneRows } = require('./slice263')
 const { phoneDate, phoneSession, avoidBoundary } = require('./clock')
+const { countMessages, messages } = require('./slice264')
 
 const entryOf = (html) => html.match(/assets\/index-[^"]+\.js/)[0]
 const running = (page) =>
@@ -29,6 +30,7 @@ async function ready(browser, base, login) {
   watch.bad = true // the network is cut on purpose
   const phone = await newPhone(browser, watch)
   phone.watch = watch
+  await countMessages(phone.context)
   watch.allowStatus = [403] // the earlier version asks a milker's phone what it may not see
   phone.pulls = []
   phone.context.on('request', (r) => {
@@ -136,7 +138,14 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
       'before: the treatment is on phone A',
       !!(await phoneRows(a.page, 'treatments', seed.twoMeds.id))
     )
-    check('before: without its second medicine', (await known(a)).join() !== both)
+    // Live versions from 26.3 on already keep every medicine, and migration 050 already ran
+    const oldKeepsBoth = (await known(a)).join() === both
+    if (oldKeepsBoth) console.log('  the earlier version already keeps every medicine')
+    else check('before: without its second medicine', true)
+    check(
+      'before: the earlier version never says the device is ready',
+      (await messages(a.page)).length === 0
+    )
 
     for (const [name, phone, list, cow] of [
       ['A', a, milkA, cowA],
@@ -175,8 +184,10 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
       (id) => String(rowsBefore[id].updated_at) !== String(rowsAfter[id]?.updated_at)
     )
     check(
-      'the migration touched only the treatment with two medicines',
-      changed.join() === seed.twoMeds.id,
+      oldKeepsBoth
+        ? 'no treatment row changed (no migration left to run)'
+        : 'the migration touched only the treatment with two medicines',
+      changed.join() === (oldKeepsBoth ? '' : seed.twoMeds.id),
       `${changed.length} rows`
     )
 
@@ -243,6 +254,25 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
         10_000
       )
     )
+
+    // A and M kept their tab through the update: the message came once, never with the banner
+    for (const [name, phone] of [
+      ['A', a],
+      ['M', m],
+    ]) {
+      await waitUntil(async () => (await messages(phone.page)).length > 0, 30_000, 1000)
+      const seen = await messages(phone.page)
+      check(
+        `${name}: says once after the update that the device is ready`,
+        seen.length === 1,
+        `${seen.length}`
+      )
+      check(
+        `${name}: never together with the Update banner`,
+        seen.every((x) => !x.banner && x.app && x.pulled),
+        JSON.stringify(seen)
+      )
+    }
 
     for (const [name, phone] of Object.entries(phones)) {
       check(`${name}: no clashes`, (await idb(phone.page, 'syncConflicts')) === 0)

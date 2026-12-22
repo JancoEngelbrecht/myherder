@@ -16,9 +16,11 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { useAppUpdate } from '../../composables/useAppUpdate'
+import { useOfflineReadyMessage } from '../../composables/useOfflineReady'
 
 const { t } = useI18n()
 const { needRefresh, onFormScreen, applyUpdate } = useAppUpdate()
+useOfflineReadyMessage(needRefresh)
 </script>
 
 <style scoped>

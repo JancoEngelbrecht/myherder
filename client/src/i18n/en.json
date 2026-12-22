@@ -59,7 +59,7 @@
   },
   "animals": {
     "offlineFiltersSkipped": "Offline: the days in milk, calving date and yield filters need a connection.",
-    "herdIncomplete": "This phone hasn't finished downloading the herd yet, so some animals may be missing. Connect to the internet to finish.",
+    "herdIncomplete": "This device hasn't finished downloading the herd yet, so some animals may be missing. Connect to the internet to finish.",
     "title": "{collectiveNoun}",
     "searchPlaceholder": "Search by name or tag...",
     "filterAll": "All",
@@ -527,7 +527,7 @@
     "bulkCostNoTotal": "Total cost (R), split across {n}",
     "bulkTooMany": "Choose at most {max} animals at a time",
     "bulkSaved": "Treatment saved for {n} animals",
-    "bulkSavedOffline": "Saved on this phone for {n} animals. It will sync when you are online.",
+    "bulkSavedOffline": "Saved on this device for {n} animals. It will sync when you are online.",
     "bulkUndone": "Batch removed",
     "undo": "Undo",
     "logTitle": "Log Treatment",
@@ -569,7 +569,7 @@
     "loading": "Loading...",
     "error": "Something went wrong",
     "retry": "Retry",
-    "notOnPhoneYet": "This is not on this phone yet. Connect to the internet to load it.",
+    "notOnPhoneYet": "This is not on this device yet. Connect to the internet to load it.",
     "back": "Back",
     "save": "Save",
     "saving": "Saving...",
@@ -615,8 +615,12 @@
     "offline": "Offline",
     "offlinePending": "Offline ({count} pending)",
     "weakSignal": "Weak signal",
-    "weakPending": "Weak signal ({count} on this phone)",
-    "weakSignalHint": "Showing data saved on this phone. New changes are kept here and sent when the signal is good. Sync Now tries anyway.",
+    "weakPending": "Weak signal ({count} on this device)",
+    "weakSignalHint": "Showing data saved on this device. New changes are kept here and sent when the signal is good. Sync Now tries anyway.",
+    "offlineReadyToast": "This device is ready. You can now work without signal.",
+    "offlineReadyLabel": "Work without signal",
+    "offlineReadyYes": "Ready",
+    "offlineReadyNo": "Not ready yet. Keep the app open while you have signal.",
     "pendingCount": "Pending ({count})",
     "panelTitle": "Sync Status",
     "lastSync": "Last sync",
@@ -653,7 +657,7 @@
     "conflictsHint": "Someone changed these records on another device first, or the server rejected the change. The app now shows the saved version — check it and enter your change again if needed.",
     "conflictEditedElsewhere": "Changed on another device first",
     "dismiss": "Dismiss",
-    "clearFailedConfirm": "Discard {count} change(s) that could not be saved? They will be removed from this phone. This cannot be undone.",
+    "clearFailedConfirm": "Discard {count} change(s) that could not be saved? They will be removed from this device. This cannot be undone.",
     "yourEntry": "Your entry",
     "conflictDuplicate": "Already recorded on another device",
     "conflictDeleted": "This record was deleted on another device",
@@ -737,7 +741,7 @@
     "empty": "No issue types defined"
   },
   "milkRecording": {
-    "offlineNotice": "Offline: showing the records saved on this phone. They will sync when you are back online.",
+    "offlineNotice": "Offline: showing the records saved on this device. They will sync when you are back online.",
     "title": "Milk Recording",
     "morning": "Morning",
     "late_morning": "Late morning",
@@ -800,7 +804,7 @@
     "filterRecordedBy": "Recorded by",
     "filterAllRecorders": "All recorders",
     "filterAllSessions": "All sessions",
-    "offlinePartial": "Offline, this phone only has milk records from {from}. Connect to see older records."
+    "offlinePartial": "Offline, this device only has milk records from {from}. Connect to see older records."
   },
   "breeding": {
     "title": "Breeding & Reproduction",
@@ -972,7 +976,7 @@
     "herdManagementDesc": "Add animals in bulk or remove multiple at once",
     "alerts": {
       "title": "Breeding alerts",
-      "desc": "Phone alerts for breeding work that is due. Each person turns them on for their own phone on their Profile page.",
+      "desc": "Alerts for breeding work that is due. Each person turns them on for their own device on their Profile page.",
       "master": "Send breeding alerts",
       "masterDesc": "Switch all breeding alerts for this farm on or off.",
       "types": {
@@ -1036,7 +1040,7 @@
     "notFound": "Record not found",
     "server": "Server error — please try again",
     "generic": "Something went wrong",
-    "milkOfflineTooOld": "This date is older than the history kept on this phone. Connect to the internet to view or record it."
+    "milkOfflineTooOld": "This date is older than the history kept on this device. Connect to the internet to view or record it."
   },
   "featureFlags": {
     "sectionTitle": "Modules",
@@ -1184,24 +1188,24 @@
     "roleSuperAdmin": "Super Admin",
     "push": {
       "title": "Breeding alerts on this device",
-      "statusOn": "On: this phone gets breeding alerts.",
-      "statusOff": "Off: turn on to get breeding alerts on this phone.",
-      "statusUnavailable": "This phone cannot get alerts.",
+      "statusOn": "On: this device gets breeding alerts.",
+      "statusOff": "Off: turn on to get breeding alerts on this device.",
+      "statusUnavailable": "This device cannot get alerts.",
       "enable": "Turn on alerts",
       "disable": "Turn off alerts",
       "test": "Send a test alert",
-      "enabled": "Alerts are on for this phone.",
-      "disabled": "Alerts are off for this phone.",
+      "enabled": "Alerts are on for this device.",
+      "disabled": "Alerts are off for this device.",
       "alertWaiting": "A new breeding alert is waiting. Finish what you are doing, then open it.",
       "alertOpen": "Open",
-      "testSent": "Test alert sent. It should show on this phone within a minute.",
+      "testSent": "Test alert sent. It should show on this device within a minute.",
       "testFailed": "The test alert could not be delivered. Try again, or turn alerts off and on.",
       "needsConnection": "Connect to the internet to change this.",
       "hintIos": "On iPhone, first add MyHerder to your Home Screen (Share, then Add to Home Screen), open it from there, and come back here. Needs iOS 16.4 or newer.",
-      "hintNoPush": "This phone or browser cannot receive alerts (some phones without Google services, or an old browser). Everything still shows under Breeding, Notifications.",
-      "hintBlocked": "Notifications are blocked for MyHerder. Allow them in the phone's settings for this app, then come back here."
+      "hintNoPush": "This device or browser cannot receive alerts (some devices without Google services, or an old browser). Everything still shows under Breeding, Notifications.",
+      "hintBlocked": "Notifications are blocked for MyHerder. Allow them in the device's settings for this app, then come back here."
     },
-    "logoutConfirmPending": "You have {count} unsent change(s). They stay on this phone and are sent the next time you log in here. Log out?"
+    "logoutConfirmPending": "You have {count} unsent change(s). They stay on this device and are sent the next time you log in here. Log out?"
   },
   "twoFactor": {
     "title": "Two-Factor Authentication",
@@ -1420,6 +1424,33 @@
           "Use the 'Discarded' filter to see only milk that was marked as discarded (e.g. due to withdrawal).",
           "The pagination shows 20 records per page — use the page controls at the bottom to navigate.",
           "For detailed analytics on milk production trends, visit the Analytics section."
+        ]
+      },
+      "working-without-signal": {
+        "title": "Working without signal",
+        "what": "The app keeps the farm’s data on this device, so you can record milk, treatments and more where there is no signal. Everything you save waits on the device and is sent by itself.",
+        "when": "Before you go to the milking shed or the field, and whenever the signal is weak or gone.",
+        "flow": {
+          "connect": "Open the app where there is signal",
+          "ready": "Is this device ready?",
+          "readyYes": "Go and work without signal",
+          "readyNo": "Keep the app open with signal until it says Ready",
+          "save": "Save as usual: it is kept on the device",
+          "send": "Back in signal: it is sent by itself"
+        },
+        "steps": [
+          "The first time, log in where there is signal and keep the app open. When everything is saved you see: \"This device is ready. You can now work without signal.\"",
+          "Not sure? Tap the dot at the top of the screen. The line \"Work without signal\" says Ready, or Not ready yet.",
+          "Work as usual. Without signal, or with a weak signal, the app shows what is saved on the device and keeps every save there.",
+          "The dot shows the state: green is all sent, orange is saves still waiting, an orange ring is weak signal, red is no signal. A number on it is how many saves still wait.",
+          "Back in signal, the saves are sent by themselves. To send at once, tap the dot and then Sync Now."
+        ],
+        "next": "Once everything is sent the dot turns green. Changes made by others reach this device the next time it has signal.",
+        "tips": [
+          "Do not log out while saves are still waiting: they are only sent when you log in again on this device.",
+          "Some things need signal: comments on health issues, very old milk history, reports and most admin screens.",
+          "Another worker uses the same device? They also log in once with signal before they work without it.",
+          "If a save could not be sent, the dot shows it. Tap the dot to see what happened."
         ]
       },
       "logging-health-issue": {

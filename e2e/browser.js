@@ -110,8 +110,9 @@ async function newPhone(browser, watch) {
   return { context, page, link }
 }
 
-async function afterLogin(page, base) {
+async function afterLogin(page, base, { waitForSync = true } = {}) {
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 20_000 })
+  if (!waitForSync) return
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30_000 })
   const synced = await waitUntil(
     async () => !!(await idb(page, 'syncMeta', 'lastPullTimestamp')),
@@ -120,23 +121,23 @@ async function afterLogin(page, base) {
   if (!synced) throw new Error(`First sync of ${base} did not finish`)
 }
 
-async function loginAdmin({ page }, base, { username, password, farm }) {
+async function loginAdmin({ page }, base, { username, password, farm }, opts) {
   await page.goto(`${base}/login`)
   await page.fill('.farm-code-input', farm)
   await page.fill('.login-form input[autocomplete="username"]', username)
   await page.fill('.login-form input[type="password"]', password)
   await page.click('.login-form button[type="submit"]')
-  await afterLogin(page, base)
+  await afterLogin(page, base, opts)
 }
 
-async function loginWorker({ page }, base, { username, pin, farm }) {
+async function loginWorker({ page }, base, { username, pin, farm }, opts) {
   await page.goto(`${base}/login`)
   await page.fill('.farm-code-input', farm)
   await page.locator('.login-tab').nth(1).click()
   await page.fill('.login-form input[autocomplete="username"]', username)
   for (const digit of pin) await page.click(`.pin-key:text-is("${digit}")`)
   await page.click('.login-form button[type="submit"]')
-  await afterLogin(page, base)
+  await afterLogin(page, base, opts)
 }
 
 const screenshot = (page, dir, name) => page.screenshot({ path: path.join(dir, `${name}.png`) })

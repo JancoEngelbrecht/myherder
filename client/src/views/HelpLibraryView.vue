@@ -40,6 +40,7 @@ const categories: { key: string; adminOnly?: boolean; topics: HelpTopic[] }[] = 
     topics: [
       { slug: 'recording-milk', icon: 'milk' },
       { slug: 'milk-history', icon: 'bar-chart-2' },
+      { slug: 'working-without-signal', icon: 'wifi-off' },
     ],
   },
   {

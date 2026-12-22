@@ -43,6 +43,35 @@ export const helpTopics = {
     ],
   },
 
+  'working-without-signal': {
+    getSteps: (t, s) => [
+      { label: t(`help.topics.${s}.flow.connect`), type: 'action', icon: '📶' },
+      {
+        label: t(`help.topics.${s}.flow.ready`),
+        type: 'decision',
+        icon: '❓',
+        branches: [
+          {
+            label: t('common.yes'),
+            nodeLabel: t(`help.topics.${s}.flow.readyYes`),
+            type: 'yes',
+            icon: '✅',
+            nodeType: 'action',
+          },
+          {
+            label: t('common.no'),
+            nodeLabel: t(`help.topics.${s}.flow.readyNo`),
+            type: 'no',
+            icon: '⏳',
+            nodeType: 'system',
+          },
+        ],
+      },
+      { label: t(`help.topics.${s}.flow.save`), type: 'action', icon: '💾' },
+      { label: t(`help.topics.${s}.flow.send`), type: 'system', icon: '🔄' },
+    ],
+  },
+
   // ── Health & Treatment ───────────────────────────────────
   'logging-health-issue': {
     getSteps: (t, s) => [
