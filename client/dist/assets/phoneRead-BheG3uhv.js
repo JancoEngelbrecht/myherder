@@ -1,1 +1,0 @@
-import{a as e,B as s}from"./index-DRE3wgjc.js";async function o(){var r;try{return!!((r=await s.syncMeta.get("lastPullTimestamp"))!=null&&r.value)}catch{return!0}}function a(r){const t=e();return!t.user||t.hasPermission(r)}class u extends Error{constructor(){super("This record is not on this phone yet"),this.name="NotOnPhoneError"}}export{u as N,a as m,o as p};

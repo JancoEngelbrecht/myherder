@@ -1,0 +1,164 @@
+
+> myherder@1.0.0 test:weak-signal
+> node scripts/weak-signal-check.cjs
+
+
+── main
+PASS  main: milk screen lists enough cows (online)  (61 cows)
+PASS  main: first save after the signal drops is kept on the phone within the write limit  (8049 ms after the 1500 ms debounce; was 15000 ms)
+PASS  main: header shows weak signal  (sync-indicator weak)
+PASS  main: next save shows saved-on-phone in < 1 s  (353 ms after the 1500 ms debounce)
+PASS  main: both saves wait in the queue  (badge 2)
+PASS  main: queue reaches the server within 2.5 min of the signal coming back  (118 s)
+
+── offline
+PASS  offline: save kept on the phone in < 1 s  (376 ms)
+PASS  offline: header shows offline
+PASS  offline: app reopens from the phone
+PASS  offline: saved litres still shown after the reload  (21)
+PASS  offline: network back → queue sent at once (no hold)  (512 ms)
+PASS  offline: the litres stay on screen when the network is back  (21)
+
+── reload
+PASS  reload: weak before the reload
+PASS  reload: milk cows show in < 1 s after the reload  (83 ms)
+PASS  reload: still weak after the reload
+PASS  reload: next save kept on the phone in < 1 s  (344 ms)
+PASS  reload: queue drains once the signal is back
+
+── syncnow
+PASS  syncnow: panel explains the weak signal  (Showing data saved on this device. New changes are kept here and sent when the signal is good. Sync Now tries anyway.)
+PASS  syncnow: a tap sends at once (no hold)  (908 ms)
+PASS  syncnow: header back to synced
+PASS  syncnow: weak hint gone
+
+── late
+PASS  late: queue drains
+PASS  late: the phone still shows the correction  (14)
+PASS  late: no clash reported  (0 conflicts)
+
+── flapping
+PASS  flapping: two good probes end the hold  (sync-indicator syncing)
+PASS  flapping: the sync that hangs makes it weak again  (sync-indicator weak)
+PASS  flapping: nothing lost while it flaps  (2 queued)
+PASS  flapping: queue drains once the signal is really back
+PASS  flapping: no clash reported  (0 conflicts)
+
+── open
+PASS  open: the milking is on the server first
+PASS  open: milk cows and today's litres show in < 1 s  (97 ms)
+PASS  open: not because the app already knew
+PASS  open: the cow on withdrawal shows her warning at once  (1)
+PASS  open: another session shows in < 1 s while a save hangs  (22 ms)
+PASS  open: back again, the hanging save is still shown  (35 ms)
+PASS  open: cows and litres stay when the requests fail
+PASS  open: says it works from the phone  (2 ms)
+PASS  open: herd list shows in < 1 s  (83 ms)
+PASS  open: herd search answers in < 1 s  (332 ms)
+PASS  open: queue drains once the signal is back
+
+── merge
+PASS  merge: the phone's litres show in < 1 s on a slow link  (95 ms)
+PASS  merge: the server has not answered yet
+PASS  merge: the second phone's milking appears when the server answers  (5131 ms)
+PASS  merge: the value typed before the answer is kept  (72)
+PASS  merge: and still shown once saved  (72)
+PASS  merge: good signal: the second phone's milking shows  (106 ms)
+PASS  merge: queue empty
+PASS  merge: no clash reported  (0 conflicts)
+
+── restart
+PASS  restart: the save is kept on the phone in < 1 s  (366 ms)
+PASS  restart: it waits in the queue  (1 queued)
+PASS  restart: sent by itself once the server is back
+PASS  restart: the litres stay on screen  (81)
+PASS  server: C001 has exactly one new milking, 11.5 L  (11.5 L)
+PASS  server: C003 has exactly one new milking, 12.5 L  (12.5 L)
+PASS  server: C004 has exactly one new milking, 21 L  (21 L)
+PASS  server: C006 has exactly one new milking, 32 L  (32 L)
+PASS  server: C005 has exactly one new milking, 31 L  (31 L)
+PASS  server: C007 has exactly one new milking, 41 L  (41 L)
+PASS  server: C010 has exactly one new milking, 14 L  (14 L)
+PASS  server: C008 has exactly one new milking, 51 L  (51 L)
+PASS  server: C009 has exactly one new milking, 52 L  (52 L)
+PASS  server: C011 has exactly one new milking, 61 L  (61 L)
+PASS  server: C013 has exactly one new milking, 62 L  (62 L)
+PASS  server: C014 has exactly one new milking, 72 L  (72 L)
+PASS  server: C015 has exactly one new milking, 73 L  (73 L)
+PASS  server: C016 has exactly one new milking, 74 L  (74 L)
+PASS  server: C018 has exactly one new milking, 81 L  (81 L)
+PASS  server: no other milkings were added  (15 added)
+
+Weak-signal check
+┌─────────┬───────────────────────────────────────────────────────────────────────────────────────┬────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ (index) │ check                                                                                 │ result │ detail                                                                                                                  │
+├─────────┼───────────────────────────────────────────────────────────────────────────────────────┼────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ 0       │ 'main: milk screen lists enough cows (online)'                                        │ 'PASS' │ '61 cows'                                                                                                               │
+│ 1       │ 'main: first save after the signal drops is kept on the phone within the write limit' │ 'PASS' │ '8049 ms after the 1500 ms debounce; was 15000 ms'                                                                      │
+│ 2       │ 'main: header shows weak signal'                                                      │ 'PASS' │ 'sync-indicator weak'                                                                                                   │
+│ 3       │ 'main: next save shows saved-on-phone in < 1 s'                                       │ 'PASS' │ '353 ms after the 1500 ms debounce'                                                                                     │
+│ 4       │ 'main: both saves wait in the queue'                                                  │ 'PASS' │ 'badge 2'                                                                                                               │
+│ 5       │ 'main: queue reaches the server within 2.5 min of the signal coming back'             │ 'PASS' │ '118 s'                                                                                                                 │
+│ 6       │ 'offline: save kept on the phone in < 1 s'                                            │ 'PASS' │ '376 ms'                                                                                                                │
+│ 7       │ 'offline: header shows offline'                                                       │ 'PASS' │ ''                                                                                                                      │
+│ 8       │ 'offline: app reopens from the phone'                                                 │ 'PASS' │ ''                                                                                                                      │
+│ 9       │ 'offline: saved litres still shown after the reload'                                  │ 'PASS' │ '21'                                                                                                                    │
+│ 10      │ 'offline: network back → queue sent at once (no hold)'                                │ 'PASS' │ '512 ms'                                                                                                                │
+│ 11      │ 'offline: the litres stay on screen when the network is back'                         │ 'PASS' │ '21'                                                                                                                    │
+│ 12      │ 'reload: weak before the reload'                                                      │ 'PASS' │ ''                                                                                                                      │
+│ 13      │ 'reload: milk cows show in < 1 s after the reload'                                    │ 'PASS' │ '83 ms'                                                                                                                 │
+│ 14      │ 'reload: still weak after the reload'                                                 │ 'PASS' │ ''                                                                                                                      │
+│ 15      │ 'reload: next save kept on the phone in < 1 s'                                        │ 'PASS' │ '344 ms'                                                                                                                │
+│ 16      │ 'reload: queue drains once the signal is back'                                        │ 'PASS' │ ''                                                                                                                      │
+│ 17      │ 'syncnow: panel explains the weak signal'                                             │ 'PASS' │ 'Showing data saved on this device. New changes are kept here and sent when the signal is good. Sync Now tries anyway.' │
+│ 18      │ 'syncnow: a tap sends at once (no hold)'                                              │ 'PASS' │ '908 ms'                                                                                                                │
+│ 19      │ 'syncnow: header back to synced'                                                      │ 'PASS' │ ''                                                                                                                      │
+│ 20      │ 'syncnow: weak hint gone'                                                             │ 'PASS' │ ''                                                                                                                      │
+│ 21      │ 'late: queue drains'                                                                  │ 'PASS' │ ''                                                                                                                      │
+│ 22      │ 'late: the phone still shows the correction'                                          │ 'PASS' │ '14'                                                                                                                    │
+│ 23      │ 'late: no clash reported'                                                             │ 'PASS' │ '0 conflicts'                                                                                                           │
+│ 24      │ 'flapping: two good probes end the hold'                                              │ 'PASS' │ 'sync-indicator syncing'                                                                                                │
+│ 25      │ 'flapping: the sync that hangs makes it weak again'                                   │ 'PASS' │ 'sync-indicator weak'                                                                                                   │
+│ 26      │ 'flapping: nothing lost while it flaps'                                               │ 'PASS' │ '2 queued'                                                                                                              │
+│ 27      │ 'flapping: queue drains once the signal is really back'                               │ 'PASS' │ ''                                                                                                                      │
+│ 28      │ 'flapping: no clash reported'                                                         │ 'PASS' │ '0 conflicts'                                                                                                           │
+│ 29      │ 'open: the milking is on the server first'                                            │ 'PASS' │ ''                                                                                                                      │
+│ 30      │ "open: milk cows and today's litres show in < 1 s"                                    │ 'PASS' │ '97 ms'                                                                                                                 │
+│ 31      │ 'open: not because the app already knew'                                              │ 'PASS' │ ''                                                                                                                      │
+│ 32      │ 'open: the cow on withdrawal shows her warning at once'                               │ 'PASS' │ '1'                                                                                                                     │
+│ 33      │ 'open: another session shows in < 1 s while a save hangs'                             │ 'PASS' │ '22 ms'                                                                                                                 │
+│ 34      │ 'open: back again, the hanging save is still shown'                                   │ 'PASS' │ '35 ms'                                                                                                                 │
+│ 35      │ 'open: cows and litres stay when the requests fail'                                   │ 'PASS' │ ''                                                                                                                      │
+│ 36      │ 'open: says it works from the phone'                                                  │ 'PASS' │ '2 ms'                                                                                                                  │
+│ 37      │ 'open: herd list shows in < 1 s'                                                      │ 'PASS' │ '83 ms'                                                                                                                 │
+│ 38      │ 'open: herd search answers in < 1 s'                                                  │ 'PASS' │ '332 ms'                                                                                                                │
+│ 39      │ 'open: queue drains once the signal is back'                                          │ 'PASS' │ ''                                                                                                                      │
+│ 40      │ "merge: the phone's litres show in < 1 s on a slow link"                              │ 'PASS' │ '95 ms'                                                                                                                 │
+│ 41      │ 'merge: the server has not answered yet'                                              │ 'PASS' │ ''                                                                                                                      │
+│ 42      │ "merge: the second phone's milking appears when the server answers"                   │ 'PASS' │ '5131 ms'                                                                                                               │
+│ 43      │ 'merge: the value typed before the answer is kept'                                    │ 'PASS' │ '72'                                                                                                                    │
+│ 44      │ 'merge: and still shown once saved'                                                   │ 'PASS' │ '72'                                                                                                                    │
+│ 45      │ "merge: good signal: the second phone's milking shows"                                │ 'PASS' │ '106 ms'                                                                                                                │
+│ 46      │ 'merge: queue empty'                                                                  │ 'PASS' │ ''                                                                                                                      │
+│ 47      │ 'merge: no clash reported'                                                            │ 'PASS' │ '0 conflicts'                                                                                                           │
+│ 48      │ 'restart: the save is kept on the phone in < 1 s'                                     │ 'PASS' │ '366 ms'                                                                                                                │
+│ 49      │ 'restart: it waits in the queue'                                                      │ 'PASS' │ '1 queued'                                                                                                              │
+│ 50      │ 'restart: sent by itself once the server is back'                                     │ 'PASS' │ ''                                                                                                                      │
+│ 51      │ 'restart: the litres stay on screen'                                                  │ 'PASS' │ '81'                                                                                                                    │
+│ 52      │ 'server: C001 has exactly one new milking, 11.5 L'                                    │ 'PASS' │ '11.5 L'                                                                                                                │
+│ 53      │ 'server: C003 has exactly one new milking, 12.5 L'                                    │ 'PASS' │ '12.5 L'                                                                                                                │
+│ 54      │ 'server: C004 has exactly one new milking, 21 L'                                      │ 'PASS' │ '21 L'                                                                                                                  │
+│ 55      │ 'server: C006 has exactly one new milking, 32 L'                                      │ 'PASS' │ '32 L'                                                                                                                  │
+│ 56      │ 'server: C005 has exactly one new milking, 31 L'                                      │ 'PASS' │ '31 L'                                                                                                                  │
+│ 57      │ 'server: C007 has exactly one new milking, 41 L'                                      │ 'PASS' │ '41 L'                                                                                                                  │
+│ 58      │ 'server: C010 has exactly one new milking, 14 L'                                      │ 'PASS' │ '14 L'                                                                                                                  │
+│ 59      │ 'server: C008 has exactly one new milking, 51 L'                                      │ 'PASS' │ '51 L'                                                                                                                  │
+│ 60      │ 'server: C009 has exactly one new milking, 52 L'                                      │ 'PASS' │ '52 L'                                                                                                                  │
+│ 61      │ 'server: C011 has exactly one new milking, 61 L'                                      │ 'PASS' │ '61 L'                                                                                                                  │
+│ 62      │ 'server: C013 has exactly one new milking, 62 L'                                      │ 'PASS' │ '62 L'                                                                                                                  │
+│ 63      │ 'server: C014 has exactly one new milking, 72 L'                                      │ 'PASS' │ '72 L'                                                                                                                  │
+│ 64      │ 'server: C015 has exactly one new milking, 73 L'                                      │ 'PASS' │ '73 L'                                                                                                                  │
+│ 65      │ 'server: C016 has exactly one new milking, 74 L'                                      │ 'PASS' │ '74 L'                                                                                                                  │
+│ 66      │ 'server: C018 has exactly one new milking, 81 L'                                      │ 'PASS' │ '81 L'                                                                                                                  │
+│ 67      │ 'server: no other milkings were added'                                                │ 'PASS' │ '15 added'                                                                                                              │
+└─────────┴───────────────────────────────────────────────────────────────────────────────────────┴────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

@@ -1,0 +1,56 @@
+
+> myherder@1.0.0 test:prod-e2e
+> node scripts/prod-e2e.js --update-from origin/main --dist client/dist
+
+Building the server and the client ...
+Building the image, starting MariaDB ...
+Migrating and seeding the super admin (like the deploy) ...
+Seeding the farm (http://localhost:63958) ...
+Seeded: 145 animals, 100 in milk, 9000 milk records
+PASS  before: the treatment is on phone A
+  the earlier version already keeps every medicine
+PASS  before: the earlier version never says the device is ready
+PASS  A: starts on the earlier version
+PASS  A: 6 changes unsent on the phone  (6)
+PASS  B: starts on the earlier version
+PASS  B: 6 changes unsent on the phone  (6)
+PASS  M: starts on the earlier version
+PASS  M: 5 changes unsent on the phone  (5)
+Deploying this version ...
+PASS  the new version is served  (assets/index-BpUNsb0B.js)
+PASS  no treatment row changed (no migration left to run)  (0 rows)
+PASS  A: the earlier app sends everything to the new server
+PASS  A: while still on the earlier version
+PASS  A: every milking is in MariaDB once  (5/5)
+PASS  A: the treatment is in MariaDB once, with both medicines  ([{"id":"08af01da-223b-4d73-be72-b0922c045ae9","meds":2}])
+PASS  A: then takes the new version
+PASS  B: takes the new version before it could send
+PASS  B: all its unsent changes survived the update  (6/6)
+PASS  B: and closing and opening the app  (6/6)
+PASS  B: everything is sent when the signal returns
+PASS  B: every milking is in MariaDB once  (5/5)
+PASS  B: the treatment is in MariaDB once, with both medicines  ([{"id":"8b919fa0-f6db-4e32-8d2b-33de012a7ff1","meds":2}])
+PASS  A: the treatment that was already there has both medicines now
+PASS  A: without a full download  (1 pulls)
+PASS  B: the treatment that was already there has both medicines now
+PASS  B: without a full download  (1 pulls)
+PASS  M: everything is sent
+PASS  M: every milking is in MariaDB once  (5/5)
+PASS  M: takes the new version
+PASS  M: the withdrawal list arrives soon after the app opened, on any screen
+PASS  M: the cow on withdrawal shows the warning, also without signal
+PASS  A: says once after the update that the device is ready  (1)
+PASS  A: never together with the Update banner  ([{"at":1797929424613,"path":"/","banner":false,"app":true,"pulled":true}])
+PASS  M: says once after the update that the device is ready  (1)
+PASS  M: never together with the Update banner  ([{"at":1797929556691,"path":"/","banner":false,"app":true,"pulled":true}])
+PASS  A: no clashes
+PASS  A: no page errors, error answers or foreign requests
+PASS  B: no clashes
+PASS  B: no page errors, error answers or foreign requests
+PASS  M: no clashes
+PASS  M: no page errors, error answers or foreign requests
+
+Removing the stack ...
+
+Production-stack end-to-end test
+40/40 checks passed

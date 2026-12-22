@@ -1136,7 +1136,7 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 26: Weak Signal: Show Saved Data First, Don't Wait on a Bad Connection — PLANNED
+### Phase 26: Weak Signal: Show Saved Data First, Don't Wait on a Bad Connection — BUILT (26.0-26.3 deployed; 26.4 + 26.5 deploy pending)
 
 **Goal:** Found at the Angora dairy (2026-12-17): on a weak, dropping signal the installed app stayed blank (Google Fonts `@import` blocked the first paint) and every screen and save waited up to 15 s for the server before using the phone's own data. Ship the fonts with the app (26.0, built), tell a weak signal from offline, show saved data first and refresh after, queue saves at once on a weak signal, and tell the farmer when the app is ready offline.
 

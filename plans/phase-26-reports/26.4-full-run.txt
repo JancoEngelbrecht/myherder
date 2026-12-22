@@ -1,0 +1,446 @@
+
+> myherder@1.0.0 test:prod-e2e
+> node scripts/prod-e2e.js --dist client/dist --shots 26.4
+
+Building the server and the client ...
+Building the image, starting MariaDB ...
+Migrating and seeding the super admin (like the deploy) ...
+Seeding the farm (http://localhost:64216) ...
+Seeded: 145 animals, 100 in milk, 9000 milk records
+
+── smoke
+PASS  smoke: admin password login lands on the app  (http://localhost:64216/)
+PASS  smoke: Milk recording shows its seeded data
+PASS  smoke: Herd list shows its seeded data
+PASS  smoke: Dashboard shows its seeded data
+PASS  smoke: Health issues shows its seeded data
+PASS  smoke: Withdrawal list shows its seeded data
+PASS  smoke: Breeding hub shows its seeded data
+PASS  smoke: Breeding notifications shows its seeded data
+PASS  smoke: Animal detail shows its seeded data
+PASS  smoke: Treatments of one cow shows its seeded data
+PASS  smoke: Milk history shows its seeded data
+PASS  smoke: Analytics shows its seeded data
+PASS  smoke: Settings shows its seeded data
+PASS  smoke: Profile shows its seeded data
+PASS  smoke (admin): no page errors, console errors, CSP violations or foreign requests
+PASS  smoke: worker PIN login lands on the app  (http://localhost:64216/)
+PASS  smoke: the dashboard greets the worker
+PASS  smoke: no analytics for the worker
+PASS  smoke: the worker sees every cow in milk
+PASS  smoke: the milking is sent
+PASS  smoke: MariaDB holds exactly one such milking  (1 rows)
+PASS  smoke: with the right litres, session and recorder  ({"litres":"13.50","session":"late_morning","recording_date":"2026-12-22","recorded_by":"6395a72b-e5f2-4346-a4cd-a397692f7914"})
+PASS  smoke (worker): no page errors, console errors, CSP violations or foreign requests
+
+── data truth
+PASS  data truth: saves really went through the queue  (longest queue 10)
+PASS  data truth: the signal flapped while the cows were recorded  (5 switches, seed 807209)
+PASS  data truth: after flapping, the queue empties when the network is back
+PASS  data truth: no clash reported  (0 conflicts)
+PASS  data truth: exactly 10 new milkings on the server  (10 rows)
+PASS  data truth: C021 once, 20.5 L, 2026-12-22, late_morning  ([{"id":"b5bcf83e-7481-4bda-9038-cf3cb2398ba1","tag_number":"C021","litres":"20.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C022 once, 21.5 L, 2026-12-22, late_morning  ([{"id":"7e5a694a-d017-48da-a032-6e9ef271cf0d","tag_number":"C022","litres":"21.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C023 once, 22.5 L, 2026-12-22, late_morning  ([{"id":"2af696cf-7f86-43bb-8b87-c37c5a6cd471","tag_number":"C023","litres":"22.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C024 once, 23.5 L, 2026-12-22, late_morning  ([{"id":"dd2c505b-6cbf-404c-9066-ee35eebc63df","tag_number":"C024","litres":"23.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C025 once, 24.5 L, 2026-12-22, late_morning  ([{"id":"338f5381-e2ee-4568-bfaf-7b7a0c82fd6d","tag_number":"C025","litres":"24.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C026 once, 25.5 L, 2026-12-22, late_morning  ([{"id":"d1518247-0342-437a-82c3-6afa1ba61769","tag_number":"C026","litres":"25.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C027 once, 26.5 L, 2026-12-22, late_morning  ([{"id":"51b47c81-9da7-4a12-b76f-2b027ac5d6c8","tag_number":"C027","litres":"26.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C028 once, 27.5 L, 2026-12-22, late_morning  ([{"id":"5b7bb75c-36ad-4b14-8843-b133e0197631","tag_number":"C028","litres":"27.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C029 once, 28.5 L, 2026-12-22, late_morning  ([{"id":"6a83fb36-6428-420e-94cd-19626f3e3ce2","tag_number":"C029","litres":"28.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth: C030 once, 29.5 L, 2026-12-22, late_morning  ([{"id":"ada8de1a-e1a9-4627-b8d8-4372013a86f7","tag_number":"C030","litres":"29.50","session":"late_morning","recording_date":"2026-12-22"}])
+PASS  data truth (flapping): no page errors, CSP violations or foreign requests
+PASS  data truth: both offline milkings are sent when the network is back
+PASS  data truth: the queue is empty
+PASS  data truth: no clash reported (sessions)  (0 conflicts)
+PASS  data truth: the same cow has two milkings  (2 rows)
+PASS  data truth: the morning milking is 5 L on 2026-12-22  ([{"id":"0214b23d-0eef-4095-bce0-401bb2c8995e","tag_number":"C041","litres":"6.00","session":"late_morning","recording_date":"2026-12-22"},{"id":"5a13ea63-7c6b-419d-81e6-32610a152db8","tag_number":"C041","litres":"5.00","session":"morning","recording_date":"2026-12-22"}])
+PASS  data truth: the late_morning milking is 6 L on 2026-12-22  ([{"id":"0214b23d-0eef-4095-bce0-401bb2c8995e","tag_number":"C041","litres":"6.00","session":"late_morning","recording_date":"2026-12-22"},{"id":"5a13ea63-7c6b-419d-81e6-32610a152db8","tag_number":"C041","litres":"5.00","session":"morning","recording_date":"2026-12-22"}])
+PASS  data truth (sessions): no page errors, CSP violations or foreign requests
+
+── slice 26.1
+
+── main
+PASS  main: milk screen lists enough cows (online)  (100 cows)
+PASS  main: first save after the signal drops is kept on the phone within the write limit  (8052 ms after the 1500 ms debounce; was 15000 ms)
+PASS  main: header shows weak signal  (sync-indicator weak)
+PASS  main: next save shows saved-on-phone in < 1 s  (365 ms after the 1500 ms debounce)
+PASS  main: both saves wait in the queue  (badge 2)
+PASS  main: queue reaches the server within 2.5 min of the signal coming back  (119 s)
+PASS  main: no page errors, CSP violations or foreign requests
+
+── offline
+PASS  offline: save kept on the phone in < 1 s  (375 ms)
+PASS  offline: header shows offline
+PASS  offline: app reopens from the phone
+PASS  offline: saved litres still shown after the reload  (21)
+PASS  offline: network back → queue sent at once (no hold)  (507 ms)
+PASS  offline: the litres stay on screen when the network is back  (21)
+PASS  offline: no page errors, CSP violations or foreign requests
+
+── reload
+PASS  reload: weak before the reload
+PASS  reload: milk cows show in < 1 s after the reload  (147 ms)
+PASS  reload: still weak after the reload
+PASS  reload: next save kept on the phone in < 1 s  (379 ms)
+PASS  reload: queue drains once the signal is back
+PASS  reload: no page errors, CSP violations or foreign requests
+
+── syncnow
+PASS  syncnow: panel explains the weak signal  (Showing data saved on this device. New changes are kept here and sent when the signal is good. Sync Now tries anyway.)
+PASS  syncnow: a tap sends at once (no hold)  (905 ms)
+PASS  syncnow: header back to synced
+PASS  syncnow: weak hint gone
+PASS  syncnow: no page errors, CSP violations or foreign requests
+
+── late
+PASS  late: queue drains
+PASS  late: the phone still shows the correction  (14)
+PASS  late: no clash reported  (0 conflicts)
+PASS  late: no page errors, CSP violations or foreign requests
+
+── flapping
+PASS  flapping: two good probes end the hold  (sync-indicator syncing)
+PASS  flapping: the sync that hangs makes it weak again  (sync-indicator weak)
+PASS  flapping: nothing lost while it flaps  (2 queued)
+PASS  flapping: queue drains once the signal is really back
+PASS  flapping: no clash reported  (0 conflicts)
+PASS  flapping: no page errors, CSP violations or foreign requests
+PASS  server: C001 has exactly one new milking, 11.5 L  (11.50 L)
+PASS  server: C002 has exactly one new milking, 12.5 L  (12.50 L)
+PASS  server: C003 has exactly one new milking, 21 L  (21.00 L)
+PASS  server: C005 has exactly one new milking, 32 L  (32.00 L)
+PASS  server: C004 has exactly one new milking, 31 L  (31.00 L)
+PASS  server: C006 has exactly one new milking, 41 L  (41.00 L)
+PASS  server: C009 has exactly one new milking, 14 L  (14.00 L)
+PASS  server: C007 has exactly one new milking, 51 L  (51.00 L)
+PASS  server: C008 has exactly one new milking, 52 L  (52.00 L)
+PASS  server: no other milkings were added  (9 added)
+
+── slice 26.2
+
+── open
+PASS  open: the milking is on the server first
+PASS  open: milk cows and today's litres show in < 1 s  (147 ms)
+PASS  open: not because the app already knew
+PASS  open: the cow on withdrawal shows her warning at once  (1)
+PASS  open: another session shows in < 1 s while a save hangs  (108 ms)
+PASS  open: back again, the hanging save is still shown  (109 ms)
+PASS  open: cows and litres stay when the requests fail
+PASS  open: says it works from the phone  (1 ms)
+PASS  open: herd list shows in < 1 s  (77 ms)
+PASS  open: herd search answers in < 1 s  (334 ms)
+PASS  open: queue drains once the signal is back
+PASS  open: no page errors, CSP violations or foreign requests
+
+── merge
+PASS  merge: the phone's litres show in < 1 s on a slow link  (154 ms)
+PASS  merge: the server has not answered yet
+PASS  merge: the second phone's milking appears when the server answers  (5375 ms)
+PASS  merge: the value typed before the answer is kept  (72)
+PASS  merge: and still shown once saved  (72)
+PASS  merge: good signal: the second phone's milking shows  (278 ms)
+PASS  merge: queue empty
+PASS  merge: no clash reported  (0 conflicts)
+PASS  merge: no page errors, CSP violations or foreign requests
+
+── restart
+PASS  restart: the save is kept on the phone in < 1 s  (386 ms)
+PASS  restart: it waits in the queue  (1 queued)
+PASS  restart: sent by itself once the server is back
+PASS  restart: the litres stay on screen  (81)
+PASS  restart: no page errors, CSP violations or foreign requests
+PASS  server: C010 has exactly one new milking, 61 L  (61.00 L)
+PASS  server: C011 has exactly one new milking, 62 L  (62.00 L)
+PASS  server: C012 has exactly one new milking, 72 L  (72.00 L)
+PASS  server: C013 has exactly one new milking, 73 L  (73.00 L)
+PASS  server: C014 has exactly one new milking, 74 L  (74.00 L)
+PASS  server: C015 has exactly one new milking, 81 L  (81.00 L)
+PASS  server: no other milkings were added  (6 added)
+
+── slice 26.3
+
+── milker
+PASS  milker: the other worker’s treatments are still on this phone  (6 rows)
+PASS  milker, good: the dashboard shows no issue, withdrawal or herd numbers
+PASS  milker, good: the cow on withdrawal, and only she, shows the warning  (150 ms)
+PASS  milker, good: milk history lists a page of records
+PASS  milker, good: no error on milk history
+PASS  milker, good: her page shows no medicine
+PASS  milker, good: /withdrawal is closed, without a message
+PASS  milker, good: /health-issues is closed, without a message
+PASS  milker, good: /breed is closed, without a message
+PASS  milker, good: /breed/notifications is closed, without a message
+PASS  milker, good: /breed/events is closed, without a message
+PASS  milker, good: /animals/:id/treatments is closed, without a message
+PASS  milker, good: /animals/:id/issues is closed, without a message
+PASS  milker, good: /animals/:id/repro is closed, without a message
+PASS  milker, good: /treatments/:id is closed, without a message
+PASS  milker, hanging: the dashboard shows no issue, withdrawal or herd numbers
+PASS  milker, hanging: the cow on withdrawal, and only she, shows the warning  (158 ms)
+PASS  milker, hanging: milk history lists a page of records
+PASS  milker, hanging: no error on milk history
+PASS  milker, hanging: her page shows no medicine
+PASS  milker, hanging: /withdrawal is closed, without a message
+PASS  milker, hanging: /health-issues is closed, without a message
+PASS  milker, hanging: /breed is closed, without a message
+PASS  milker, hanging: /breed/notifications is closed, without a message
+PASS  milker, hanging: /breed/events is closed, without a message
+PASS  milker, hanging: /animals/:id/treatments is closed, without a message
+PASS  milker, hanging: /animals/:id/issues is closed, without a message
+PASS  milker, hanging: /animals/:id/repro is closed, without a message
+PASS  milker, hanging: /treatments/:id is closed, without a message
+PASS  milker, offline: the dashboard shows no issue, withdrawal or herd numbers
+PASS  milker, offline: the cow on withdrawal, and only she, shows the warning  (130 ms)
+PASS  milker, offline: milk history lists a page of records
+PASS  milker, offline: no error on milk history
+PASS  milker, offline: her page shows no medicine
+PASS  milker, offline: /withdrawal is closed, without a message
+PASS  milker, offline: /health-issues is closed, without a message
+PASS  milker, offline: /breed is closed, without a message
+PASS  milker, offline: /breed/notifications is closed, without a message
+PASS  milker, offline: /breed/events is closed, without a message
+PASS  milker, offline: /animals/:id/treatments is closed, without a message
+PASS  milker, offline: /animals/:id/issues is closed, without a message
+PASS  milker, offline: /animals/:id/repro is closed, without a message
+PASS  milker, offline: /treatments/:id is closed, without a message
+PASS  milker: her milk is in MariaDB once, marked as discarded  ([{"litres":"7.50","milk_discarded":1}])
+PASS  milker: no request was refused
+PASS  milker: the sync brought no treatments, issues or breeding events  (5 pulls)
+PASS  milker: the withdrawal lists hold a cow and a date, nothing more  (11 lists)
+PASS  milker: no page errors, console errors, error answers or foreign requests
+
+── changes
+PASS  changes: the app knows the signal is weak
+PASS  changes: the treated cow is on the withdrawal list at once
+PASS  changes: and the milk screen warns about her
+PASS  changes: the issue shows as being treated
+PASS  changes: the dismissed alert leaves the list  (10 before)
+PASS  changes: the deleted milking leaves the history, the page fills up again
+PASS  changes: the withdrawal list keeps the change before and after the server answers
+PASS  changes: the issue keeps the change before and after the server answers
+PASS  changes: the alerts keeps the change before and after the server answers
+PASS  changes: the milk history keeps the change before and after the server answers
+PASS  changes: everything is sent
+PASS  changes: the withdrawal list still has it after the sync
+PASS  changes: the issue still has it after the sync
+PASS  changes: the alerts still has it after the sync
+PASS  changes: the milk history still has it after the sync
+PASS  changes: MariaDB has the treatment once, with both medicines  ([{"id":"662bd36a-462d-4d9a-90df-af573195eda1","meds":2}])
+PASS  changes: MariaDB has the issue as treating
+PASS  changes: MariaDB has the alert dismissed
+PASS  changes: the milking is gone from MariaDB
+PASS  changes: offline, her treatment list shows both medicines
+PASS  changes: offline, the treatment shows both medicines
+PASS  changes: offline, an issue opens after a restart of the app
+PASS  changes: no page errors, console errors, error answers or foreign requests
+
+── slice 26.4
+
+── fresh
+PASS  fresh: app saved, farm data not yet: no message
+PASS  fresh: SyncPanel says not ready yet  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  fresh: the message shows when the data is saved
+PASS  fresh: exactly once  (1 messages)
+PASS  fresh: only when the app and the farm data were both on the device  ({"at":1797928724390,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  fresh: SyncPanel says ready  (Work without signal Ready)
+PASS  fresh: not again on the next screens or after a reload
+PASS  fresh: no message on the second visit
+PASS  fresh, no signal after "ready": Milk recording opens with its data
+PASS  fresh, no signal after "ready": Herd list opens with its data
+PASS  fresh, no signal after "ready": Dashboard opens with its data
+PASS  fresh, no signal after "ready": Health issues opens with its data
+PASS  fresh, no signal after "ready": Withdrawal list opens with its data
+PASS  fresh, no signal after "ready": Breeding hub opens with its data
+PASS  fresh, no signal after "ready": Breeding notifications opens with its data
+PASS  fresh, no signal after "ready": Animal detail opens with its data
+PASS  fresh, no signal after "ready": Treatments of one cow opens with its data
+PASS  fresh, no signal after "ready": Milk history opens with its data
+PASS  fresh: the milking saved without signal is sent
+PASS  fresh: it is in MariaDB once, with the right litres  ([{"litres":"12.50"}])
+PASS  fresh: no page errors, console errors, error answers or foreign requests
+
+── appLast
+PASS  app last: the farm data is saved first
+PASS  app last: one app file is held back
+PASS  app last: the app is not saved yet
+PASS  app last: no message
+PASS  app last: SyncPanel says not ready yet  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  app last: the message once the app is saved
+PASS  app last: with both on the device  ({"at":1797928865547,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  app last: no page errors, console errors, error answers or foreign requests
+
+── slow
+  slow: download not finished after 241 s
+PASS  slow: no message before the app and the data were both saved  ([])
+PASS  slow: SyncPanel says not ready yet while the download is unfinished  (Work without signal Not ready yet. Keep the app open while you have signal.)
+PASS  slow: the message once the data is really saved
+PASS  slow: exactly once  (1 messages)
+PASS  slow: with both on the device  ({"at":1797929117237,"path":"/","banner":false,"app":true,"pulled":true})
+PASS  slow: no page errors, console errors, error answers or foreign requests
+
+── milkFirst
+PASS  milk first: the cows appear on the milk screen once the data is here
+PASS  milk first: no message on the milk screen
+PASS  milk first: the message after leaving it
+PASS  milk first: shown on the dashboard  (/)
+PASS  shared device: the second worker gets the message once
+PASS  shared device: the first worker does not get it again
+PASS  shared device: SyncPanel says ready  (Work without signal Ready)
+PASS  milk first: no page errors, console errors, error answers or foreign requests
+
+── farmSwitch
+PASS  switch: the first farm’s message
+PASS  switch: the second farm downloads its data at once
+PASS  switch: the second farm holds only its own animals  (F001,F002,F003,F004,F005)
+PASS  switch: the first farm has none of the second farm’s animals  (150 animals)
+PASS  switch: the second farm’s message, once
+PASS  switch: SyncPanel says ready for the second farm  (Work without signal Ready)
+PASS  switch: back on the first farm, no message again
+PASS  switch: no page errors, console errors, error answers or foreign requests
+
+Baseline: profiles good, offline, hanging, slow, flapping
+
+── good
+PASS  baseline: the milking for the milk screen reached the server
+  good                       Milk recording           246 ms  (not weak after the open)
+  good                       Herd list                94 ms  (not weak after the open)
+  good                       Dashboard                104 ms  (not weak after the open)
+  good                       Health issues            93 ms  (not weak after the open)
+  good                       Withdrawal list          97 ms  (not weak after the open)
+  good                       Breeding hub             94 ms  (not weak after the open)
+  good                       Breeding notifications   209 ms  (not weak after the open)
+  good                       Animal detail            96 ms  (not weak after the open)
+  good                       Treatments of one cow    212 ms  (not weak after the open)
+  good                       Milk history             160 ms  (not weak after the open)
+PASS  baseline good: no page errors, error answers, CSP violations or foreign requests
+
+── offline
+  offline                    Milk recording           145 ms  (not weak after the open)
+  offline                    Herd list                90 ms  (not weak after the open)
+  offline                    Dashboard                108 ms  (not weak after the open)
+  offline                    Health issues            95 ms  (not weak after the open)
+  offline                    Withdrawal list          98 ms  (not weak after the open)
+  offline                    Breeding hub             94 ms  (not weak after the open)
+  offline                    Breeding notifications   101 ms  (not weak after the open)
+  offline                    Animal detail            102 ms  (not weak after the open)
+  offline                    Treatments of one cow    90 ms  (not weak after the open)
+  offline                    Milk history             170 ms  (not weak after the open)
+PASS  baseline offline: no page errors, error answers, CSP violations or foreign requests
+
+── hanging
+  hanging                    Milk recording           138 ms  (not weak after the open)
+  hanging                    Herd list                106 ms  (not weak after the open)
+  hanging                    Dashboard                102 ms  (not weak after the open)
+  hanging                    Health issues            95 ms  (not weak after the open)
+  hanging                    Withdrawal list          100 ms  (not weak after the open)
+  hanging                    Breeding hub             98 ms  (not weak after the open)
+  hanging                    Breeding notifications   101 ms  (not weak after the open)
+  hanging                    Animal detail            112 ms  (not weak after the open)
+  hanging                    Treatments of one cow    97 ms  (not weak after the open)
+  hanging                    Milk history             160 ms  (not weak after the open)
+PASS  baseline: the app knows the signal is weak before the second pass
+  hanging, weak already known Milk recording           128 ms  (weak after the open)
+  hanging, weak already known Herd list                89 ms  (weak after the open)
+  hanging, weak already known Dashboard                94 ms  (weak after the open)
+  hanging, weak already known Health issues            87 ms  (weak after the open)
+  hanging, weak already known Withdrawal list          102 ms  (weak after the open)
+  hanging, weak already known Breeding hub             93 ms  (weak after the open)
+  hanging, weak already known Breeding notifications   96 ms  (weak after the open)
+  hanging, weak already known Animal detail            93 ms  (weak after the open)
+  hanging, weak already known Treatments of one cow    96 ms  (weak after the open)
+  hanging, weak already known Milk history             148 ms  (weak after the open)
+PASS  baseline hanging: no page errors, error answers, CSP violations or foreign requests
+
+── slow
+  slow                       Milk recording           144 ms  (not weak after the open)
+  slow                       Herd list                92 ms  (not weak after the open)
+  slow                       Dashboard                102 ms  (not weak after the open)
+  slow                       Health issues            94 ms  (not weak after the open)
+  slow                       Withdrawal list          92 ms  (not weak after the open)
+  slow                       Breeding hub             102 ms  (not weak after the open)
+  slow                       Breeding notifications   105 ms  (not weak after the open)
+  slow                       Animal detail            97 ms  (not weak after the open)
+  slow                       Treatments of one cow    102 ms  (not weak after the open)
+  slow                       Milk history             141 ms  (not weak after the open)
+PASS  baseline slow: no page errors, error answers, CSP violations or foreign requests
+
+── flapping
+  flapping (worst of 2)      Milk recording           132 ms after good->hang, 145 ms after hang->good (app still weak)
+  flapping (worst of 2)      Herd list                81 ms after good->hang, 95 ms after hang->good (app still weak)
+  flapping (worst of 2)      Dashboard                103 ms after good->hang, 114 ms after hang->good (app still weak)
+  flapping (worst of 2)      Health issues            73 ms after good->hang, 110 ms after hang->good (app still weak)
+  flapping (worst of 2)      Withdrawal list          72 ms after good->hang, 95 ms after hang->good (app still weak)
+  flapping (worst of 2)      Breeding hub             92 ms after good->hang, 94 ms after hang->good (app still weak)
+  flapping (worst of 2)      Breeding notifications   70 ms after good->hang, 103 ms after hang->good (app still weak)
+  flapping (worst of 2)      Animal detail            138 ms after good->hang, 94 ms after hang->good (app still weak)
+  flapping (worst of 2)      Treatments of one cow    73 ms after good->hang, 108 ms after hang->good (app still weak)
+  flapping (worst of 2)      Milk history             172 ms after good->hang, 140 ms after hang->good (app still weak)
+PASS  baseline flapping: the app still thought the signal was weak when it came back  (10 of 10 screens)
+PASS  baseline flapping: no page errors, error answers, CSP violations or foreign requests
+PASS  baseline: Milk recording shows in < 1000 ms on good  (246 ms)
+PASS  baseline: Milk recording shows in < 1000 ms on offline  (145 ms)
+PASS  baseline: Milk recording shows in < 1000 ms on hanging  (138 ms)
+PASS  baseline: Milk recording shows in < 1000 ms on hanging, weak already known  (128 ms)
+PASS  baseline: Milk recording shows in < 1000 ms on slow  (144 ms)
+PASS  baseline: Milk recording shows in < 1000 ms on flapping (worst of 2)  (145 ms)
+PASS  baseline: Herd list shows in < 1000 ms on good  (94 ms)
+PASS  baseline: Herd list shows in < 1000 ms on offline  (90 ms)
+PASS  baseline: Herd list shows in < 1000 ms on hanging  (106 ms)
+PASS  baseline: Herd list shows in < 1000 ms on hanging, weak already known  (89 ms)
+PASS  baseline: Herd list shows in < 1000 ms on slow  (92 ms)
+PASS  baseline: Herd list shows in < 1000 ms on flapping (worst of 2)  (95 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on good  (104 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on offline  (108 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on hanging  (102 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on hanging, weak already known  (94 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on slow  (102 ms)
+PASS  baseline: Dashboard shows in < 1000 ms on flapping (worst of 2)  (114 ms)
+PASS  baseline: Health issues shows in < 1000 ms on good  (93 ms)
+PASS  baseline: Health issues shows in < 1000 ms on offline  (95 ms)
+PASS  baseline: Health issues shows in < 1000 ms on hanging  (95 ms)
+PASS  baseline: Health issues shows in < 1000 ms on hanging, weak already known  (87 ms)
+PASS  baseline: Health issues shows in < 1000 ms on slow  (94 ms)
+PASS  baseline: Health issues shows in < 1000 ms on flapping (worst of 2)  (110 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on good  (97 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on offline  (98 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on hanging  (100 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on hanging, weak already known  (102 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on slow  (92 ms)
+PASS  baseline: Withdrawal list shows in < 1000 ms on flapping (worst of 2)  (95 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on good  (94 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on offline  (94 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on hanging  (98 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on hanging, weak already known  (93 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on slow  (102 ms)
+PASS  baseline: Breeding hub shows in < 1000 ms on flapping (worst of 2)  (94 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on good  (209 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on offline  (101 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on hanging  (101 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on hanging, weak already known  (96 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on slow  (105 ms)
+PASS  baseline: Breeding notifications shows in < 1000 ms on flapping (worst of 2)  (103 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on good  (96 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on offline  (102 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on hanging  (112 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on hanging, weak already known  (93 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on slow  (97 ms)
+PASS  baseline: Animal detail shows in < 1000 ms on flapping (worst of 2)  (138 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on good  (212 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on offline  (90 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on hanging  (97 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on hanging, weak already known  (96 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on slow  (102 ms)
+PASS  baseline: Treatments of one cow shows in < 1000 ms on flapping (worst of 2)  (108 ms)
+PASS  baseline: Milk history shows in < 1000 ms on good  (160 ms)
+PASS  baseline: Milk history shows in < 1000 ms on offline  (170 ms)
+PASS  baseline: Milk history shows in < 1000 ms on hanging  (160 ms)
+PASS  baseline: Milk history shows in < 1000 ms on hanging, weak already known  (148 ms)
+PASS  baseline: Milk history shows in < 1000 ms on slow  (141 ms)
+PASS  baseline: Milk history shows in < 1000 ms on flapping (worst of 2)  (172 ms)
+Baseline written: C:\projects\myherder.worktrees\phase-26\plans\phase-26-reports\screens\26.4\baseline.md
+
+Removing the stack ...
+
+Production-stack end-to-end test
+314/314 checks passed
