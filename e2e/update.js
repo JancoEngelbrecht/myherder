@@ -161,7 +161,7 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
       await phone.page.goto(`${base}/milk`)
       await phone.page.locator('.milk-entry-card').first().waitFor({ timeout: 30_000 })
       for (const [tag, litres] of list) await saveMilk(cardOf(phone.page, tag), litres)
-      // Phase 25: B also dismisses an overdue alert the old way (the whole event, dismissed_at)
+      // Phase 25: B also dismisses an overdue alert on the earlier version (whichever way it does)
       if (name === 'B') {
         await phone.page.goto(`${base}/breed/notifications`)
         await phone.page
@@ -234,12 +234,16 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     b.link.restore()
     check('B: everything is sent when the signal returns', await drained(b.page, 240_000))
     await verify(db, 'B', milkB, cowB, when)
-    const [dismissed] = await db.rows('select dismissed_at from breeding_events where id = ?', [
-      b.dismissedId ?? '',
-    ])
+    // Before Phase 25 the earlier version dismissed the whole event (dismissed_at);
+    // from Phase 25 (live since cd478d3d) it dismisses one alert (dismissed_alerts)
+    const [dismissed] = await db.rows(
+      'select dismissed_at, dismissed_alerts from breeding_events where id = ?',
+      [b.dismissedId ?? '']
+    )
+    const alerts = String(dismissed?.dismissed_alerts ?? '')
     check(
       'B: the alert dismissed on the earlier version is dismissed in MariaDB',
-      !!dismissed?.dismissed_at,
+      !!dismissed?.dismissed_at || (alerts !== '' && alerts !== '[]' && alerts !== 'null'),
       b.dismissedId ?? 'no dismiss queued'
     )
 
