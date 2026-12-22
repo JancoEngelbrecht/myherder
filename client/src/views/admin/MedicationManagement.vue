@@ -32,7 +32,7 @@
         aria-labelledby="recalc-title"
       >
         <h3 id="recalc-title" class="recalc-title">
-          {{ $t('medications.recalcTitle', { n: recalc.animals.length }) }}
+          {{ $t('medications.recalcTitle', recalc.animals.length) }}
         </h3>
         <ul class="recalc-list">
           <li v-for="item in recalc.animals" :key="item.treatment_id">

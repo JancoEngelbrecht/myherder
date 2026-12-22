@@ -518,7 +518,7 @@
     "deleteConfirm": "Verwyder {name} permanent? Dit kan nie ongedaan gemaak word nie. Verwydering word geblokkeer as die medikasie behandelingsrekords het.",
     "empty": "Geen medikasie nog bygevoeg nie",
     "withdrawalHint": "As jy 'n onttrekkingstyd verander, verander dit ook vir diere wat nou op hierdie medisyne is. Melk van die ekstra dae word as weggegooi gemerk.",
-    "recalcTitle": "Onttrekking opgedateer vir {n} diere",
+    "recalcTitle": "Onttrekking opgedateer vir {count} dier | Onttrekking opgedateer vir {count} diere",
     "recalcEnd": "Melk tot {date}",
     "recalcEndNone": "Geen melkonttrekking",
     "recalcMilk": "Melk as weggegooi gemerk ({n})",

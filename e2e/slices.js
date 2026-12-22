@@ -6,6 +6,7 @@ const { avoidBoundary } = require('./clock')
 const { slice263 } = require('./slice263')
 const { slice264 } = require('./slice264')
 const { slice25 } = require('./slice25')
+const { slice27 } = require('./slice27')
 
 const SLICES = {
   26.1: ['main', 'offline', 'reload', 'syncnow', 'late', 'flapping'],
@@ -13,6 +14,7 @@ const SLICES = {
   26.3: slice263, // its own scenarios: more screens and a worker who may only record milk
   26.4: slice264, // when the device says it is ready to work without signal
   25: slice25, // breeding alerts: dismiss one alert, heat day 2, breed change moves dates
+  27: slice27, // settings follow through: medicine withdrawal change, permissions
 }
 // Longest a scenario runs (flapping waits out the two-minute hold more than once)
 const RUN_MS = 10 * 60_000

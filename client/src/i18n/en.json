@@ -518,7 +518,7 @@
     "deleteConfirm": "Permanently delete {name}? This cannot be undone. Deletion is blocked if the medication has treatment records.",
     "empty": "No medications added yet",
     "withdrawalHint": "Changing a withdrawal time also changes it for animals that are on this medicine now. Milk from the extra days is marked as discarded.",
-    "recalcTitle": "Withdrawal updated for {n} animals",
+    "recalcTitle": "Withdrawal updated for {count} animal | Withdrawal updated for {count} animals",
     "recalcEnd": "Milk until {date}",
     "recalcEndNone": "No milk withdrawal",
     "recalcMilk": "Milk marked as discarded ({n})",

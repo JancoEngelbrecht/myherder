@@ -5,11 +5,11 @@
 // real CSP, a seeded farm; Playwright at phone size through five network profiles (good,
 // offline, hanging, slow, flapping). Data truth is read from MariaDB.
 //
-//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1-26.4 and 25, baseline
+//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1-26.4, 25 and 27, baseline
 //   npm run test:prod-e2e -- --smoke       gate F: the main screens + one milking checked in MariaDB
 //   npm run test:prod-e2e -- --data-truth  gate E: milkings under flapping / offline, read from MariaDB
 //   npm run test:prod-e2e -- --inject <kind>  a fault injection that the collector must catch (exit 1), see e2e/inject.js
-//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1, 26.2, 26.3, 26.4 or 25), data check in MariaDB
+//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1, 26.2, 26.3, 26.4, 25 or 27), data check in MariaDB
 //   npm run test:prod-e2e -- --update-from origin/main   phones on that version, with unsent work, get this one
 //   npm run test:prod-e2e -- --profile slow   the baseline for one network profile only
 //   --dist <folder>   test a ready client build instead of building from the source
