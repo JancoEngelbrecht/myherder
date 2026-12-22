@@ -11,10 +11,24 @@ import {
   pushChanges,
   getPending,
   isSyncing,
+  requestFullPull,
+  sync,
 } from '../services/syncManager'
 import { useFeatureFlagsStore } from './featureFlags'
 import { releasePhone } from '../services/pushRelease'
 import { leaveFarm } from '../services/beforeLeaveFarm'
+
+/** The new user may read something the old one could not (permission added, or made admin). */
+export function gainedRead(before: any, after: any): boolean {
+  if (!before || !after) return false
+  const elevated = (u: any) => u.role === 'admin' || u.role === 'super_admin'
+  if (elevated(before)) return false
+  if (elevated(after)) return true
+  const had = new Set<string>(Array.isArray(before.permissions) ? before.permissions : [])
+  return (Array.isArray(after.permissions) ? after.permissions : []).some(
+    (p: string) => !had.has(p)
+  )
+}
 
 // Remember-me tokens are renewed on app open once older than this. Renewal is
 // age-based because these tokens last ~90 days, so the near-expiry rule alone
@@ -156,10 +170,17 @@ export const useAuthStore = defineStore('auth', () => {
       const { data } = await api.post('/auth/refresh')
       // Session changed (logout / login / farm switch) while in flight — drop the stale response
       if (token.value !== sentToken) return
+      const before = user.value
       token.value = data.token
       user.value = data.user
       localStorage.setItem('auth_token', data.token)
       await db.auth.put({ key: 'session', token: data.token, user: data.user })
+      // Phase 27: a newly allowed feature's older records never come with an
+      // incremental pull: the next pull is a full one (this farm's queue only)
+      if (gainedRead(before, data.user) && token.value === data.token) {
+        await requestFullPull()
+        sync().catch(() => {})
+      }
     } catch {
       // Offline or failed — continue with current token
     }
@@ -503,6 +524,7 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     user,
     hydrated,
+    refreshToken,
     isOfflineMode,
     tempToken,
     activeFarmName,

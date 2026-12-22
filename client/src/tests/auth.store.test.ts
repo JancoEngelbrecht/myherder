@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { useAuthStore } from '../stores/auth'
+import { useAuthStore, gainedRead } from '../stores/auth'
 import _api from '../services/api'
 import db from '../db/indexedDB'
 import type { MockedApi } from './helpers/mockedApi'
 import { releasePhone } from '../services/pushRelease'
 import { isLeavingFarm, saveBeforeLeavingFarm } from '../services/beforeLeaveFarm'
-import { connection, getPending, pushChanges } from '../services/syncManager'
+import { connection, getPending, pushChanges, requestFullPull, sync } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
 
@@ -21,6 +21,8 @@ vi.mock('../services/syncManager', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/syncManager')>()),
   pushChanges: vi.fn().mockResolvedValue(undefined),
   getPending: vi.fn().mockResolvedValue([]),
+  requestFullPull: vi.fn().mockResolvedValue(undefined),
+  sync: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../services/pushRelease', () => ({ releasePhone: vi.fn().mockResolvedValue(undefined) }))
@@ -496,5 +498,57 @@ describe('leaving a farm saves what was just typed first, under the login it was
     expect(save).toHaveBeenCalled()
     expect(tokenAtSave).toBe('farm-token')
     expect(isLeavingFarm.value).toBe(false)
+  })
+})
+
+// Phase 27: the server answered X-Session-Refresh; the renewed login may open new features
+describe('refreshToken after a permission change', () => {
+  const worker = (permissions: string[]) => ({ id: 'w1', role: 'worker', permissions })
+
+  beforeEach(() => {
+    vi.mocked(requestFullPull).mockClear()
+    vi.mocked(sync).mockClear()
+  })
+
+  it('a gained permission asks for a full pull and a sync', async () => {
+    const store = useAuthStore()
+    store.token = 't1'
+    store.user = worker(['can_record_milk'])
+    api.post.mockResolvedValueOnce({
+      data: { token: 't2', user: worker(['can_record_milk', 'can_log_breeding']) },
+    })
+    await store.refreshToken()
+    expect(store.token).toBe('t2')
+    expect(store.user.permissions).toContain('can_log_breeding')
+    expect(requestFullPull).toHaveBeenCalledTimes(1)
+    expect(sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('a lost permission needs no full pull', async () => {
+    const store = useAuthStore()
+    store.token = 't1'
+    store.user = worker(['can_record_milk', 'can_log_breeding'])
+    api.post.mockResolvedValueOnce({ data: { token: 't2', user: worker(['can_record_milk']) } })
+    await store.refreshToken()
+    expect(store.user.permissions).toEqual(['can_record_milk'])
+    expect(requestFullPull).not.toHaveBeenCalled()
+  })
+
+  it('a failed renewal keeps the session', async () => {
+    const store = useAuthStore()
+    store.token = 't1'
+    store.user = worker([])
+    api.post.mockRejectedValueOnce(new Error('offline'))
+    await store.refreshToken()
+    expect(store.token).toBe('t1')
+    expect(requestFullPull).not.toHaveBeenCalled()
+  })
+
+  it('gainedRead: added permission or made admin counts, the rest does not', () => {
+    expect(gainedRead(worker(['a']), worker(['a', 'b']))).toBe(true)
+    expect(gainedRead(worker(['a', 'b']), worker(['b', 'a']))).toBe(false)
+    expect(gainedRead(worker(['a']), { ...worker([]), role: 'admin' })).toBe(true)
+    expect(gainedRead({ ...worker([]), role: 'admin' }, worker(['a']))).toBe(false)
+    expect(gainedRead(null, worker(['a']))).toBe(false)
   })
 })
