@@ -1,6 +1,6 @@
 # Phase 27: Settings Follow Through: Medicine Withdrawal Times and Worker Permissions
 
-> Status: BUILT (2026-12-22), all checks green; deploy pending. Audited 2026-12-22 against origin/main cd478d3d; plan updated with the audit outcome (see Progress Log). Phase 25 covers the breeding settings; this phase covers the two other settings that don't reach existing records.
+> Status: DEPLOYED (2026-12-22, main 4dc6037f). Audited 2026-12-22 against origin/main cd478d3d; plan updated with the audit outcome (see Progress Log). Phase 25 covers the breeding settings; this phase covers the two other settings that don't reach existing records.
 
 ## Why
 
@@ -69,16 +69,16 @@ The user asked (2026-12-17) that changing a setting always carries through to th
 
 ## Progress Board
 
-| Slice | What                                                                      | Depends on | Status                         |
-| ----- | ------------------------------------------------------------------------- | ---------- | ------------------------------ |
-| A1    | Server: `recalcWithdrawals` + `discardForWithdrawal` + medicine hook      | —          | DONE (4adaea89)                |
-| A2    | Admin UI: hint + summary after save                                       | A1         | DONE (417e73c0)                |
-| B1    | Server: permissions from the user row + header                            | —          | DONE (2a86ffd8)                |
-| B2    | Client: quiet token renewal on the header, full pull on gained permission | B1         | DONE (3a950035)                |
-| E     | Docker harness `--slice 27` (`e2e/slice27.js`)                            | A1, B1     | DONE (df1089aa)                |
-| F     | Flaky `MilkHistoryPhoneFirst.test.ts`: wait for state, not 40 ms          | —          | DONE (0cfaac32)                |
-| C     | Docs + full gate                                                          | all        | DONE (3a851810)                |
-| D     | Separate reviewer agent + fixes + ship                                    | C          | REVIEWED + FIXED; ship pending |
+| Slice | What                                                                      | Depends on | Status                   |
+| ----- | ------------------------------------------------------------------------- | ---------- | ------------------------ |
+| A1    | Server: `recalcWithdrawals` + `discardForWithdrawal` + medicine hook      | —          | DONE (4adaea89)          |
+| A2    | Admin UI: hint + summary after save                                       | A1         | DONE (417e73c0)          |
+| B1    | Server: permissions from the user row + header                            | —          | DONE (2a86ffd8)          |
+| B2    | Client: quiet token renewal on the header, full pull on gained permission | B1         | DONE (3a950035)          |
+| E     | Docker harness `--slice 27` (`e2e/slice27.js`)                            | A1, B1     | DONE (df1089aa)          |
+| F     | Flaky `MilkHistoryPhoneFirst.test.ts`: wait for state, not 40 ms          | —          | DONE (0cfaac32)          |
+| C     | Docs + full gate                                                          | all        | DONE (3a851810)          |
+| D     | Separate reviewer agent + fixes + ship                                    | C          | DONE (deployed 4dc6037f) |
 
 ## Progress Log
 
@@ -89,6 +89,7 @@ The user asked (2026-12-17) that changing a setting always carries through to th
 - 2026-12-22: review (separate agent): no blockers. Fixed: a treatment given with a milk withdrawal keeps one whatever the animal's phase is now. Kept as designed: extending an already-finished withdrawal whose new end is in the future discards the milk from the old end on (listed in the summary); a device's unsent edit of a just-discarded milk record comes back as a conflict in the sync panel (record-level stale check, same as any concurrent edit).
 - 2026-12-22: gate: lint, typecheck ×2, jest 1290, MariaDB 55/55, client 1847, knip same as main, build, prod-e2e `--slice 27` 16/16.
 - 2026-12-22: on the final build: full prod-e2e 351/351 (first run 332/350: slice 27 left C050 on withdrawal and keys "25"/"27" run before "26.x"; fixed by cleaning up, a032f4e5), `--update-from origin/main` 40/40 (its Phase 25 dismiss check expected the pre-25 way; fixed), weak-signal 68/68. Push e2e not run (push alerts unchanged).
+- 2026-12-22: pushed to main (fast-forward cd478d3d..4dc6037f) at ~19:00 SA, outside milking. Deploy run green; live index `index--HepEdJ2.js` matches the build, `/api/sync/health` ok, new auth middleware on the server. No migration.
 
 ---
 
@@ -165,7 +166,7 @@ The user asked (2026-12-17) that changing a setting always carries through to th
 
 ## Slice D: Review + ship
 
-- [ ] One separate reviewer agent. Fix findings, rebuild `client/dist`, ask before push, push, check the deploy.
+- [x] One separate reviewer agent. Fix findings, rebuild `client/dist`, ask before push, push, check the deploy.
 
 ## Not doing
 
