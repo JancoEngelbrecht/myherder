@@ -395,8 +395,11 @@ const timeFilteredAttention = computed(() =>
     isInTimeRange(i[attentionDateField[i.alert_type]])
   )
 )
+// A heat on its second day (heat_day 2, dated yesterday) is still due today
+const heatDate = (i) => (i.heat_day === 2 ? new Date().toISOString() : i.expected_next_heat)
+
 const timeFilteredHeats = computed(() =>
-  breedingStore.upcoming.heats.filter((i) => isInTimeRange(i.expected_next_heat))
+  breedingStore.upcoming.heats.filter((i) => isInTimeRange(heatDate(i)))
 )
 const timeFilteredCalvings = computed(() =>
   breedingStore.upcoming.calvings.filter((i) => isInTimeRange(i.expected_calving))
@@ -452,7 +455,7 @@ function countForTimeRange(range) {
   const att = u.needsAttention.filter((i) =>
     matchesTimeRange(i[attentionDateField[i.alert_type]], range)
   ).length
-  const h = u.heats.filter((i) => matchesTimeRange(i.expected_next_heat, range)).length
+  const h = u.heats.filter((i) => matchesTimeRange(heatDate(i), range)).length
   const c = u.calvings.filter((i) => matchesTimeRange(i.expected_calving, range)).length
   const p = u.pregChecks.filter((i) => matchesTimeRange(i.expected_preg_check, range)).length
   const d = u.dryOffs.filter((i) => matchesTimeRange(i.expected_dry_off, range)).length
@@ -541,7 +544,7 @@ const filteredItems = computed(() => {
     }))
 
   const upcoming = breedingStore.upcoming[activeFilter.value]
-    .filter((i) => isInTimeRange(i[cfg.dateField]))
+    .filter((i) => isInTimeRange(cfg.alertType === 'heat' ? heatDate(i) : i[cfg.dateField]))
     .map((i) => ({
       ...i,
       _isOverdue: false,

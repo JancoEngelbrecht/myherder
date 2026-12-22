@@ -134,6 +134,15 @@ describe('dismiss one alert of an event', () => {
     expect(second.body.dismissed_alerts).toEqual(['heat', 'preg_check'])
   })
 
+  it('a second dismiss without a reason keeps the first reason', async () => {
+    const { eventId } = await servedCow()
+    await dismiss(eventId, { alert_type: 'heat', reason: 'not on heat' })
+    await dismiss(eventId, { alert_type: 'dry_off' })
+    expect((await db('breeding_events').where({ id: eventId }).first()).dismiss_reason).toBe(
+      'not on heat'
+    )
+  })
+
   it('refuses an unknown alert type', async () => {
     const { eventId } = await servedCow()
     expect((await dismiss(eventId, { alert_type: 'heifer_ready' })).status).toBe(400)

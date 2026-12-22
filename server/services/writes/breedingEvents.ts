@@ -343,7 +343,8 @@ export async function update(
     if (wantsDismiss) updates.dismissed_at = now
     if (wantsAlertDismiss) updates.dismissed_alerts = encodeJson(mergedAlerts)
     updates.dismissed_by = ctx.user.id
-    updates.dismiss_reason = (decoded.dismiss_reason as string) || null
+    // A second dismiss without a reason keeps the first one's
+    updates.dismiss_reason = (decoded.dismiss_reason as string) || existing.dismiss_reason || null
   }
 
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
@@ -394,7 +395,7 @@ async function dismissAlertsBatch(
       .update({
         dismissed_alerts: encodeJson(merged),
         dismissed_by: ctx.user.id,
-        dismiss_reason: reason || null,
+        dismiss_reason: reason || row.dismiss_reason || null,
         updated_at: now,
       })
     dismissed++
@@ -447,9 +448,19 @@ const day10 = (value: unknown): string | null =>
       : String(value).slice(0, 10)
 const toIso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value))
 
-/** Did any of the four timings that are stored on events change? */
+// What calcDates uses when a breed leaves a timing empty
+const TIMING_DEFAULTS: Record<string, number> = {
+  heat_cycle_days: 21,
+  preg_check_days: 35,
+  gestation_days: 283,
+  dry_off_days: 60,
+}
+
+/** Did any of the four timings that are stored on events change (empty = the default)? */
 export function timingsChanged(before: Record<string, any>, after: Record<string, any>) {
-  return TIMING_FIELDS.some((f) => Number(before?.[f]) !== Number(after?.[f]))
+  const value = (row: Record<string, any>, f: string) =>
+    row?.[f] == null || row[f] === '' ? TIMING_DEFAULTS[f] : Number(row[f])
+  return TIMING_FIELDS.some((f) => value(before, f) !== value(after, f))
 }
 
 interface RecalcOptions {

@@ -598,8 +598,17 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     return event
   }
 
+  // The server takes at most this many items per batch
+  const DISMISS_BATCH_MAX = 100
+
   /** One alert of each event (`items`: event id + its alert type), e.g. Dismiss all. */
   async function dismissBatch(items: Array<{ id: string; alert_type: string }>, reason = '') {
+    for (let i = 0; i < items.length; i += DISMISS_BATCH_MAX) {
+      await dismissChunk(items.slice(i, i + DISMISS_BATCH_MAX), reason)
+    }
+  }
+
+  async function dismissChunk(items: Array<{ id: string; alert_type: string }>, reason: string) {
     const ids = [...new Set(items.map((i) => i.id))]
     const existing = new Map(
       (await db.breedingEvents.bulkGet(ids)).filter(Boolean).map((e: any) => [e.id, e])

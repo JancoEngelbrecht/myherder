@@ -130,6 +130,7 @@ Found on Angora, 2026-12-17:
 - 2026-12-17: no stale guard (all open cycles recalculated); overdue calvings stay until logged (B). Live data fix: 10 Angora females without breed set to Ayrshire, 2210 set to Dry (11 audit entries, by super_admin).
 - 2026-12-18: last 3 questions answered (see Decisions). Migration renumbered 046 → 049: 046 is live as the late morning session. The plan check must re-check the Facts against current main.
 - 2026-12-22: audited against main d8ae0c93 (see Audit section); live read-only counts taken; user approved, decision A = a moved date lifts its dismissal. Worktree `phase-25` created.
+- 2026-12-22: built A1–A3, B1–B2, C1–C3, H, D docs in the worktree (commits b398c16b, d5d5672d, 0a06f103, c3e5be58). Review (separate auditor): fixed Dismiss all > 100 (chunks of 100), empty→0 timing missed, second dismiss wiped the reason, heat day 2 hidden by "This week", Date-safe day10. Accepted (documented in breeding.md): legacy `dismissed_at` stays hidden after a recalc; an offline dismiss sent after a breed change hides the alert at its new date; the daily overdue push keeps listing late calvings until logged or dismissed (2 live cows on ANGORA today).
 
 ---
 

@@ -421,4 +421,26 @@ describe('BreedingNotificationsView', () => {
     expect(text).toContain('breeding.alert.heatToday')
     expect(text).toContain('breeding.alert.calvingDaysLate')
   })
+
+  it('a heat on day 2 counts under "This week" (review fix)', async () => {
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+    seedUpcoming(store, {
+      heats: [
+        {
+          id: 'h2',
+          animal_id: 'c2',
+          tag_number: 'C002',
+          expected_next_heat: yesterday,
+          heat_day: 2,
+        },
+      ],
+    })
+    const wrapper = createWrapper()
+    await flushPromises()
+    const week = wrapper
+      .findAll('.chip-time')
+      .find((c) => c.text().includes('breeding.filterThisWeek'))
+    await week!.trigger('click')
+    expect(wrapper.text()).toContain('C002')
+  })
 })

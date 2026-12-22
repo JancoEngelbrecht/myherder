@@ -296,3 +296,12 @@ describe('an animal’s breed change moves her open cycle', () => {
     expect((await row(ai.id)).expected_calving).toBe(plus(date, 279))
   })
 })
+
+describe('timingsChanged (review fix)', () => {
+  const { timingsChanged } = require('../services/writes/breedingEvents')
+  it('an empty timing is its default: empty → 0 dry-off days is a change, empty → 60 is not', () => {
+    expect(timingsChanged({ dry_off_days: null }, { dry_off_days: 0 })).toBe(true)
+    expect(timingsChanged({ dry_off_days: null }, { dry_off_days: 60 })).toBe(false)
+    expect(timingsChanged({ preg_check_days: 35 }, { preg_check_days: '35' })).toBe(false)
+  })
+})

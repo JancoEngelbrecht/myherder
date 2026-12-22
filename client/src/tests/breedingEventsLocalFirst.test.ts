@@ -440,6 +440,19 @@ describe('alerts, phone first', () => {
     expect(queued[0].data.dismissed_alerts).toEqual(['heat', 'preg_check'])
   })
 
+  it('Dismiss all sends at most 100 items per request (review fix)', async () => {
+    await markPulled()
+    const many = Array.from({ length: 130 }, (_, i) => withHeat(`m${i}`, 'a1', -5))
+    await phoneHas(many)
+    api.patch.mockResolvedValue({ data: { dismissed: 1 } })
+    api.get.mockResolvedValue({ data: {} })
+    await store.dismissBatch(many.map((e: any) => ({ id: e.id, alert_type: 'heat' })))
+    const calls = api.patch.mock.calls.filter(
+      (c: any[]) => c[0] === '/breeding-events/dismiss-batch'
+    )
+    expect(calls.map((c: any[]) => c[1].items.length)).toEqual([100, 30])
+  })
+
   it('an old whole-event dismiss (dismissed_at) still hides every alert on the phone', async () => {
     await markPulled()
     await phoneHas([

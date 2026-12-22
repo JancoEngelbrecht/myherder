@@ -12,7 +12,9 @@ const parseRow = (row) => decodeJson(row, ['heat_signs', 'calving_details', 'dis
 /** Whole days from `from` to `to` (both YYYY-MM-DD). */
 const daysBetween = (from, to) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
-const day10 = (value) => String(value ?? '').slice(0, 10)
+// A DATE column is 'YYYY-MM-DD' (SQLite, prod dateStrings); a Date if a connection lacks that
+const day10 = (value) =>
+  value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? '').slice(0, 10)
 
 /** Alert types an admin can switch on, in display order. */
 const ALERT_TYPES = ['heat', 'preg_check', 'dry_off', 'calving', 'overdue', 'heifer_ready']
