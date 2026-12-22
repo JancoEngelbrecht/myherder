@@ -547,14 +547,12 @@ export async function recalcWithdrawals(
       .map((id) => ({ medication_id: id }))
     if (!animal || !meds.length) continue
     const treatmentDate = toIso(t.treatment_date) as string
-    const ends = withdrawalEnds(
-      treatmentDate,
-      meds,
-      medMap,
-      await skipsMilkWithdrawal(ctx, animal, cache)
-    )
     const oldMilk = toIso(t.withdrawal_end_milk)
     const oldMeat = toIso(t.withdrawal_end_meat)
+    // Given with a milk withdrawal: it keeps one, whatever her life phase is now
+    // (a cow dried off since must not lose her milk safety window)
+    const skipMilk = !oldMilk && (await skipsMilkWithdrawal(ctx, animal, cache))
+    const ends = withdrawalEnds(treatmentDate, meds, medMap, skipMilk)
     // A finished withdrawal stays as it was given (per milk / meat)
     const newMilk = isFuture(oldMilk) || isFuture(ends.milk) ? ends.milk : oldMilk
     const newMeat = isFuture(oldMeat) || isFuture(ends.meat) ? ends.meat : oldMeat

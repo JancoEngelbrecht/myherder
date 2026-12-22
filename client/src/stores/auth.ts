@@ -177,7 +177,7 @@ export const useAuthStore = defineStore('auth', () => {
       await db.auth.put({ key: 'session', token: data.token, user: data.user })
       // Phase 27: a newly allowed feature's older records never come with an
       // incremental pull: the next pull is a full one (this farm's queue only)
-      if (gainedRead(before, data.user) && token.value === data.token) {
+      if (gainedRead(before, data.user)) {
         await requestFullPull()
         sync().catch(() => {})
       }

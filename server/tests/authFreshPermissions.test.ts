@@ -98,8 +98,9 @@ describe('permissions follow the user row', () => {
     expect(res.headers[HEADER]).toBeUndefined()
   })
 
-  it('bad JSON in the row counts as no permissions', async () => {
-    const { token } = await worker('{not json', ['can_record_milk'])
+  it('permissions that are not a list count as none', async () => {
+    // (MariaDB refuses invalid JSON in the column; SQLite would also hit the parse guard)
+    const { token } = await worker('{"can_record_milk":true}', ['can_record_milk'])
     const res = await postMilk(token)
     expect(res.status).toBe(403)
     expect(res.headers[HEADER]).toBe('1')

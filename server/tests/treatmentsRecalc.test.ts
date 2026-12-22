@@ -234,6 +234,18 @@ describe('withdrawal follow-through: medicines and animals', () => {
     expect(secs(after.withdrawal_end_meat)).toBe(endAfter(after, 20))
   })
 
+  it('a cow treated while milking keeps her milk withdrawal after a phase change', async () => {
+    const animal = await createAnimal()
+    const med = await createMedication()
+    const tid = await treat(animal, [med], -1)
+    await db('animals').where({ id: animal }).update({ life_phase_override: 'heifer' })
+
+    const res = await putMed(med, { withdrawal_milk_days: 5 })
+    expect(res.body.withdrawal_recalc.treatments).toBe(1)
+    const after = await treatment(tid)
+    expect(secs(after.withdrawal_end_milk)).toBe(endAfter(after, 5))
+  })
+
   it('a meat-only change leaves the milk end', async () => {
     const animal = await createAnimal()
     const med = await createMedication({ withdrawal_meat_days: 10 })
