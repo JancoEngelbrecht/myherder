@@ -1154,6 +1154,16 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 ---
 
+### Phase 27: Settings Follow Through: Medicine Withdrawal Times and Worker Permissions — BUILT 2026-12-22 (deploy pending)
+
+**Goal:** From a check of every setting (2026-12-17): (A) changing a medicine's withdrawal time doesn't update cows already on withdrawal, so a longer time lets their milk count as clean too early: recalculate running withdrawals, discard milk recorded in the added days, and show the admin what changed; (B) a worker's permissions/role live in the login token and only change when it renews (up to 7 days): read them from the user row on each request and let the app renew its login quietly.
+
+> Sub-plan: [plans/settings-follow-through.md](plans/settings-follow-through.md)
+
+**Deliverable:** A medicine or worker setting change takes effect on existing records and sessions at once, and the admin sees what it changed.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |
