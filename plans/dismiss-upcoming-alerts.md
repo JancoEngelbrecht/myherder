@@ -28,6 +28,7 @@ Checked against main d8ae0c93 (Phase 26 live: screens read the device first, sav
 Found on Angora, 2026-12-17:
 
 **A. Dismiss.** Cow 2314 was checked on her heat day and wasn't on heat. The team wanted to clear the alert, but:
+
 1. Dismiss shows only on **Needs Attention** (overdue) rows, so a heat due today can't be dismissed until tomorrow.
 2. Dismiss hides more than the one alert. It sets `breeding_events.dismissed_at` on the **event**, and every alert of that event (heat, preg check, calving, dry-off) filters `whereNull('be.dismissed_at')`. Dismissing 2314's heat would also hide her 31 Dec preg check, in the list and on the phones. The dry-off **Reject** button also hides the calving alert.
 
@@ -62,6 +63,7 @@ Found on Angora, 2026-12-17:
 ## Contract (fixed: slices build against this)
 
 ### A. Dismiss one alert
+
 - **Migration 049** (046 went to the late morning session, 047 + 048 are reserved by Phase 29): `breeding_events.dismissed_alerts` TEXT NULL: JSON array of `heat | preg_check | calving | dry_off`. In `jsonColumns`, so API and pull return an array or `null`.
 - `dismissed_at` keeps its meaning: set = all alerts of the event hidden (old rows, old app versions). New dismissals don't set it.
 - Hidden when `dismissed_at IS NOT NULL` or `dismissed_alerts` contains the type. SQL: `(be.dismissed_alerts IS NULL OR be.dismissed_alerts NOT LIKE '%"<type>"%')` (dialect-neutral). Server helper `whereAlertNotDismissed(q, type)` in `breedingDueService.ts`; client `isAlertDismissed(event, type)` in `client/src/config/breedingEventTypes.ts`.
@@ -71,6 +73,7 @@ Found on Angora, 2026-12-17:
 - Client store: `dismissEvent(id, alertType, reason = '')`, `dismissBatch(items, reason = '')`.
 
 ### B. Heat window
+
 - `HEAT_WINDOW_DAYS = 2` (server `server/helpers/breedingSchemas.ts`, client copy in `client/src/config/breedingEventTypes.ts`, clientParity test).
 - Heat alert is **coming up** while `expected_next_heat >= today - (HEAT_WINDOW_DAYS - 1)` (so the expected day and the day after), and **overdue** only when `expected_next_heat <= today - HEAT_WINDOW_DAYS`. Other alert types unchanged.
 - Heat items get `heat_day: 1 | 2` (1 = expected day, 2 = day after; absent before the window). The list labels: day 1 "Heat today" / "Hitte vandag", day 2 "Heat: day 2" / "Hitte: dag 2". Coming-up heats sort with day 2 first.
@@ -78,6 +81,7 @@ Found on Angora, 2026-12-17:
 - **Overdue calving has no lookback limit:** `overdueQuery('expected_calving', 'calving')` drops the `>= today - days.overdue` bound and instead excludes animals with status `sold`/`dead`. `whereNotReplaced` (calving/abortion/negative check/new service) still clears it. Other overdue types keep the 30-day window. The push digest's overdue count includes these (one digest line, not one alert per cow). Items carry `days_late`.
 
 ### C. Settings update open cycles
+
 - **Open cycle of an animal:** its breeding events dated after its latest `calving | lambing | abortion | preg_check_negative` (all events if none), for animals not deleted and not `sold`/`dead`. No stale guard (decided 2026-12-17): every open cycle is recalculated; on Angora the only "late" ones are 4 Ayrshires dried off and due Nov–Dec 2026, i.e. pregnant and late or calving not logged yet, so they should keep following the settings.
 - **Recalc rule, per event in an open cycle:**
   - `heat_observed`, `ai_insemination`, `bull_service`: compute `calcDates(type, event_date, old)` and `calcDates(type, event_date, new)`. For each of the four date fields, change it to the new value **only if the stored value equals the old computed value** (so a date someone edited by hand is kept).
@@ -105,19 +109,19 @@ Found on Angora, 2026-12-17:
 
 ## Progress Board
 
-| Slice | What | Depends on | Can run alongside | Status |
-|---|---|---|---|---|
-| A1 | Server: `dismissed_alerts`, dismiss routes, due queries | — | — | TODO |
-| A2 | Client store + offline mirror for dismiss | A1 contract | A1 | TODO |
-| A3 | Alert row component + Dismiss on every row | A2 | C1 | TODO |
-| B1 | Server: 2-day heat window | A1 | A3, C1 | TODO |
-| B2 | Client: heat window offline + labels | A3, B1 contract | C1 | TODO |
-| C1 | Server: `recalcOpenCycles` + breed type hook | A1 | A3, B2 | TODO |
-| C2 | Admin UI note + toast; one-off script | C1 | — | TODO |
-| C3 | Animal breed change recalcs (after Phase 24 ships) | C1, Phase 24 | — | TODO |
-| D | Docs + full gate + manual check | all above | — | TODO |
-| H | Docker harness `--slice 25` + slice 26.3 check update | A3, B2, C2 | — | TODO |
-| E | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H | — | TODO |
+| Slice | What                                                            | Depends on      | Can run alongside | Status |
+| ----- | --------------------------------------------------------------- | --------------- | ----------------- | ------ |
+| A1    | Server: `dismissed_alerts`, dismiss routes, due queries         | —               | —                 | TODO   |
+| A2    | Client store + offline mirror for dismiss                       | A1 contract     | A1                | TODO   |
+| A3    | Alert row component + Dismiss on every row                      | A2              | C1                | TODO   |
+| B1    | Server: 2-day heat window                                       | A1              | A3, C1            | TODO   |
+| B2    | Client: heat window offline + labels                            | A3, B1 contract | C1                | TODO   |
+| C1    | Server: `recalcOpenCycles` + breed type hook                    | A1              | A3, B2            | TODO   |
+| C2    | Admin UI note + toast; one-off script                           | C1              | —                 | TODO   |
+| C3    | Animal breed change recalcs (after Phase 24 ships)              | C1, Phase 24    | —                 | TODO   |
+| D     | Docs + full gate + manual check                                 | all above       | —                 | TODO   |
+| H     | Docker harness `--slice 25` + slice 26.3 check update           | A3, B2, C2      | —                 | TODO   |
+| E     | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H            | —                 | TODO   |
 
 ## Progress Log
 
