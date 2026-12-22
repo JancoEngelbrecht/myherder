@@ -1126,13 +1126,13 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 25: Dismiss Upcoming Breeding Alerts — PLANNED
+### Phase 25: Dismiss Upcoming Breeding Alerts — BUILT (branch phase-25-dismiss-alerts, all checks green 2026-12-22; deploy + Ayrshire one-off pending)
 
-**Goal:** Found on Angora (2026-12-17): a heat alert can only be dismissed once it is overdue, and dismissing hides every alert of that breeding event (heat, preg check, calving, dry-off), not just the one tapped. Make a dismissal per alert type (new `breeding_events.dismissed_alerts`, migration 046), then show Dismiss on coming-up heats, preg checks and calvings too.
+**Goal:** Found on Angora (2026-12-17): a heat alert can only be dismissed once it is overdue, and dismissing hides every alert of that breeding event (heat, preg check, calving, dry-off), not just the one tapped. Make a dismissal per alert type (new `breeding_events.dismissed_alerts`, migration 049), then show Dismiss on coming-up heats, preg checks and calvings too.
 
 > Sub-plan: [plans/dismiss-upcoming-alerts.md](plans/dismiss-upcoming-alerts.md)
 
-**Deliverable:** A farmer can dismiss any alert the moment it shows, and only that alert goes; the cow's other alerts still come, in the list and on the phones.
+**Deliverable:** A farmer can dismiss any alert the moment it shows, and only that alert goes; the cow's other alerts still come, in the list and on the phones. Also: a heat alert stays two days, a late calving stays until logged, and changing a breed's timing days moves the dates of open cycles.
 
 ---
 
