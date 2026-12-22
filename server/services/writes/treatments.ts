@@ -7,6 +7,7 @@ const { findAnimal, findInFarm, findExistingForCreate } = require('./lookups')
 const { recordTombstone } = require('./tombstones')
 const { audit } = require('./audit')
 const { calcWithdrawalDates } = require('../withdrawalService')
+const { discardForWithdrawal } = require('./milkRecords')
 const { computeLifePhase, NON_MILKING_PHASES } = require('../../helpers/lifePhase')
 import type { WriteContext } from './context'
 
@@ -419,6 +420,189 @@ export async function removeBatch(ctx: WriteContext, batchId: string) {
   return { count: ids.length }
 }
 
+// ── Withdrawal follow-through (Phase 27; Phase 28's edit reuses medicinesOf) ──
+
+const toIso = (v: unknown): string | null =>
+  v == null || v === ''
+    ? null
+    : v instanceof Date
+      ? v.toISOString()
+      : new Date(String(v)).toISOString()
+
+/** Same moment to the second: MySQL DATETIME drops milliseconds. */
+const sameMoment = (a: string | null, b: string | null) =>
+  a === b || (!!a && !!b && Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000))
+
+/** Medicine ids per treatment: the junction rows, else the row's own medication_id (old rows). */
+export async function medicinesOf(
+  ctx: WriteContext,
+  treatments: Array<{ id: string; medication_id?: string | null }>
+): Promise<Map<string, string[]>> {
+  const byTreatment = new Map<string, string[]>()
+  const ids = treatments.map((t) => t.id)
+  for (let i = 0; i < ids.length; i += 200) {
+    const rows = await ctx
+      .trx('treatment_medications')
+      .whereIn('treatment_id', ids.slice(i, i + 200))
+      .select('treatment_id', 'medication_id')
+    for (const row of rows) {
+      const list = byTreatment.get(row.treatment_id) ?? []
+      list.push(row.medication_id)
+      byTreatment.set(row.treatment_id, list)
+    }
+  }
+  for (const t of treatments) {
+    if (!byTreatment.has(t.id) && t.medication_id) byTreatment.set(t.id, [t.medication_id])
+  }
+  return byTreatment
+}
+
+export interface WithdrawalRecalc {
+  treatments: number
+  animals: Array<{
+    id: string
+    tag_number: string
+    treatment_id: string
+    old_end_milk: string | null
+    new_end_milk: string | null
+    old_end_meat: string | null
+    new_end_meat: string | null
+  }>
+  discarded_milk: Array<{
+    id: string
+    animal_id: string
+    tag_number: string
+    recording_date: string
+    session: string
+    litres: number
+  }>
+}
+
+/**
+ * A medicine's withdrawal time changed: running withdrawals that use it get new end
+ * dates (both directions), worked out from all of the treatment's medicines at their
+ * current values. Finished withdrawals stay as given. Milk recorded in the days a
+ * longer withdrawal adds is marked discarded. Same transaction as the medicine edit.
+ */
+export async function recalcWithdrawals(
+  ctx: WriteContext,
+  medicationId: string
+): Promise<WithdrawalRecalc> {
+  const result: WithdrawalRecalc = { treatments: 0, animals: [], discarded_milk: [] }
+  const med = await ctx
+    .trx('medications')
+    .where({ id: medicationId })
+    .where('farm_id', ctx.farmId)
+    .first()
+  if (!med) return result
+
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const hours = (h: number, d: number) => (Number(h) || 0) + (Number(d) || 0) * 24
+  const maxHours = Math.max(
+    hours(med.withdrawal_milk_hours, med.withdrawal_milk_days),
+    hours(med.withdrawal_meat_hours, med.withdrawal_meat_days)
+  )
+  // Older treatments can't reach the future under the new time
+  const since = new Date(now.getTime() - maxHours * 3600_000).toISOString()
+
+  const candidates = await ctx
+    .trx('treatments as t')
+    .join('animals as a', 'a.id', 't.animal_id')
+    .where('t.farm_id', ctx.farmId)
+    .whereNull('a.deleted_at')
+    .where(function (this: any) {
+      this.where('t.medication_id', medicationId).orWhereExists(function (this: any) {
+        this.select(1)
+          .from('treatment_medications as tm')
+          .whereRaw('tm.treatment_id = t.id')
+          .where('tm.medication_id', medicationId)
+      })
+    })
+    .where(function (this: any) {
+      this.where('t.withdrawal_end_milk', '>', nowIso)
+        .orWhere('t.withdrawal_end_meat', '>', nowIso)
+        .orWhere('t.treatment_date', '>', since)
+    })
+    .select('t.*')
+    .orderBy('t.treatment_date')
+    .orderBy('t.id')
+  if (!candidates.length) return result
+
+  const medsByTreatment = await medicinesOf(ctx, candidates)
+  const allMedIds = [...new Set([...medsByTreatment.values()].flat())]
+  // By id, inactive ones included: a deactivated medicine still on a treatment counts
+  const medRows = await ctx.trx('medications').where('farm_id', ctx.farmId).whereIn('id', allMedIds)
+  const medMap = new Map<string, any>(medRows.map((m: any) => [m.id, m]))
+  const animalIds = [...new Set(candidates.map((t: any) => t.animal_id))]
+  const animalRows = await ctx.trx('animals').where('farm_id', ctx.farmId).whereIn('id', animalIds)
+  const animals = new Map<string, any>(animalRows.map((a: any) => [a.id, a]))
+  const cache = newCache()
+  const isFuture = (end: string | null) => !!end && end > nowIso
+
+  for (const t of candidates) {
+    const animal = animals.get(t.animal_id)
+    const meds = (medsByTreatment.get(t.id) ?? [])
+      .filter((id) => medMap.has(id))
+      .map((id) => ({ medication_id: id }))
+    if (!animal || !meds.length) continue
+    const treatmentDate = toIso(t.treatment_date) as string
+    const ends = withdrawalEnds(
+      treatmentDate,
+      meds,
+      medMap,
+      await skipsMilkWithdrawal(ctx, animal, cache)
+    )
+    const oldMilk = toIso(t.withdrawal_end_milk)
+    const oldMeat = toIso(t.withdrawal_end_meat)
+    // A finished withdrawal stays as it was given (per milk / meat)
+    const newMilk = isFuture(oldMilk) || isFuture(ends.milk) ? ends.milk : oldMilk
+    const newMeat = isFuture(oldMeat) || isFuture(ends.meat) ? ends.meat : oldMeat
+    if (sameMoment(oldMilk, newMilk) && sameMoment(oldMeat, newMeat)) continue
+
+    const updates = {
+      withdrawal_end_milk: newMilk,
+      withdrawal_end_meat: newMeat,
+      updated_at: nowIso,
+    }
+    await ctx.trx(table).where({ id: t.id }).where('farm_id', ctx.farmId).update(updates)
+    await audit(ctx, 'update', AUDIT_TYPE, t.id, {
+      oldValues: { withdrawal_end_milk: oldMilk, withdrawal_end_meat: oldMeat },
+      newValues: { ...updates, _medication_change: medicationId },
+    })
+    result.treatments++
+    result.animals.push({
+      id: animal.id,
+      tag_number: animal.tag_number,
+      treatment_id: t.id,
+      old_end_milk: oldMilk,
+      new_end_milk: newMilk,
+      old_end_meat: oldMeat,
+      new_end_meat: newMeat,
+    })
+
+    if (newMilk && (!oldMilk || Date.parse(newMilk) > Date.parse(oldMilk))) {
+      const discarded = await discardForWithdrawal(ctx, {
+        animalId: animal.id,
+        fromDate: oldMilk ?? treatmentDate,
+        milkEnd: newMilk,
+        source: medicationId,
+      })
+      for (const row of discarded) {
+        result.discarded_milk.push({
+          id: row.id,
+          animal_id: animal.id,
+          tag_number: animal.tag_number,
+          recording_date: String(row.recording_date).slice(0, 10),
+          session: row.session,
+          litres: Number(row.litres),
+        })
+      }
+    }
+  }
+  return result
+}
+
 module.exports = {
   entityType,
   table,
@@ -433,4 +617,6 @@ module.exports = {
   update,
   remove,
   removeBatch,
+  medicinesOf,
+  recalcWithdrawals,
 }
