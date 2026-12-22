@@ -109,19 +109,19 @@ Found on Angora, 2026-12-17:
 
 ## Progress Board
 
-| Slice | What                                                            | Depends on      | Can run alongside | Status |
-| ----- | --------------------------------------------------------------- | --------------- | ----------------- | ------ |
-| A1    | Server: `dismissed_alerts`, dismiss routes, due queries         | —               | —                 | TODO   |
-| A2    | Client store + offline mirror for dismiss                       | A1 contract     | A1                | TODO   |
-| A3    | Alert row component + Dismiss on every row                      | A2              | C1                | TODO   |
-| B1    | Server: 2-day heat window                                       | A1              | A3, C1            | TODO   |
-| B2    | Client: heat window offline + labels                            | A3, B1 contract | C1                | TODO   |
-| C1    | Server: `recalcOpenCycles` + breed type hook                    | A1              | A3, B2            | TODO   |
-| C2    | Admin UI note + toast; one-off script                           | C1              | —                 | TODO   |
-| C3    | Animal breed change recalcs (after Phase 24 ships)              | C1, Phase 24    | —                 | TODO   |
-| D     | Docs + full gate + manual check                                 | all above       | —                 | TODO   |
-| H     | Docker harness `--slice 25` + slice 26.3 check update           | A3, B2, C2      | —                 | TODO   |
-| E     | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H            | —                 | TODO   |
+| Slice | What                                                            | Depends on      | Can run alongside | Status                 |
+| ----- | --------------------------------------------------------------- | --------------- | ----------------- | ---------------------- |
+| A1    | Server: `dismissed_alerts`, dismiss routes, due queries         | —               | —                 | DONE (b398c16b)        |
+| A2    | Client store + offline mirror for dismiss                       | A1 contract     | A1                | DONE (b398c16b)        |
+| A3    | Alert row component + Dismiss on every row                      | A2              | C1                | DONE (b398c16b)        |
+| B1    | Server: 2-day heat window                                       | A1              | A3, C1            | DONE (b398c16b)        |
+| B2    | Client: heat window offline + labels                            | A3, B1 contract | C1                | DONE (b398c16b)        |
+| C1    | Server: `recalcOpenCycles` + breed type hook                    | A1              | A3, B2            | DONE (d5d5672d)        |
+| C2    | Admin UI note + toast; one-off script                           | C1              | —                 | DONE (d5d5672d)        |
+| C3    | Animal breed change recalcs (after Phase 24 ships)              | C1, Phase 24    | —                 | DONE (d5d5672d)        |
+| D     | Docs + full gate + manual check                                 | all above       | —                 | DONE (c3e5be58)        |
+| H     | Docker harness `--slice 25` + slice 26.3 check update           | A3, B2, C2      | —                 | DONE (0a06f103)        |
+| E     | Review (separate agent), ship, run the Ayrshire one-off on prod | D, H            | —                 | REVIEWED; ship pending |
 
 ## Progress Log
 
