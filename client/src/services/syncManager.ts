@@ -535,6 +535,8 @@ async function pushChanges() {
 /** One push. `more`: it stopped early and got an answer, so another round may go now. */
 async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
   const farm = openFarm()
+  // This sync was stopped for another farm: no further round
+  if (running?.controller.signal.aborted) throw new FarmLeftError()
   // Snapshot + mark in one transaction so enqueue() never merges into an entry
   // whose data is already on its way to the server.
   const me = (await currentUser())?.id
@@ -555,6 +557,8 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
 
   try {
     const deviceId = await ensureDeviceId()
+    // The login (token) may already be the next farm's: never send this farm's changes with it
+    if (openFarm() !== farm) throw new FarmLeftError()
     const { data: response } = await api.post(
       '/sync/push',
       {
@@ -578,8 +582,16 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
     }
     answered = true
   } catch (err) {
-    if (openFarm() !== farm) {
+    if (err instanceof FarmLeftError || openFarm() !== farm) {
       // Left the farm: its entries stay in its own queue, in flight, and are sent again later
+      throw new FarmLeftError()
+    } else if (axios.isCancel(err)) {
+      // Stopped by the app: it may have reached the server, but says nothing about the signal
+      await db.syncQueue
+        .where('autoId')
+        .anyOf(batch.map((e) => e.autoId))
+        .modify({ sent: true })
+      throw new FarmLeftError()
     } else if (isOfflineError(err)) {
       // No answer: the server may have applied them. Later edits must not fold in.
       await db.syncQueue
@@ -774,7 +786,7 @@ async function offlineWindowFrom(tableName: string): Promise<string | null> {
  * sends recent rows, older history stays online-only. Runs on every pull, so
  * rows cached by history screens do not pile up again.
  */
-async function pruneOutsideWindow(tableName: string, window: PullWindow) {
+async function pruneOutsideWindow(tableName: string, window: PullWindow, stay?: () => void) {
   const table = db.table(tableName)
   // Only an indexed column can be range-queried; anything else would fail every pull
   if (!table.schema.indexes.some((idx) => idx.name === window.column)) {
@@ -782,7 +794,10 @@ async function pruneOutsideWindow(tableName: string, window: PullWindow) {
     return
   }
   const ids = (await table.where(window.column).below(window.from).primaryKeys()) as string[]
-  await inChunks(ids, (chunk) => deleteChunk(tableName, chunk))
+  await inChunks(ids, (chunk) => {
+    stay?.()
+    return deleteChunk(tableName, chunk)
+  })
 }
 
 /**
@@ -794,7 +809,9 @@ async function reconcileTable(
   tableName: string,
   records: any[],
   snapshotAt: string,
-  window?: PullWindow
+  window?: PullWindow,
+  /** Throws once the farm this pull is for was left (see pullChanges). */
+  stay?: () => void
 ) {
   const table = db.table(tableName)
   const serverIds = new Set(records.map((r) => r.id))
@@ -818,9 +835,10 @@ async function reconcileTable(
       if (!(Date.parse(row.updated_at) >= snapshotMs)) stale.push(row.id)
     }
   }
-  await inChunks(stale, (chunk) =>
-    deleteChunk(tableName, chunk, (row) => Date.parse(row.updated_at) >= snapshotMs)
-  )
+  await inChunks(stale, (chunk) => {
+    stay?.()
+    return deleteChunk(tableName, chunk, (row) => Date.parse(row.updated_at) >= snapshotMs)
+  })
   return stale.length
 }
 
@@ -913,7 +931,7 @@ async function pullChanges(fullPull = false) {
       if (!Array.isArray(records)) continue
       const window: PullWindow | undefined = data.windows?.[tableName]
       stay()
-      if (window) await pruneOutsideWindow(tableName, window)
+      if (window) await pruneOutsideWindow(tableName, window, stay)
       let removed = 0
       if (isFull) {
         stay()
@@ -921,7 +939,8 @@ async function pullChanges(fullPull = false) {
           tableName,
           records,
           data.syncedAt || new Date().toISOString(),
-          window
+          window,
+          stay
         )
       }
       await inChunks(records, (chunk) => {

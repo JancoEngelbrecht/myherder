@@ -21,10 +21,16 @@ export const offlineReady = ref(false)
 const updateWaiting = ref(false)
 
 let checks = 0
+let checkedFor = ''
 
 export async function checkOfflineReady(): Promise<void> {
   const check = ++checks
-  const farmId = useAuthStore().user?.farm_id
+  const user = useAuthStore().user
+  const farmId = user?.farm_id
+  // Another worker or farm: what was true for the one before says nothing
+  const who = `${farmId}:${user?.id}`
+  if (who !== checkedFor) offlineReady.value = false
+  checkedFor = who
   if (!farmId) {
     offlineReady.value = false
     return
@@ -89,6 +95,11 @@ export function useOfflineReadyMessage(needRefresh: Ref<boolean>) {
       toastId = null
     }
     await checkOfflineReady()
+    // An update arrived after it showed: the banner takes the place
+    if (toastId !== null && (needRefresh.value || updateWaiting.value)) {
+      dismiss(toastId)
+      toastId = null
+    }
     const user = auth.user
     if (disposed || !offlineReady.value || !user?.farm_id) return
     // A super admin only looks into the farm, on their own device

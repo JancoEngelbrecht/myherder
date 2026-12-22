@@ -236,3 +236,22 @@ describe('the message', () => {
     expect(messages()).toEqual([])
   })
 })
+
+describe('review 26.4', () => {
+  it('the message goes when an update arrives after it showed', async () => {
+    await start()
+    expect(messages()).toEqual(READY)
+    needRefresh.value = true
+    await flushPromises()
+    expect(messages()).toEqual([])
+  })
+
+  it('another worker never sees "ready" from the worker before, not even for a moment', async () => {
+    await start()
+    expect(offlineReady.value).toBe(true)
+    meta.value = undefined
+    auth.user = { id: 'someone-else', farm_id: 'f1' }
+    await nextTick()
+    expect(offlineReady.value).toBe(false)
+  })
+})

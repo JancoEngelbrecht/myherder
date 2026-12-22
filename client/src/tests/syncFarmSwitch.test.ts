@@ -202,3 +202,49 @@ describe('a first download that never finished', () => {
     expect(api.get).not.toHaveBeenCalled()
   })
 })
+
+describe('a push of a farm that was left (review 26.4)', () => {
+  const entry = (id: string) => ({
+    id,
+    entityType: 'animals',
+    action: 'create',
+    data: { id },
+    createdAt: '2026-12-20T05:00:00.000Z',
+    attempts: 0,
+  })
+
+  it('is not sent when the farm is switched after its changes were picked', async () => {
+    await db.syncQueue.add(entry('a-1'))
+    // The switch happens while the push looks up the device id (the token is already B's)
+    const meta = db.syncMeta
+    const original = meta.get.bind(meta)
+    vi.spyOn(meta, 'get').mockImplementation((async (key: any) => {
+      const value = await original(key)
+      if (key === 'deviceId') await initDb('farm-b')
+      return value
+    }) as any)
+    api.get.mockResolvedValue(pull([]))
+    await sync()
+    expect(api.post).not.toHaveBeenCalled()
+    await initDb('farm-a')
+    expect((await db.syncQueue.toArray()).map((e: any) => e.id)).toEqual(['a-1'])
+  })
+
+  it('stopped for the next farm: the connection stays online, the next farm is downloaded', async () => {
+    await db.syncQueue.add(entry('a-1'))
+    const held = heldRequest()
+    api.post.mockImplementationOnce(held.call)
+    api.get.mockResolvedValue(pull(['cow-of-b']))
+    const old = sync()
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    await initDb('farm-b')
+    await initialSync()
+    await old
+    expect(connection.value).toBe('online')
+    expect(await tags()).toEqual(['cow-of-b'])
+    expect(api.post).toHaveBeenCalledTimes(1)
+    await initDb('farm-a')
+    // Still waiting in its own farm (in flight, so it is never folded into)
+    expect((await db.syncQueue.toArray()).map((e: any) => e.id)).toEqual(['a-1'])
+  })
+})
