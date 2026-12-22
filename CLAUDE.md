@@ -24,6 +24,7 @@ npm test                  # backend (Jest); one file: npm test -- --testPathPatt
 npm run test:mysql        # backend on real MariaDB (prod engine), TZ=UTC; docker command in scripts/test-mysql.js
 cd client && npm run test:run    # frontend (Vitest); one file: npx vitest run src/tests/AnimalCard.test.js
 npm run test:weak-signal  # Playwright, weak/no signal (~10 min; `-- main late` runs only those). Build client first
+npm run test:prod-e2e     # production stack in Docker, 5 network profiles (~30 min); `-- --slice 26.4`, `-- --update-from origin/main`, `-- --dist client/dist`
 npm run test:push-e2e     # Docker push delivery test
 
 npm run lint              # lint:fix to repair

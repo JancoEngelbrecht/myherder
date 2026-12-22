@@ -17,6 +17,15 @@ Moved out of `CLAUDE.md` (the rules most tasks need stay there). Keep this file 
 - **Milk withdrawal warnings** (`services/milkWithdrawals.ts`) are lifted only by a server answer, never by the phone's own list.
 - **Sync on opening:** `scheduleOpenSync()` syncs 2 s after opening when the last pull is over 5 minutes old or was made by a build with a lower `PULL_FORMAT`. Raise `PULL_FORMAT` (`syncManager.ts`) when a pull starts carrying new data.
 
+## Ready to work without signal (Phase 26.4)
+
+- **Ready** = the app is saved (the service worker registration has an `active` worker; it only gets there when every precached file is stored) **and** the open farm's first download finished (`lastPullTimestamp` in that farm's database). Checked from the device's state by `checkOfflineReady()` (`composables/useOfflineReady.ts`), not from the plugin's `offlineReady` event, which fires once at install, before there is data. `farmIsOnDevice()` (`utils/phoneRead.ts`) is strict: unreadable storage or another farm's database still open = not ready (unlike `phoneFinishedPull()`, which says yes for lists).
+- **Message** (toast, 8 s): once per worker per farm on the device, remembered in `localStorage` `offline_ready_shown:<farmId>:<userId>` (logout deletes the farm database, so the mark can't live there). It waits while a route has no `requiresAuth` or has `meta.form` (the milk screen), an update waits (`needRefresh` or `registration.waiting`), a farm is being left, or the app is hidden; a form that opens removes it. Never for a super admin. Started once by `UpdateBanner`.
+- **SyncPanel** line "Work without signal: Ready / Not ready yet", rechecked each time the panel opens.
+- **A sync belongs to one farm and login:** `pullChanges` checks before every write that `openFarm()` (login counter raised at logout + `db.name`) is unchanged, else it throws `FarmLeftError` and writes nothing more; a push answered after a switch applies nothing (queue numbers repeat across farms) and leaves its entries in their own farm's queue (in flight, sent again later). `initialSync()` for a new farm aborts a sync still running for another one (`running.controller`) and runs at once; a cancelled request never marks the signal weak. `initialSync` shows the open farm's own last sync time.
+- **Interrupted first download:** `scheduleOpenSync()` also syncs (online, farm open) when no pull ever finished, 2 s after opening.
+- Harness: `npm run test:prod-e2e -- --slice 26.4` (fresh device on good and slow, an app file held back, milk screen first, shared device, farm switch during a download, all ten screens offline after "ready").
+
 ## Sync API
 
 - `GET /api/sync/health` — no auth, returns `{ ok, timestamp }` (connectivity check)
