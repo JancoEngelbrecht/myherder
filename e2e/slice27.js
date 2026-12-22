@@ -65,6 +65,7 @@ async function withdrawal(ctx) {
     [cowId, oldEndDate]
   )
 
+  const created = [today.id]
   const watch = collector(base, 'admin')
   const phone = await newPhone(browser, watch)
   const { page, context } = phone
@@ -127,8 +128,21 @@ async function withdrawal(ctx) {
         body: { animal_id: cowId, session: 'evening', litres: 7, recording_date: phoneDate(0) },
       })
     ).json
+    created.push(fresh.id)
     check('withdrawal: new milk on an added day is discarded on arrival', !!fresh.milk_discarded)
   } finally {
+    // Leave the seed as found: the other slices expect only the seeded cow on withdrawal
+    // (and slice keys "25"/"27" run before "26.x")
+    await cleanUp({
+      base,
+      db,
+      token,
+      cowId,
+      medId: med.id,
+      treatmentId: treatment.id,
+      created,
+      inWindow,
+    })
     check(
       'withdrawal: no page errors, console errors, error answers or foreign requests',
       watch.problems.length === 0,
@@ -136,6 +150,24 @@ async function withdrawal(ctx) {
     )
     await context.close()
   }
+}
+
+async function cleanUp({ base, db, token, cowId, medId, treatmentId, created, inWindow }) {
+  await api(base, `/api/treatments/${treatmentId}`, { method: 'DELETE', token })
+  for (const id of created) await api(base, `/api/milk-records/${id}`, { method: 'DELETE', token })
+  if (inWindow.length) {
+    // Test data in the harness's own MariaDB: put the seeded milkings back as they were
+    await db.rows(
+      `update milk_records set milk_discarded = 0, discard_reason = null where id in (?)`,
+      [inWindow.map((r) => r.id)]
+    )
+  }
+  await api(base, `/api/medications/${medId}`, { method: 'DELETE', token })
+  const left = await db.rows(
+    `select count(*) as n from treatments where animal_id = ? and withdrawal_end_milk > utc_timestamp()`,
+    [cowId]
+  )
+  check('withdrawal: cleaned up (C050 off withdrawal again)', Number(left[0].n) === 0)
 }
 
 async function permissions(ctx) {
