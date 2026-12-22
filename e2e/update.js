@@ -142,10 +142,10 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     const oldKeepsBoth = (await known(a)).join() === both
     if (oldKeepsBoth) console.log('  the earlier version already keeps every medicine')
     else check('before: without its second medicine', true)
-    check(
-      'before: the earlier version never says the device is ready',
-      (await messages(a.page)).length === 0
-    )
+    // Live versions from 26.4 on say it themselves (once per worker per farm)
+    if ((await messages(a.page)).length) {
+      console.log('  the earlier version already says the device is ready')
+    } else check('before: the earlier version never says the device is ready', true)
 
     for (const [name, phone, list, cow] of [
       ['A', a, milkA, cowA],
