@@ -821,7 +821,13 @@
     "needsAttention": "Benodig Aandag",
     "dismiss": "Verwerp",
     "dismissReason": "Rede (opsioneel)",
-    "dismissConfirm": "Verwerp hierdie waarskuwing? Dit sal nie weer verskyn nie.",
+    "dismissAlertConfirm": "Versteek die {alert}-waarskuwing vir {tag}? Haar ander waarskuwings bly.",
+    "alertName": {
+      "heat": "hits",
+      "preg_check": "dragtigheidstoets",
+      "calving": "kalf",
+      "dry_off": "droogmaak"
+    },
     "dismissAll": "Verwerp Almal",
     "dismissAllConfirm": "Verwerp al {count} agterstallige waarskuwings? Hulle sal nie weer verskyn nie.",
     "dismissed": "Verwerp",
@@ -852,7 +858,10 @@
       "overdueCalving": "Agterstallige Kalf",
       "overdueDryOff": "Agterstallige Droogmaak",
       "heiferReady": "Gereed vir teling",
-      "heiferReadyIn": "Teelouderdom oor {days}d"
+      "heiferReadyIn": "Teelouderdom oor {days}d",
+      "heatToday": "Hits vandag",
+      "heatDay2": "Hits: dag 2",
+      "calvingDaysLate": "Kalf {days} dae laat"
     },
     "dates": {
       "nextHeat": "Volgende Hits",

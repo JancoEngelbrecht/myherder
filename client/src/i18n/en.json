@@ -821,7 +821,13 @@
     "needsAttention": "Needs Attention",
     "dismiss": "Dismiss",
     "dismissReason": "Reason (optional)",
-    "dismissConfirm": "Dismiss this alert? It will not appear again.",
+    "dismissAlertConfirm": "Hide the {alert} alert for {tag}? Her other alerts stay.",
+    "alertName": {
+      "heat": "heat",
+      "preg_check": "preg check",
+      "calving": "calving",
+      "dry_off": "dry-off"
+    },
     "dismissAll": "Dismiss All",
     "dismissAllConfirm": "Dismiss all {count} overdue alerts? They will not appear again.",
     "dismissed": "Dismissed",
@@ -852,7 +858,10 @@
       "overdueCalving": "Overdue Calving",
       "overdueDryOff": "Overdue Dry-Off",
       "heiferReady": "Ready to breed",
-      "heiferReadyIn": "Breeding age in {days}d"
+      "heiferReadyIn": "Breeding age in {days}d",
+      "heatToday": "Heat today",
+      "heatDay2": "Heat: day 2",
+      "calvingDaysLate": "Calving {days} days late"
     },
     "dates": {
       "nextHeat": "Next Heat",

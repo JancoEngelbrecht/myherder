@@ -236,6 +236,13 @@ describe('breeding status transitions: client copy matches server', () => {
     }
   })
 
+  it('dismisses the same alert types and keeps a heat for the same days (phase 25)', () => {
+    const server = require('../helpers/breedingSchemas')
+    const client = require('../../client/src/config/breedingEventTypes')
+    expect([...client.DISMISSABLE_ALERTS].sort()).toEqual([...server.DISMISSABLE_ALERTS].sort())
+    expect(client.HEAT_WINDOW_DAYS).toBe(server.HEAT_WINDOW_DAYS)
+  })
+
   it('ends a pregnancy with the same events', () => {
     const { PREGNANCY_END_EVENTS: server } = require('../helpers/breedingSchemas')
     const { PREGNANCY_END_EVENTS: client } = require('../../client/src/config/breedingEventTypes')

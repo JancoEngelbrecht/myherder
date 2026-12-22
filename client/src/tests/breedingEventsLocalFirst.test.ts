@@ -419,9 +419,39 @@ describe('alerts, phone first', () => {
     expect(store.upcoming.heats).toHaveLength(1)
 
     connection.value = 'weak'
-    await store.dismissEvent('h1')
+    await store.dismissEvent('h1', 'heat')
 
     expect(store.upcoming.heats).toEqual([])
+  })
+
+  it('an offline heat dismiss keeps the same event’s preg check; the queue holds both types', async () => {
+    await markPulled()
+    await phoneHas([withHeat('h1', 'a1', 1, { expected_preg_check: addDays(today(), 3) })])
+    connection.value = 'offline'
+    await store.dismissEvent('h1', 'heat')
+
+    expect(store.upcoming.heats).toEqual([])
+    expect(store.upcoming.pregChecks.map((e: any) => e.id)).toEqual(['h1'])
+
+    await store.dismissEvent('h1', 'preg_check')
+    expect(store.upcoming.pregChecks).toEqual([])
+    const queued = await db.syncQueue.where('id').equals('h1').toArray()
+    expect(queued).toHaveLength(1)
+    expect(queued[0].data.dismissed_alerts).toEqual(['heat', 'preg_check'])
+  })
+
+  it('an old whole-event dismiss (dismissed_at) still hides every alert on the phone', async () => {
+    await markPulled()
+    await phoneHas([
+      withHeat('h1', 'a1', 1, {
+        expected_preg_check: addDays(today(), 3),
+        dismissed_at: '2026-03-01T00:00:00Z',
+      }),
+    ])
+    connection.value = 'offline'
+    await store.fetchUpcoming()
+    expect(store.upcoming.heats).toEqual([])
+    expect(store.upcoming.pregChecks).toEqual([])
   })
 
   it('uses the farm’s own alert windows kept on the phone', async () => {

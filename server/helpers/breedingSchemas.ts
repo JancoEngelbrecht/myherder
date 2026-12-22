@@ -64,6 +64,15 @@ export const ALERT_CLEARED_BY: Readonly<Record<string, readonly string[]>> = {
   dry_off: [...CYCLE_EVENTS, 'dry_off'],
 }
 
+// Phase 25: the alert types of an event that can be dismissed one by one
+// (breeding_events.dismissed_alerts). Mirrored in client/src/config/breedingEventTypes.ts.
+export const DISMISSABLE_ALERTS: readonly string[] = ['heat', 'preg_check', 'calving', 'dry_off']
+
+// Phase 25: a heat alert stays "coming up" on the expected day and the day after
+// (heat_day 1 and 2); it is overdue from the second day after. Client copy in
+// client/src/config/breedingEventTypes.ts (clientParity test).
+export const HEAT_WINDOW_DAYS = 2
+
 // Events that end a pregnancy (or show there is none): a service or expected
 // calving from before the latest of these belongs to an earlier cycle.
 // Mirrored in client/src/config/breedingEventTypes.ts (clientParity test).
@@ -162,6 +171,8 @@ module.exports = {
   HEIFER_EVENTS,
   ALERT_CLEARED_BY,
   PREGNANCY_END_EVENTS,
+  DISMISSABLE_ALERTS,
+  HEAT_WINDOW_DAYS,
   VALID_EVENT_TYPES,
   BIRTH_EVENT_TYPES,
   SERVICE_EVENT_TYPES,

@@ -16,6 +16,7 @@ import {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
   PREGNANCY_END_EVENTS,
+  dismissedAlerts,
 } from '../config/breedingEventTypes'
 import { useBreedingAlertsStore } from './breedingAlerts'
 import { deriveUpcoming, type AlertWindows } from '../utils/breedingUpcoming'
@@ -562,10 +563,18 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
   }
 
   // ── Dismiss ─────────────────────────────────────────────────────────────────
+  //
+  // One alert of an event (Phase 25): its type is added to `dismissed_alerts`, the
+  // event's other alerts stay. The patch carries the whole list (stored + new), so a
+  // queued patch merged with a later one still holds both; the server unions it with
+  // its own list and never refuses it as stale.
 
-  async function dismissEvent(id: string, reason = '') {
+  async function dismissEvent(id: string, alertType: string, reason = '') {
     const existing = await db.breedingEvents.get(id)
-    const patch = { dismissed_at: new Date().toISOString(), dismiss_reason: reason }
+    const patch = {
+      dismissed_alerts: [...new Set([...dismissedAlerts(existing), alertType])],
+      dismiss_reason: reason,
+    }
     const { result, queued } = await writeThrough({
       entityType: 'breedingEvents',
       action: 'update',
@@ -573,32 +582,55 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       data: patch,
       baseUpdatedAt: existing?.updated_at ?? null,
       request: async (config) =>
-        (await api.patch(`/breeding-events/${id}/dismiss`, { reason }, config)).data,
+        (
+          await api.patch(
+            `/breeding-events/${id}/dismiss`,
+            { reason, alert_type: alertType },
+            config
+          )
+        ).data,
     })
     const event = queued ? { ...existing, ...patch, id } : result
     await storeEvent(event)
     if (!queued) fetchUpcoming().catch(() => {})
-    // Kept on this phone (no signal): the phone's own list leaves it out
+    // Kept on this device (no signal): the device's own list leaves it out
     else await refreshUpcomingFromPhone().catch((e) => console.warn('[breedingEvents] alerts', e))
     return event
   }
 
-  async function dismissBatch(ids: string[], reason = '') {
-    const existing = (await db.breedingEvents.bulkGet(ids)).filter(Boolean)
-    const patch = { dismissed_at: new Date().toISOString(), dismiss_reason: reason }
+  /** One alert of each event (`items`: event id + its alert type), e.g. Dismiss all. */
+  async function dismissBatch(items: Array<{ id: string; alert_type: string }>, reason = '') {
+    const ids = [...new Set(items.map((i) => i.id))]
+    const existing = new Map(
+      (await db.breedingEvents.bulkGet(ids)).filter(Boolean).map((e: any) => [e.id, e])
+    )
+    const patches = new Map(
+      ids.map((id) => [
+        id,
+        {
+          dismissed_alerts: [
+            ...new Set([
+              ...dismissedAlerts(existing.get(id)),
+              ...items.filter((i) => i.id === id).map((i) => i.alert_type),
+            ]),
+          ],
+          dismiss_reason: reason,
+        },
+      ])
+    )
     const { queued } = await writeThroughBatch({
       entityType: 'breedingEvents',
       changes: ids.map((id) => ({
         id,
-        data: patch,
-        baseUpdatedAt: existing.find((e: any) => e.id === id)?.updated_at ?? null,
+        data: patches.get(id),
+        baseUpdatedAt: existing.get(id)?.updated_at ?? null,
       })),
-      request: (config) => api.patch('/breeding-events/dismiss-batch', { ids, reason }, config),
+      request: (config) => api.patch('/breeding-events/dismiss-batch', { items, reason }, config),
     })
-    if (existing.length) {
-      await db.breedingEvents.bulkPut(existing.map((e: any) => ({ ...e, ...patch })))
-    }
+    const updated = [...existing.values()].map((e: any) => ({ ...e, ...patches.get(e.id) }))
+    for (const e of updated) await storeEvent(e)
     if (!queued) fetchUpcoming().catch(() => {})
+    else await refreshUpcomingFromPhone().catch((e) => console.warn('[breedingEvents] alerts', e))
   }
 
   // ── Delete ───────────────────────────────────────────────────────────────────

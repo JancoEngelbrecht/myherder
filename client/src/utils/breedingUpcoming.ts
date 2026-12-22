@@ -2,7 +2,7 @@
  * What breeding work is due, worked out on the phone from the cached events and animals:
  * the offline mirror of GET /api/breeding-events/upcoming (server/services/breedingDueService.ts).
  */
-import { ALERT_CLEARED_BY } from '../config/breedingEventTypes'
+import { ALERT_CLEARED_BY, HEAT_WINDOW_DAYS, isAlertDismissed } from '../config/breedingEventTypes'
 import { computeLifePhase } from './lifePhase'
 import { farmDate, addDays } from './farmTime'
 
@@ -20,6 +20,9 @@ const DEFAULT_WINDOWS = {
 export type AlertWindows = Partial<Record<keyof typeof DEFAULT_WINDOWS, number>>
 const BREEDING_AGE_DEFAULT = 15
 const AVG_MONTH_MS = 30.44 * DAY_MS
+/** Whole days from `from` to `to` (both YYYY-MM-DD), as the server's daysBetween. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
 
 // Alert type raised by each expected-date column (as the server)
 const ALERT_COLUMNS = [
@@ -119,9 +122,11 @@ function deriveHeifersReady(
 
 /**
  * Offline mirror of GET /api/breeding-events/upcoming over the cached events and
- * animals: same windows, dismissed events left out, dry-offs only for pregnant
- * animals, and an alert clears once the animal has a later event of the alert's
- * ALERT_CLEARED_BY set (Phase 20E).
+ * animals: same windows, dismissed alerts left out (the whole event, or that alert
+ * type: Phase 25), dry-offs only for pregnant animals, and an alert clears once the
+ * animal has a later event of the alert's ALERT_CLEARED_BY set (Phase 20E). A heat
+ * stays coming up for HEAT_WINDOW_DAYS (heat_day 1, 2); a late calving has no
+ * lookback (until logged, or the animal is sold or dead).
  */
 export function deriveUpcoming(
   events: any[],
@@ -180,12 +185,13 @@ export function deriveUpcoming(
   }
   const overdueFrom = day(-windows.overdue)
   const yesterday = day(-1)
+  const heatFrom = day(-(HEAT_WINDOW_DAYS - 1))
 
   for (const [alertType, field] of ALERT_COLUMNS) {
     const rows = events
       .filter((e) => {
         const animal = animalById.get(e.animal_id)
-        if (!animal || e.dismissed_at || !e[field]) return false
+        if (!animal || !e[field] || isAlertDismissed(e, alertType)) return false
         if (alertType === 'dry_off' && animal.status !== 'pregnant') return false
         return !replaced(e, alertType)
       })
@@ -200,19 +206,31 @@ export function deriveUpcoming(
       })
     const date = (e: any) => String(e[field]).slice(0, 10)
     const ahead = day(upcomingDays[alertType])
-    result[upcomingKey[alertType]] = latestPerCow(
-      rows.filter((e) => date(e) >= today && date(e) <= ahead),
+    const from = alertType === 'heat' ? heatFrom : today
+    const coming = latestPerCow(
+      rows.filter((e) => date(e) >= from && date(e) <= ahead),
       field
     )
-    for (const e of latestPerCow(
-      rows.filter((e) => date(e) >= overdueFrom && date(e) <= yesterday),
-      field
-    )) {
+    result[upcomingKey[alertType]] =
+      alertType === 'heat'
+        ? coming.map((e) => {
+            const late = daysBetween(date(e), today)
+            return late >= 0 ? { ...e, heat_day: late + 1 } : e
+          })
+        : coming
+    const overdueTo = alertType === 'heat' ? day(-HEAT_WINDOW_DAYS) : yesterday
+    const isOverdue = (e: any) =>
+      date(e) <= overdueTo &&
+      (alertType === 'calving'
+        ? e.animal_status !== 'sold' && e.animal_status !== 'dead'
+        : date(e) >= overdueFrom)
+    for (const e of latestPerCow(rows.filter(isOverdue), field)) {
       result.needsAttention.push({
         ...e,
         alert_type: alertType,
         alert_date: e[field],
         is_overdue: true,
+        days_late: daysBetween(date(e), today),
       })
     }
   }
