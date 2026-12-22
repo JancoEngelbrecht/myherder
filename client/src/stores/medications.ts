@@ -147,12 +147,14 @@ export const useMedicationsStore = defineStore('medications', () => {
     }
   }
 
-  const { create, update, remove } = offlineCrud({
+  const { create, update, updateWithInfo, remove } = offlineCrud({
     entityType: 'medications',
     endpoint: '/medications',
     list: medications,
     localExtras: (payload) => ({ is_active: payload.is_active ?? true }),
     deleteDeactivates: true,
+    // Phase 27: animals whose withdrawal moved, milk discarded (kept off the device copy)
+    responseExtras: ['withdrawal_recalc'],
   })
 
   /** Updates are patches — only the flag needs to travel. */
@@ -161,5 +163,16 @@ export const useMedicationsStore = defineStore('medications', () => {
     return update(id, { is_active: false })
   }
 
-  return { medications, total, loading, error, fetchAll, create, update, deactivate, remove }
+  return {
+    medications,
+    total,
+    loading,
+    error,
+    fetchAll,
+    create,
+    update,
+    updateWithInfo,
+    deactivate,
+    remove,
+  }
 })

@@ -22,6 +22,12 @@ describe('MedicationFormFields', () => {
     expect(form.withdrawal_meat_days).toBe(14)
   })
 
+  it('says a withdrawal change reaches animals on it now, only when editing', () => {
+    expect(mountFields().wrapper.find('.withdrawal-follow-hint').exists()).toBe(false)
+    const { wrapper } = mountFields({ showFollowHint: true })
+    expect(wrapper.find('.withdrawal-follow-hint').text()).toContain('medications.withdrawalHint')
+  })
+
   it('prefixes every id when asked', () => {
     const { wrapper } = mountFields({ idPrefix: 'quick-' })
     expect(wrapper.find('#quick-med-name').exists()).toBe(true)

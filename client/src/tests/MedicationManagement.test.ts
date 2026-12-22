@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import MedicationManagement from '../views/admin/MedicationManagement.vue'
 import type { MockedApi } from './helpers/mockedApi'
+import { connection, enqueue } from '../services/syncManager'
+import { useToast } from '../composables/useToast'
 
 const mockRouter = { push: vi.fn(), back: vi.fn() }
 vi.mock('vue-router', () => ({
@@ -215,5 +217,86 @@ describe('MedicationManagement', () => {
     // Penicillin has milk and meat withdrawal so at least 2 pills
     expect(withdrawalPills.length).toBeGreaterThanOrEqual(1)
     expect(firstCard.find('.withdrawal-pill.milk').exists()).toBe(true)
+  })
+
+  // Phase 27: a withdrawal change moves animals on the medicine now and discards milk
+  describe('withdrawal change summary', () => {
+    const recalc = {
+      treatments: 1,
+      animals: [
+        {
+          id: 'a1',
+          tag_number: 'C-101',
+          treatment_id: 't1',
+          old_end_milk: '2026-12-20T08:00:00.000Z',
+          new_end_milk: '2026-12-24T08:00:00.000Z',
+          old_end_meat: null,
+          new_end_meat: null,
+        },
+      ],
+      discarded_milk: [
+        {
+          id: 'r1',
+          animal_id: 'a1',
+          tag_number: 'C-101',
+          recording_date: '2026-12-21',
+          session: 'morning',
+          litres: 12.5,
+        },
+      ],
+    }
+
+    async function editPenicillinMilkDays(days: number) {
+      const wrapper = await mountWithData()
+      await wrapper.findAll('.btn-secondary.btn-sm')[0].trigger('click')
+      expect(wrapper.find('.withdrawal-follow-hint').exists()).toBe(true)
+      await wrapper.find('#milk-days').setValue(String(days))
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      return wrapper
+    }
+
+    afterEach(() => {
+      ;(connection as any).value = 'online'
+    })
+
+    it('lists the animals and the discarded milk from the answer', async () => {
+      const api = (await import('../services/api')).default as unknown as MockedApi
+      api.put.mockResolvedValue({
+        data: { ...MOCK_MEDICATIONS[0], withdrawal_milk_days: 6, withdrawal_recalc: recalc },
+      })
+      const wrapper = await editPenicillinMilkDays(6)
+      const card = wrapper.find('.recalc-card')
+      expect(card.exists()).toBe(true)
+      expect(card.text()).toContain('medications.recalcTitle')
+      expect(card.text()).toContain('C-101')
+      expect(card.text()).toContain('medications.recalcMilk')
+      expect(card.text()).toContain('12.5 L')
+      await card.find('button').trigger('click')
+      expect(wrapper.find('.recalc-card').exists()).toBe(false)
+    })
+
+    it('shows nothing when no animal changed', async () => {
+      const api = (await import('../services/api')).default as unknown as MockedApi
+      api.put.mockResolvedValue({
+        data: {
+          ...MOCK_MEDICATIONS[0],
+          withdrawal_milk_days: 6,
+          withdrawal_recalc: { treatments: 0, animals: [], discarded_milk: [] },
+        },
+      })
+      const wrapper = await editPenicillinMilkDays(6)
+      expect(wrapper.find('.recalc-card').exists()).toBe(false)
+    })
+
+    it('a save queued without signal says the animals update when it syncs', async () => {
+      ;(connection as any).value = 'offline'
+      const { toasts } = useToast()
+      toasts.value = []
+      const wrapper = await editPenicillinMilkDays(6)
+      expect(enqueue).toHaveBeenCalled()
+      expect(wrapper.find('.recalc-card').exists()).toBe(false)
+      expect(toasts.value.map((x: any) => x.message)).toContain('medications.recalcQueued')
+    })
   })
 })
