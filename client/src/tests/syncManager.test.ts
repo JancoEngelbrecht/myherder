@@ -1613,10 +1613,10 @@ describe('syncManager — initialSync()', () => {
 
     await initialSync(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
-      params: { windowed: 1, full: 1 },
-      timeout: 60_000,
-    })
+    expect(api.get).toHaveBeenCalledWith(
+      '/sync/pull',
+      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 60_000 })
+    )
   })
 })
 

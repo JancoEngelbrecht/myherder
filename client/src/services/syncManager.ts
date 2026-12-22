@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import axios from 'axios'
 import db, { ensureDeviceId, openDb } from '../db/indexedDB'
+import { farmDbName } from '../db/dbName'
 import api from './api'
 import { saveMilkWithdrawals } from './milkWithdrawals'
 
@@ -324,6 +325,38 @@ const PULL_FORMAT = 2 // 2: milk withdrawals, all medicines of a treatment
 const PULL_FORMAT_KEY = 'pullFormat'
 const OPEN_SYNC_DELAY_MS = 2000
 
+// ── Which farm and login a sync works for ───────────────────────
+// `db` always points at the farm that is open now. A sync that started for another farm
+// or login must write nothing more: its answer would land in the wrong database.
+
+/** Goes up at every logout, so a new login on the same farm is told apart too. */
+let loginCount = 0
+const openFarm = () => `${loginCount}|${db.name}`
+
+/** The farm this sync worked for was left: its answer is thrown away. */
+class FarmLeftError extends Error {
+  constructor() {
+    super('The farm was left while it synced')
+    this.name = 'FarmLeftError'
+  }
+}
+
+/** The sync running now: for which farm, how to stop its request, and its end. */
+let running: { farm: string; controller: AbortController; ended: Promise<void> } | null = null
+
+/** Marks a sync as running; call the returned function when it ended. */
+function beginSync(): () => void {
+  isSyncing.value = true
+  let end: () => void
+  const ended = new Promise<void>((resolve) => (end = resolve))
+  running = { farm: openFarm(), controller: new AbortController(), ended }
+  return () => {
+    isSyncing.value = false
+    running = null
+    end()
+  }
+}
+
 // ── Sync Operations ─────────────────────────────────────────────
 
 /** True when the server copy already holds every value this change sent. */
@@ -501,6 +534,7 @@ async function pushChanges() {
 
 /** One push. `more`: it stopped early and got an answer, so another round may go now. */
 async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
+  const farm = openFarm()
   // Snapshot + mark in one transaction so enqueue() never merges into an entry
   // whose data is already on its way to the server.
   const me = (await currentUser())?.id
@@ -533,16 +567,20 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
           baseUpdatedAt: entry.baseUpdatedAt ?? null,
         })),
       },
-      { timeout: SYNC_TIMEOUT_MS }
+      { timeout: SYNC_TIMEOUT_MS, signal: running?.controller.signal }
     )
     // Results come back in the same order as the changes
     for (let i = 0; i < batch.length; i++) {
+      // Queue numbers start at 1 in every farm: the rest would hit the other farm's entries
+      if (openFarm() !== farm) break
       const result = response.results?.[i]
       if (result) await applyResult(batch[i], result)
     }
     answered = true
   } catch (err) {
-    if (isOfflineError(err)) {
+    if (openFarm() !== farm) {
+      // Left the farm: its entries stay in its own queue, in flight, and are sent again later
+    } else if (isOfflineError(err)) {
       // No answer: the server may have applied them. Later edits must not fold in.
       await db.syncQueue
         .where('autoId')
@@ -562,10 +600,12 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
       }
     }
   } finally {
-    await clearInFlight(batch.map((e) => e.autoId))
-    await refreshPendingCount()
+    if (openFarm() === farm) {
+      await clearInFlight(batch.map((e) => e.autoId))
+      await refreshPendingCount()
+    }
   }
-  return { more: answered && cut }
+  return { more: answered && cut && openFarm() === farm }
 }
 
 /** Clear in-flight marks: of the given entries, or (no ids) every abandoned one. */
@@ -820,6 +860,11 @@ async function requestFullPull() {
 }
 
 async function pullChanges(fullPull = false) {
+  const farm = openFarm()
+  /** Call right before each write, with nothing awaited in between. */
+  const stay = () => {
+    if (openFarm() !== farm) throw new FarmLeftError()
+  }
   try {
     // windowed: this build prunes by the reported window (older builds get full history)
     const params: Record<string, unknown> = { windowed: 1 }
@@ -836,9 +881,14 @@ async function pullChanges(fullPull = false) {
       }
     }
 
+    stay()
     const askedAt = Date.now()
-    const farmDb = db.name
-    const { data } = await api.get('/sync/pull', { params, timeout: SYNC_TIMEOUT_MS })
+    const { data } = await api.get('/sync/pull', {
+      params,
+      timeout: SYNC_TIMEOUT_MS,
+      signal: running?.controller.signal,
+    })
+    stay()
     const isFull = !!params.full || data.fullPull === true
 
     // Saved before anything is pruned, so a pull that fails midway still leaves
@@ -852,6 +902,7 @@ async function pullChanges(fullPull = false) {
       if (data.windows?.[tableName]) nextWindows[tableName] = data.windows[tableName]
       else delete nextWindows[tableName]
     }
+    stay()
     await db.syncMeta.put({ key: 'pullWindows', value: nextWindows })
 
     let animalsChanged = false
@@ -861,9 +912,11 @@ async function pullChanges(fullPull = false) {
       // Entities the user may not read are omitted entirely — leave those tables alone
       if (!Array.isArray(records)) continue
       const window: PullWindow | undefined = data.windows?.[tableName]
+      stay()
       if (window) await pruneOutsideWindow(tableName, window)
       let removed = 0
       if (isFull) {
+        stay()
         removed = await reconcileTable(
           tableName,
           records,
@@ -871,7 +924,10 @@ async function pullChanges(fullPull = false) {
           window
         )
       }
-      await inChunks(records, (chunk) => putChunk(tableName, chunk))
+      await inChunks(records, (chunk) => {
+        stay()
+        return putChunk(tableName, chunk)
+      })
       if (tableName === 'animals' && (records.length > 0 || removed > 0)) animalsChanged = true
       if (MILK_SCREEN_TABLES.has(tableName) && (records.length > 0 || removed > 0)) {
         milkChanged = true
@@ -890,29 +946,39 @@ async function pullChanges(fullPull = false) {
       // Unknown entity types have no local table — skip them. Real write errors
       // propagate, so lastPullTimestamp is not advanced past unapplied deletions.
       if (!localTables.has(tableName)) continue
-      await inChunks(ids, (chunk) => db.table(tableName).bulkDelete(chunk))
+      await inChunks(ids, (chunk) => {
+        stay()
+        return db.table(tableName).bulkDelete(chunk)
+      })
       if (tableName === 'animals') animalsChanged = true
       if (MILK_SCREEN_TABLES.has(tableName)) milkChanged = true
     }
 
     // Left out for a user who may not record milk: the kept list stays
-    if (Array.isArray(data.milkWithdrawals) && db.name === farmDb) {
+    stay()
+    if (Array.isArray(data.milkWithdrawals)) {
       if (await saveMilkWithdrawals(data.milkWithdrawals, askedAt)) milkChanged = true
     }
 
     const syncedAt = data.syncedAt || new Date().toISOString()
+    stay()
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
+    stay()
     await db.syncMeta.put({ key: PULL_FORMAT_KEY, value: PULL_FORMAT })
+    stay()
     if (isFull && fullRequest) {
       await db.transaction('rw', db.syncMeta, async () => {
         const current = (await db.syncMeta.get(FORCE_FULL_PULL_KEY))?.value
         if (current === fullRequest) await db.syncMeta.delete(FORCE_FULL_PULL_KEY)
       })
     }
+    stay()
     lastSyncTime.value = syncedAt
     if (animalsChanged) animalsVersion.value++
     if (milkChanged) milkVersion.value++
   } catch (err) {
+    // A request the app stopped itself says nothing about the signal
+    if (openFarm() !== farm || axios.isCancel(err)) throw new FarmLeftError()
     if (isOfflineError(err)) noteUnreachable()
     throw err
   }
@@ -925,7 +991,7 @@ async function pullChanges(fullPull = false) {
  */
 async function sync() {
   if (isSyncing.value) return
-  isSyncing.value = true
+  const end = beginSync()
 
   try {
     const misses = unreachableCount
@@ -939,11 +1005,11 @@ async function sync() {
     // Offline errors set the connection state inside push/pull.
     // Other failures (5xx, malformed response, IndexedDB quota) would otherwise
     // vanish — log them so they are visible in DevTools / frontend telemetry.
-    if (!isOfflineError(err)) {
+    if (!(err instanceof FarmLeftError) && !isOfflineError(err)) {
       console.error('[sync] unexpected failure:', err)
     }
   } finally {
-    isSyncing.value = false
+    end()
     if (milkPushed) {
       milkPushed = false
       milkVersion.value++
@@ -1049,20 +1115,28 @@ function autoSync() {
   if (isOnline.value) return sync()
 }
 
+const hasFarmDb = () => db.name !== farmDbName(null)
+
 let openSyncTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
  * Sync soon after the app opens when the phone's data is old, or was last pulled by an
  * older build: the signal may be gone before the 5-minute poll, and the phone would go to
- * the milking shed without new withdrawals. A phone that never pulled is left to the login
- * (initialSync); the short delay lets that one, or the first screen, go first.
+ * the milking shed without new withdrawals. Also when the first download never finished (the
+ * app was closed or reloaded meanwhile). The short delay lets the login's own download
+ * (initialSync), or the first screen, go first.
  */
 function scheduleOpenSync() {
   clearOpenSync()
   openSyncTimer = setTimeout(async () => {
     openSyncTimer = null
     const last = (await db.syncMeta.get('lastPullTimestamp'))?.value
-    if (!last || !listening) return
+    if (!listening) return
+    // Nothing downloaded yet; a super admin without a farm has nothing to download
+    if (!last) {
+      if (hasFarmDb()) await autoSync()
+      return
+    }
     const format = (await db.syncMeta.get(PULL_FORMAT_KEY))?.value ?? 1
     const old = !(Date.now() - Date.parse(last) < PULL_INTERVAL_MS)
     if (old || format < PULL_FORMAT) await autoSync()
@@ -1166,6 +1240,7 @@ function initListeners() {
 
 function destroyListeners() {
   listening = false
+  loginCount++
   navigator.serviceWorker?.removeEventListener('message', handleSwMessage)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
@@ -1207,10 +1282,18 @@ function isServerDown({ status, data }: { status?: number; data?: any }): boolea
 const initialSyncProgress = ref(null) // null = not syncing, string = current step
 
 async function initialSync(forceFull = false) {
-  if (isSyncing.value) return
-  isSyncing.value = true
+  if (isSyncing.value) {
+    if (!running || running.farm === openFarm()) return
+    // Still busy for the farm or login that was just left: stop it, this one needs its data
+    running.controller.abort()
+    await running.ended
+    if (isSyncing.value) return
+  }
+  const end = beginSync()
 
   try {
+    // The time of the farm open now, not of the one shown before it
+    lastSyncTime.value = (await db.syncMeta.get('lastPullTimestamp'))?.value ?? null
     initialSyncProgress.value = 'pushing'
     const misses = unreachableCount
     await pushChanges()
@@ -1228,7 +1311,7 @@ async function initialSync(forceFull = false) {
     // Offline — allow app to continue with cached data
     initialSyncProgress.value = null
   } finally {
-    isSyncing.value = false
+    end()
     await refreshPendingCount()
   }
 }

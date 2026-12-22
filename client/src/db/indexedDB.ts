@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import { ref } from 'vue'
+import { farmDbName } from './dbName'
 
 // ── Schema (single source of truth) ────────────────────────────
 const CURRENT_SCHEMA = {
@@ -77,7 +78,7 @@ function createDb(dbName: string): AppDb {
  * The existing Proxy ensures all modules see the new instance.
  */
 async function initDb(farmId) {
-  const newName = farmId ? `myherder_db_${farmId}` : 'myherder_db'
+  const newName = farmDbName(farmId)
   if (newName === currentDbName && db.isOpen()) return
 
   // Same name but closed — just reopen without recreating
