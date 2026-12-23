@@ -436,8 +436,10 @@ describe('a cow milked at 04:00, 10:00 and 15:00', () => {
       avg_litres_per_cow_per_day: 26,
       cow_count: 1,
     })
+    // total_litres is usable milk (Phase 29): the discarded 8 L leave it; per cow counts all given
     expect((await get('milk-trends')).months[0]).toMatchObject({
-      total_litres: 78,
+      total_litres: 70,
+      given_litres: 78,
       avg_per_cow: 78,
     })
     for (const list of ['top-producers', 'bottom-producers']) {

@@ -3,10 +3,13 @@ const db = require('../../config/database')
 const { formatDate } = require('../../services/reportService')
 const { generateReport } = require('./shared')
 const { sessionOrderSql, sessionLabel } = require('../../helpers/milkSessions')
+const { whereUsable } = require('../../helpers/usableMilk')
 
 const router = express.Router()
 
-// ── 3. Discarded Milk ───────────────────────────────────────
+// ── 3. Discarded and Used Milk ──────────────────────────────
+// Milk that was not sold (Phase 29): medicine withdrawal, then milk that went to the
+// calf, each section with a subtotal, then the TOTAL. Slug stays discarded-milk.
 
 const discardedMilkColumns = [
   { header: 'Date', key: 'date', width: 1.2 },
@@ -35,6 +38,7 @@ async function getDiscardedMilkData(from, to, farmId) {
       'mr.session_time',
       'mr.litres',
       'mr.discard_reason',
+      'mr.milk_use',
       'mr.notes',
       'c.tag_number',
       'c.name as animal_name',
@@ -43,37 +47,58 @@ async function getDiscardedMilkData(from, to, farmId) {
     .orderBy('mr.recording_date', 'asc')
     .orderByRaw(sessionOrderSql('mr.session'))
 
-  let totalLitres = 0
-  const rows = records.map((r) => {
-    const litres = Number(r.litres) || 0
-    totalLitres += litres
-    return {
-      date: formatDate(r.recording_date),
-      session: sessionLabel(r.session),
-      tag_number: r.tag_number,
-      cow_name: r.animal_name || '—',
-      litres: litres.toFixed(2),
-      reason: r.discard_reason || '—',
-      recorded_by: r.recorded_by_name,
-      time: r.session_time || '—',
-      notes: r.notes || '—',
-    }
+  const count = (n: number) => `${n} ${n === 1 ? 'record' : 'records'}`
+  const toRow = (r, reason: string) => ({
+    date: formatDate(r.recording_date),
+    session: sessionLabel(r.session),
+    tag_number: r.tag_number,
+    cow_name: r.animal_name || '—',
+    litres: (Number(r.litres) || 0).toFixed(2),
+    reason,
+    recorded_by: r.recorded_by_name,
+    time: r.session_time || '—',
+    notes: r.notes || '—',
   })
+  // A discarded milking without a use counts as withdrawal (as in helpers/usableMilk.ts)
+  const sections = [
+    {
+      label: 'Medicine withdrawal',
+      records: records.filter((r) => r.milk_use !== 'calf'),
+      reason: (r) => r.discard_reason || 'Medicine withdrawal',
+    },
+    { label: 'Calf', records: records.filter((r) => r.milk_use === 'calf'), reason: () => 'Calf' },
+  ]
+
+  let totalLitres = 0
+  const rows: Record<string, unknown>[] = []
+  for (const section of sections) {
+    if (!section.records.length) continue
+    const litres = section.records.reduce((sum, r) => sum + (Number(r.litres) || 0), 0)
+    totalLitres += litres
+    rows.push({ _kind: 'section', _label: section.label })
+    for (const r of section.records) rows.push(toRow(r, section.reason(r)))
+    rows.push({
+      _kind: 'subtotal',
+      date: `${section.label}: subtotal`,
+      litres: litres.toFixed(2),
+      reason: count(section.records.length),
+    })
+  }
 
   return {
     rows,
     summaryRow: {
       date: 'TOTAL',
       litres: totalLitres.toFixed(2),
-      reason: `${records.length} records`,
+      reason: count(records.length),
     },
   }
 }
 
 router.get('/discarded-milk', (req, res, next) => {
   generateReport(req, res, next, {
-    title: 'Discarded Milk Report',
-    sheetName: 'Discarded Milk',
+    title: 'Discarded and Used Milk Report',
+    sheetName: 'Discarded and Used Milk',
     slug: 'discarded-milk',
     columns: discardedMilkColumns,
     getData: getDiscardedMilkData,
@@ -81,13 +106,15 @@ router.get('/discarded-milk', (req, res, next) => {
 })
 
 // ── 5. Milk Production ──────────────────────────────────────
+// Usable milk only (Phase 29): withdrawal and calf milk are on the discarded report.
+// A cow with only calf or withdrawal milk in the period is not listed.
 
 const milkProductionColumns = [
   { header: 'Tag #', key: 'tag_number', width: 1 },
   { header: 'Cow Name', key: 'cow_name', width: 1.5 },
-  { header: 'Total Litres', key: 'total_litres', width: 1.2 },
+  { header: 'Usable Litres', key: 'total_litres', width: 1.2 },
   { header: 'Days Recorded', key: 'days_recorded', width: 1.2 },
-  { header: 'Avg Daily Litres', key: 'avg_daily', width: 1.3 },
+  { header: 'Avg Usable / Day', key: 'avg_daily', width: 1.3 },
   { header: 'Morning Avg', key: 'morning_avg', width: 1 },
   { header: 'Late Morning Avg', key: 'late_morning_avg', width: 1.2 },
   { header: 'Afternoon Avg', key: 'afternoon_avg', width: 1 },
@@ -98,11 +125,14 @@ async function getMilkProductionData(from, to, farmId) {
   const endTs = to + 'T23:59:59'
 
   // Per-animal aggregation via SQL — avoids loading all raw records into memory
-  const cowRows = await db('milk_records as mr')
-    .join('animals as c', 'mr.animal_id', 'c.id')
-    .where('mr.farm_id', farmId)
-    .whereBetween('mr.recording_date', [from, endTs])
-    .whereNull('c.deleted_at')
+  const cowRows = await whereUsable(
+    db('milk_records as mr')
+      .join('animals as c', 'mr.animal_id', 'c.id')
+      .where('mr.farm_id', farmId)
+      .whereBetween('mr.recording_date', [from, endTs])
+      .whereNull('c.deleted_at'),
+    'mr'
+  )
     .select(
       'mr.animal_id',
       'c.tag_number',

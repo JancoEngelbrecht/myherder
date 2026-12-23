@@ -1,6 +1,7 @@
 const express = require('express')
 const db = require('../../config/database')
 const { round2, defaultRange, monthExpr, concatExpr } = require('./helpers')
+const { milkSums } = require('../../helpers/usableMilk')
 
 const router = express.Router()
 
@@ -14,18 +15,23 @@ router.get('/milk-trends', async (req, res, next) => {
       .join('animals', 'milk_records.animal_id', 'animals.id')
       .whereNull('animals.deleted_at')
       .whereBetween('recording_date', [start, end])
-      .select(db.raw(`${monthExpr('recording_date')} as month`))
-      .sum('litres as total_litres')
+      .select(
+        db.raw(`${monthExpr('recording_date')} as month`),
+        db.raw(`${milkSums('milk_records').usable} as usable_litres`),
+        db.raw(`${milkSums('milk_records').given} as given_litres`)
+      )
       .count('* as record_count')
       .countDistinct('animal_id as animal_count')
       .groupByRaw(monthExpr('recording_date'))
       .orderBy('month')
 
+    // total_litres = usable milk (also the revenue chart); avg_per_cow = milk given
     const months = rows.map((row) => ({
       month: row.month,
-      total_litres: round2(Number(row.total_litres) || 0),
+      total_litres: round2(Number(row.usable_litres) || 0),
+      given_litres: round2(Number(row.given_litres) || 0),
       record_count: Number(row.record_count),
-      avg_per_cow: round2((Number(row.total_litres) || 0) / (Number(row.animal_count) || 1)),
+      avg_per_cow: round2((Number(row.given_litres) || 0) / (Number(row.animal_count) || 1)),
     }))
 
     res.json({ months })
@@ -79,15 +85,22 @@ router.get('/wasted-milk', async (req, res, next) => {
       .where('farm_id', req.farmId)
       .whereBetween('recording_date', [start, end])
       .where('milk_discarded', true)
-      .select(db.raw(`${monthExpr('recording_date')} as month`))
+      .select(
+        db.raw(`${monthExpr('recording_date')} as month`),
+        db.raw(`${milkSums().withdrawal} as withdrawal_litres`),
+        db.raw(`${milkSums().calf} as calf_litres`)
+      )
       .sum('litres as discarded_litres')
       .count('* as discard_count')
       .groupByRaw(monthExpr('recording_date'))
       .orderBy('month')
 
+    // Milk not sold, by kind: discarded = withdrawal + calf
     const months = rows.map((r) => ({
       month: r.month,
       discarded_litres: round2(Number(r.discarded_litres) || 0),
+      withdrawal_litres: round2(Number(r.withdrawal_litres) || 0),
+      calf_litres: round2(Number(r.calf_litres) || 0),
       discard_count: Number(r.discard_count),
     }))
 

@@ -2,6 +2,7 @@ const express = require('express')
 const db = require('../../config/database')
 const { round2, localDate } = require('./helpers')
 const { inMilkSql, lifePhaseSql } = require('../../helpers/inMilk')
+const { milkSums } = require('../../helpers/usableMilk')
 
 /** Live animals of the farm, joined the way lifePhaseSql()/inMilkSql() need. */
 function animalsWithPhase(farmId: string) {
@@ -27,13 +28,14 @@ router.get('/daily-kpis', async (req, res, next) => {
       db('milk_records')
         .where('farm_id', farmId)
         .where('recording_date', today)
-        .sum('litres as total')
+        // Usable milk (Phase 29): withdrawal and calf milk are not production
+        .select(db.raw(`${milkSums().usable} as total`))
         .first(),
       db('milk_records')
         .where('farm_id', farmId)
         .where('recording_date', '>=', sevenAgoStr)
         .where('recording_date', '<', today)
-        .sum('litres as total')
+        .select(db.raw(`${milkSums().usable} as total`))
         .first(),
       db('milk_records')
         .where('farm_id', farmId)

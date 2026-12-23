@@ -38,7 +38,7 @@ async function generateReport(req, res, next, { title, sheetName, slug, columns,
 
     const { from, to, format } = params
     const farmName = await getFarmName(req.farmId)
-    const { rows, summaryRow } = await getData(from, to, req.farmId)
+    const { rows, summaryRow, summaryRows } = await getData(from, to, req.farmId)
 
     const dateRange = { from, to }
     const generatedBy = req.user.full_name
@@ -53,12 +53,13 @@ async function generateReport(req, res, next, { title, sheetName, slug, columns,
         columns,
         rows,
         summaryRow,
+        summaryRows,
       })
       return sendFile(res, buffer, `${slug}-${from}-to-${to}`, 'xlsx')
     }
 
     const { doc, finalize } = createPdfDocument({ title, farmName, dateRange, generatedBy })
-    drawPdfTable(doc, { columns, rows, summaryRow })
+    drawPdfTable(doc, { columns, rows, summaryRow, summaryRows })
     const buffer = await finalize()
     sendFile(res, buffer, `${slug}-${from}-to-${to}`, 'pdf')
   } catch (err) {
