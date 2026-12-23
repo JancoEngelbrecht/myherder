@@ -242,6 +242,34 @@ describe('GET /api/analytics/mastitis-rate', () => {
     expect(sep.rate).toBeGreaterThan(0)
   })
 
+  it('sold and dead animals do not water down the rates', async () => {
+    const ids = [await createAnimal()]
+    await createHealthIssue(ids[0], {
+      issue_types: JSON.stringify(['mastitis']),
+      observed_at: '2019-05-15T10:00:00.000Z',
+    })
+    const get = async (path) =>
+      (
+        await request(app)
+          .get(`/api/analytics/${path}?from=2019-05-01&to=2019-05-31`)
+          .set('Authorization', adminToken())
+      ).body
+    const mastitis = await get('mastitis-rate')
+    const stats = await get('health-resolution-stats')
+    expect(stats.top_incidence).toHaveLength(1)
+
+    for (const status of ['sold', 'dead', 'dead']) ids.push(await createAnimal({ status }))
+
+    expect(await get('mastitis-rate')).toEqual(mastitis)
+    expect((await get('health-resolution-stats')).top_incidence).toEqual(stats.top_incidence)
+
+    ids.push(await createAnimal({ status: 'pregnant' }))
+    const after = await get('mastitis-rate')
+    expect(after.months[0].herd_size).toBe(mastitis.months[0].herd_size + 1)
+    await db('health_issues').where('animal_id', ids[0]).del()
+    await db('animals').whereIn('id', ids).del()
+  })
+
   it('returns empty months for date range with no mastitis', async () => {
     const res = await request(app)
       .get('/api/analytics/mastitis-rate?from=1990-01-01&to=1990-12-31')

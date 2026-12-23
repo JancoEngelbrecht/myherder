@@ -125,6 +125,31 @@ describe('AnalyticsView (Landing Page)', () => {
     expect(wrapper.text()).toContain('2')
   })
 
+  it('leaves sold and dead animals out of the total herd', async () => {
+    const base = api.get.getMockImplementation()!
+    api.get.mockImplementation((url) =>
+      url.includes('herd-summary')
+        ? Promise.resolve({
+            data: {
+              total: 932,
+              by_status: [
+                { status: 'active', count: 100 },
+                { status: 'pregnant', count: 20 },
+                { status: 'dry', count: 10 },
+                { status: 'sick', count: 3 },
+                { status: 'sold', count: 300 },
+                { status: 'dead', count: 499 },
+              ],
+            },
+          })
+        : base(url)
+    )
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.kpi-card .kpi-value').text()).toBe('133')
+  })
+
   it('shows trend comparison for litres', async () => {
     const wrapper = createWrapper()
     await flushPromises()

@@ -29,7 +29,7 @@
           </div>
           <div v-else class="stat-chips" @click="toggleChip">
             <div class="stat-chip">
-              <span class="stat-value mono">{{ herdSummary.total }}</span>
+              <span class="stat-value mono">{{ liveHerd }}</span>
               <span class="stat-label">{{ t('analytics.structure.totalHerd') }}</span>
             </div>
             <div class="stat-chip">
@@ -161,6 +161,7 @@ import { Line, Bar, Doughnut } from 'vue-chartjs'
 import '../../utils/chartSetup.js'
 import '../../assets/analytics.css'
 import api from '../../services/api'
+import { liveHerdCount } from '../../utils/herdCount'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
 import {
@@ -223,9 +224,12 @@ const replacementRateClass = computed(() => {
   return ''
 })
 
+// Animals still on the farm; the status chart below still shows sold and dead
+const liveHerd = computed(() => liveHerdCount(herdSummary.value.by_status))
+
 const turnoverRate = computed(() => {
-  if (!turnoverData.value || herdSummary.value.total === 0) return null
-  return Math.round((turnoverData.value.total_removals / herdSummary.value.total) * 100 * 100) / 100
+  if (!turnoverData.value || liveHerd.value === 0) return null
+  return Math.round((turnoverData.value.total_removals / liveHerd.value) * 100 * 100) / 100
 })
 
 const turnoverRateClass = computed(() => {

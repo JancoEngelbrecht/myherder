@@ -151,16 +151,17 @@ describe('DashboardView', () => {
     expect(herdCard.attributes('data-herd-pregnant')).toBe('15')
   })
 
-  it('herd total leaves dead animals out', async () => {
+  it('herd total leaves sold and dead animals out', async () => {
     setAdmin()
     setAllFlags()
     mockGet.mockImplementation((url) => {
       if (url.includes('herd-summary'))
         return Promise.resolve({
           data: {
-            total: 929,
+            total: 949,
             by_status: [
               { status: 'active', count: 300 },
+              { status: 'sold', count: 20 },
               { status: 'dead', count: 629 },
             ],
           },
@@ -365,6 +366,15 @@ describe('DashboardView — phone first', () => {
       },
       { id: 'a2', tag_number: '2', status: 'pregnant', sex: 'female', updated_at: 'x' },
       { id: 'a3', tag_number: '3', status: 'dead', sex: 'female', updated_at: 'x' },
+      { id: 'a4', tag_number: '4', status: 'sold', sex: 'female', updated_at: 'x' },
+      {
+        id: 'a5',
+        tag_number: 'KI-1',
+        status: 'active',
+        sex: 'male',
+        is_external: 1,
+        updated_at: 'x',
+      },
     ])
     await db.healthIssues.bulkPut([
       { id: 'i1', animal_id: 'a1', status: 'open', observed_at: '2026-03-01T00:00:00Z' },
@@ -383,7 +393,7 @@ describe('DashboardView — phone first', () => {
     mockGet.mockImplementation(hang)
   })
 
-  it("shows the phone's numbers while every request is out (dead animals not counted)", async () => {
+  it("shows the phone's numbers while every request is out (dead, sold and AI bulls not counted)", async () => {
     setAdmin()
     setAllFlags()
     const wrapper = mount(DashboardView, { global: { stubs } })
@@ -428,7 +438,13 @@ describe('DashboardView — phone first', () => {
     mockGet.mockImplementation((url) => {
       if (url.includes('herd-summary'))
         return Promise.resolve({
-          data: { total: 12, by_status: [{ status: 'pregnant', count: 4 }] },
+          data: {
+            total: 12,
+            by_status: [
+              { status: 'active', count: 8 },
+              { status: 'pregnant', count: 4 },
+            ],
+          },
         })
       if (url.includes('health-issues'))
         return Promise.resolve({ data: [], headers: { 'x-total-count': '9' } })
