@@ -7,6 +7,7 @@ const { slice263 } = require('./slice263')
 const { slice264 } = require('./slice264')
 const { slice25 } = require('./slice25')
 const { slice27 } = require('./slice27')
+const { slice28 } = require('./slice28')
 
 const SLICES = {
   26.1: ['main', 'offline', 'reload', 'syncnow', 'late', 'flapping'],
@@ -15,6 +16,7 @@ const SLICES = {
   26.4: slice264, // when the device says it is ready to work without signal
   25: slice25, // breeding alerts: dismiss one alert, heat day 2, breed change moves dates
   27: slice27, // settings follow through: medicine withdrawal change, permissions
+  28: slice28, // edit issues and treatments: milk discarded, issue delete, group offline, conflict
 }
 // Longest a scenario runs (flapping waits out the two-minute hold more than once)
 const RUN_MS = 10 * 60_000

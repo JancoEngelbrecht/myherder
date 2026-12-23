@@ -110,8 +110,8 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 | A1    | Server: issue edit; delete takes its treatments       | —                             | B1                | DONE (3ddc6634) |
 | B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE (5c21d6df) |
 | A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | DONE (7d88720f) |
-| B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | DONE   |
-| E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | TODO   |
+| B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | DONE (45c87536) |
+| E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | DONE   |
 | C     | Docs + full gate                                      | all                           | —                 | TODO   |
 | D     | `/code-review` (separate session) + ship              | C                             | —                 | TODO   |
 
@@ -169,7 +169,7 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `e2e/slice28.js` (new), one line in `e2e/slices.js`, the slice list in `scripts/prod-e2e.js`
 
-- [ ] On the prod build against MariaDB: edit a treatment's medicine on a device → new ends + milk discarded in MariaDB; delete an issue with a treatment → both gone, tombstones; group edit without signal → per-row updates sync, costs add up; an unsent edit after a medicine change → conflict shown, not lost. Leaves the seed as found (slice keys run "25", "27", "28" before "26.x").
+- [x] On the prod build against MariaDB: edit a treatment's medicine on a device → new ends + milk discarded in MariaDB; delete an issue with a treatment → both gone, tombstones; group edit without signal → per-row updates sync, costs add up; an unsent edit after a medicine change → conflict shown, not lost. Leaves the seed as found (slice keys run "25", "27", "28" before "26.x").
 - **Verify:** `npm run test:prod-e2e -- --dist client/dist --slice 28`
 
 ### C: Docs + gate
@@ -207,3 +207,4 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-23: B1 done: `edit()` (REST, returns discarded milk) + `update()` (sync, row only) + `updateBatch()`; milk is discarded only when the milk window moved (a dose-only change leaves milk alone); tests in `server/tests/treatmentEdit.test.ts`.
 - 2026-12-23: A2 done: `healthIssuesStore.update()`, `/issues/:id/edit`, linked treatments card (only with `can_log_treatments`), delete text with count (device count or server `treatment_count`, the larger), inline delete error; `treatmentsStore.dropForIssue()` drops linked treatments and takes queued ones out of the queue.
 - 2026-12-23: B2 done: `TreatmentFormFields` molecule (5604ba61), store `update()`/`updateBatch()`/`rowsOfBatch()` with one `localWithdrawalEnds()` (keep-milk rule), edit + group-edit modes (form-to-patch in `utils/treatmentEdit.ts` to keep the view under 500 lines), edit buttons, notice via `?discarded=N` on the detail. Outside the Owns list: `MilkHistoryView.vue` reads `?animal_id=` so the notice's link opens that animal's milk (2 test mocks got `useRoute`).
+- 2026-12-23: E done: `e2e/slice28.js` 22/22 on the prod build (edit → milk discarded, issue delete takes its treatment, group edit offline, unsent edit → conflict kept). Gotcha: the harness's `db.rows` reads DATETIME in the machine's local zone (8 h off here), so take dates from the app's answers, not from `db.rows`, when a calendar day matters.
