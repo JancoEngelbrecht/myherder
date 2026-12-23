@@ -111,9 +111,9 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 | B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE (5c21d6df) |
 | A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | DONE (7d88720f) |
 | B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | DONE (45c87536) |
-| E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | DONE   |
-| C     | Docs + full gate                                      | all                           | —                 | TODO   |
-| D     | `/code-review` (separate session) + ship              | C                             | —                 | TODO   |
+| E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | DONE (98d65dfa) |
+| C     | Docs + full gate                                      | all                           | —                 | DONE   |
+| D     | `/code-review` (separate session) + ship              | C                             | —                 | REVIEWED, deploy pending |
 
 ## Slices
 
@@ -176,8 +176,8 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `docs/reference/api.md`, `docs/reference/offline-sync.md`, `PLAN.md`, this file
 
-- [ ] api.md: `PATCH /api/health-issues/:id`, `PATCH /api/treatments/:id`, `PATCH /api/treatments/batch/:batchId`, issue delete takes treatments, `treatment_count`; offline-sync.md: offline edits, group edit split
-- [ ] Full gate: lint, typecheck ×2, `npm test`, `test:mysql`, format:check, knip vs main, client tests, build, prod-e2e (full + `--update-from origin/main`), weak-signal
+- [x] api.md: `PATCH /api/health-issues/:id`, `PATCH /api/treatments/:id`, `PATCH /api/treatments/batch/:batchId`, issue delete takes treatments, `treatment_count`; offline-sync.md: offline edits, group edit split
+- [x] Full gate: lint, typecheck ×2, `npm test`, `test:mysql`, format:check, knip vs main, client tests, build, prod-e2e (full + `--update-from origin/main`), weak-signal
 - **Commit:** `docs(28): edit issues and treatments`
 
 ### D: Review + ship
@@ -208,3 +208,5 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-23: A2 done: `healthIssuesStore.update()`, `/issues/:id/edit`, linked treatments card (only with `can_log_treatments`), delete text with count (device count or server `treatment_count`, the larger), inline delete error; `treatmentsStore.dropForIssue()` drops linked treatments and takes queued ones out of the queue.
 - 2026-12-23: B2 done: `TreatmentFormFields` molecule (5604ba61), store `update()`/`updateBatch()`/`rowsOfBatch()` with one `localWithdrawalEnds()` (keep-milk rule), edit + group-edit modes (form-to-patch in `utils/treatmentEdit.ts` to keep the view under 500 lines), edit buttons, notice via `?discarded=N` on the detail. Outside the Owns list: `MilkHistoryView.vue` reads `?animal_id=` so the notice's link opens that animal's milk (2 test mocks got `useRoute`).
 - 2026-12-23: E done: `e2e/slice28.js` 22/22 on the prod build (edit → milk discarded, issue delete takes its treatment, group edit offline, unsent edit → conflict kept). Gotcha: the harness's `db.rows` reads DATETIME in the machine's local zone (8 h off here), so take dates from the app's answers, not from `db.rows`, when a calendar day matters.
+- 2026-12-23: reviewer agent: no critical; fixed teats wiped on edit load, `treatment_count` only with `can_log_treatments`, issue link needs `can_log_issues`, empty group guard (f45114f8). Kept as designed: UTC-day start of the discard window (safe side), local cent order for offline-made rows, no offline milk discard on the device.
+- 2026-12-23: full gate green: lint, typecheck x2, jest 1322, MariaDB 57/57, client 1877, format, knip = main, build, prod-e2e 373/373, update-from-main 40/40, weak-signal 68/68. Deploy pending (ask about milking first).
