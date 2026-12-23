@@ -1,6 +1,6 @@
 # Phase 28: Edit Health Issues and Treatments, Clear Delete Block
 
-> Status: IN PROGRESS (2026-12-23). Audited 2026-12-23 against origin/main 4dc6037f (after Phases 26 + 27); plan updated with the outcome (see Progress Log). Built in worktree `C:/projects/myherder.worktrees/phase-28`, branch `phase-28-edit-issues-treatments`.
+> Status: DEPLOYED 2026-12-23 (main 3ef92eb4). Audited 2026-12-23 against origin/main 4dc6037f (after Phases 26 + 27); plan updated with the outcome (see Progress Log). Built in worktree `C:/projects/myherder.worktrees/phase-28`, branch `phase-28-edit-issues-treatments`.
 
 ## Why
 
