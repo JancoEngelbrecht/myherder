@@ -11,6 +11,7 @@ const {
   RECURRENCE_WINDOW_DAYS,
   getIssueTypeDefMap,
   parseIssueCodes,
+  onFarm,
 } = require('./helpers')
 const { computeLifePhase, NON_MILKING_PHASES } = require('../../helpers/lifePhase')
 
@@ -41,6 +42,12 @@ async function fetchParsedIssues(start, endTs, farmId) {
   }
 
   return { parsed, byCow }
+}
+
+/** Animals still on the farm: the divisor for the per-herd rates. */
+async function countLiveHerd(farmId) {
+  const row = await onFarm(db('animals').where('farm_id', farmId)).count('* as count').first()
+  return Number(row?.count) || 0
 }
 
 // GET /api/analytics/unhealthiest
@@ -118,13 +125,7 @@ router.get('/mastitis-rate', async (req, res, next) => {
   try {
     const { start, endTs } = defaultRange(req.query.from, req.query.to)
 
-    // Current herd size — single snapshot count of non-deleted cows
-    const herdRow = await db('animals')
-      .where('farm_id', req.farmId)
-      .whereNull('deleted_at')
-      .count('* as count')
-      .first()
-    const herd_size = Number(herdRow?.count) || 0
+    const herd_size = await countLiveHerd(req.farmId)
 
     const rows = await db('health_issues')
       .where('farm_id', req.farmId)
@@ -221,16 +222,11 @@ router.get('/health-resolution-stats', async (req, res, next) => {
   try {
     const { start, endTs } = defaultRange(req.query.from, req.query.to)
 
-    const [{ parsed, byCow }, defMap, herdRow] = await Promise.all([
+    const [{ parsed, byCow }, defMap, herdSize] = await Promise.all([
       fetchParsedIssues(start, endTs, req.farmId),
       getIssueTypeDefMap(req.farmId),
-      db('animals')
-        .where('farm_id', req.farmId)
-        .whereNull('deleted_at')
-        .count('* as count')
-        .first(),
+      countLiveHerd(req.farmId),
     ])
-    const herdSize = Number(herdRow?.count) || 0
 
     const total_issues = parsed.length
     const resolved = parsed.filter((i) => i.status === 'resolved' && i.resolved_at)

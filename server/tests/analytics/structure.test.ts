@@ -85,6 +85,29 @@ describe('GET /api/analytics/age-distribution', () => {
   })
 })
 
+describe('the herd on the farm today', () => {
+  it('age and breed charts leave out sold, dead and outside AI bulls', async () => {
+    const get = async (path) =>
+      (await request(app).get(`/api/analytics/${path}`).set('Authorization', adminToken())).body
+        .total
+    const [ageBefore, breedBefore] = [await get('age-distribution'), await get('breed-composition')]
+    const ids = [
+      await createAnimal({ status: 'dead', dob: '2010-01-01' }),
+      await createAnimal({ status: 'sold', dob: '2015-01-01' }),
+      await createAnimal({ sex: 'male', is_external: true, purpose: 'ai_semen_donor' }),
+    ]
+    const [ageMid, breedMid] = [await get('age-distribution'), await get('breed-composition')]
+    ids.push(await createAnimal({ dob: '2024-01-01' }))
+    const [ageAfter, breedAfter] = [await get('age-distribution'), await get('breed-composition')]
+    await db('animals').whereIn('id', ids).del()
+
+    expect(ageMid).toBe(ageBefore)
+    expect(breedMid).toBe(breedBefore)
+    expect(ageAfter).toBe(ageBefore + 1)
+    expect(breedAfter).toBe(breedBefore + 1)
+  })
+})
+
 // ─── GET /api/analytics/breed-composition ────────────────────────────────────
 
 describe('GET /api/analytics/breed-composition', () => {
@@ -129,6 +152,32 @@ describe('GET /api/analytics/mortality-rate', () => {
     expect(Array.isArray(res.body.months)).toBe(true)
     expect(typeof res.body.total_lost).toBe('number')
     expect(typeof res.body.avg_rate_pct).toBe('number')
+  })
+
+  it('rate = animals lost in the month / animals on the farm that month', async () => {
+    const ids = [
+      await createAnimal({ created_at: '2018-01-05 08:00:00' }),
+      await createAnimal({ created_at: '2018-01-05 08:00:00' }),
+      await createAnimal({ created_at: '2018-01-05 08:00:00' }),
+      await createAnimal({
+        created_at: '2018-01-05 08:00:00',
+        status: 'dead',
+        status_changed_at: '2018-02-10 08:00:00',
+      }),
+      await createAnimal({
+        created_at: '2018-01-05 08:00:00',
+        sex: 'male',
+        is_external: true,
+        status: 'dead',
+        status_changed_at: '2018-02-11 08:00:00',
+      }),
+    ]
+    const res = await request(app)
+      .get('/api/analytics/mortality-rate?from=2018-02-01&to=2018-02-28')
+      .set('Authorization', adminToken())
+    await db('animals').whereIn('id', ids).del()
+
+    expect(res.body.months).toEqual([{ month: '2018-02', sold: 0, dead: 1, rate_pct: 25 }])
   })
 
   it('returns empty months for empty date range', async () => {
@@ -177,19 +226,35 @@ describe('GET /api/analytics/herd-size-trend', () => {
     }
   })
 
-  it('shows cumulative totals (non-decreasing)', async () => {
-    // Create some cows to ensure data exists
-    await createAnimal()
-    await createAnimal()
+  it('counts the animals on the farm at each month end: removals come off, deleted never count', async () => {
+    const trend = async () =>
+      (
+        await request(app)
+          .get('/api/analytics/herd-size-trend?from=2019-01-01&to=2019-06-30')
+          .set('Authorization', adminToken())
+      ).body.months
+    const before = await trend()
+    const ids = [
+      await createAnimal({ created_at: '2019-01-10 08:00:00' }), // stays
+      await createAnimal({
+        created_at: '2019-01-12 08:00:00',
+        status: 'dead',
+        status_changed_at: '2019-03-05 08:00:00',
+      }), // gone from March
+      await createAnimal({
+        created_at: '2019-02-01 08:00:00',
+        status: 'sold',
+        status_changed_at: '2019-04-20 08:00:00',
+      }),
+      await createAnimal({ created_at: '2019-01-15 08:00:00', deleted_at: '2019-05-01 08:00:00' }),
+      await createAnimal({ created_at: '2019-01-15 08:00:00', sex: 'male', is_external: true }),
+    ]
+    const after = await trend()
+    await db('animals').whereIn('id', ids).del()
 
-    const res = await request(app)
-      .get('/api/analytics/herd-size-trend')
-      .set('Authorization', adminToken())
-
-    expect(res.status).toBe(200)
-    for (let i = 1; i < res.body.months.length; i++) {
-      expect(res.body.months[i].total).toBeGreaterThanOrEqual(res.body.months[i - 1].total)
-    }
+    const added = after.map((m, i) => m.total - before[i].total)
+    // Jan: 2 · Feb: 3 · Mar: 2 (one died) · Apr: 1 (one sold) · May, Jun: 1
+    expect(added).toEqual([2, 3, 2, 1, 1, 1])
   })
 })
 
