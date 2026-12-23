@@ -227,7 +227,10 @@ async function seed({ base, db }) {
 
   const kpis = (await mustApi(base, '/api/analytics/daily-kpis', { token: admin })).json
   const summary = (await mustApi(base, '/api/analytics/herd-summary', { token: admin })).json
-  const dead = (summary.by_status.find((r) => r.status === 'dead') || { count: 0 }).count
+  // The herd card counts the animals on the farm: sold and dead left out (liveHerdCount)
+  const onFarm = summary.by_status
+    .filter((r) => r.status !== 'sold' && r.status !== 'dead')
+    .reduce((sum, r) => sum + Number(r.count), 0)
   const open = (
     await mustApi(base, '/api/health-issues?status=open&page=1&limit=1', { token: admin })
   ).headers
@@ -241,7 +244,7 @@ async function seed({ base, db }) {
     worker: WORKER,
     milker: MILKER,
     inMilk: kpis.cows_expected,
-    herdTotal: summary.total - dead,
+    herdTotal: onFarm,
     openIssues: Number(open.get('x-total-count')),
     withdrawalCount: withdrawal.length,
     milkRows,
