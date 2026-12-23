@@ -195,6 +195,7 @@ import {
 } from '../utils/milkHistoryFilter'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { useToast } from '../composables/useToast'
+import { useRoute } from 'vue-router'
 import { connection, offlineWindowFrom } from '../services/syncManager'
 import { formatDate } from '../utils/format'
 import { DERIVED_SESSIONS } from '../utils/milkSession'
@@ -203,6 +204,7 @@ const { t } = useI18n()
 const toast = useToast()
 const authStore = useAuthStore()
 const milkStore = useMilkRecordsStore()
+const route = useRoute()
 
 const sessions = DERIVED_SESSIONS
 
@@ -221,7 +223,8 @@ const dateFrom = ref(defaultFrom())
 const dateTo = ref(today())
 const searchQuery = ref('')
 const sessionFilter = ref('')
-const animalFilter = ref(null)
+// ?animal_id= opens one animal's milk (a treatment edit's "milk discarded" link)
+const animalFilter = ref<string | null>((route.query.animal_id as string) || null)
 const discardedOnly = ref(false)
 const recorderFilter = ref('')
 const showAdvanced = ref(false)

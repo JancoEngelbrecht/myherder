@@ -5,11 +5,14 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
-let mockRouteQuery = {}
+let mockRouteQuery: Record<string, string> = {}
+let mockRouteParams: Record<string, string> = {}
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
-    params: {},
+    get params() {
+      return mockRouteParams
+    },
     get query() {
       return mockRouteQuery
     },
@@ -181,6 +184,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
   mockRouteQuery = {}
+  mockRouteParams = {}
 })
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -636,5 +640,102 @@ describe('LogTreatmentView — many animals', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(useToast().toasts.value.at(-1).action).toBeNull()
+  })
+})
+
+// ── Edit mode (Phase 28) ─────────────────────────────────────────────────────
+
+describe('LogTreatmentView edit mode', () => {
+  const SAVED = {
+    id: 'tx-9',
+    animal_id: 'cow-9',
+    tag_number: '009',
+    animal_name: 'Daisy',
+    medication_id: MEDICATIONS[0].id,
+    medications: [
+      { medication_id: MEDICATIONS[0].id, dosage: '5' },
+      { medication_id: MEDICATIONS[1].id, dosage: '2' },
+    ],
+    treatment_date: '2026-11-02T08:00:00.000Z',
+    cost: 40,
+    is_vet_visit: false,
+    vet_name: null,
+    notes: 'First',
+    health_issue_id: null,
+  }
+
+  async function editWrapper(row: Record<string, unknown> = SAVED, query = {}) {
+    mockRouteParams = { id: 'tx-9' }
+    mockRouteQuery = query
+    const { useTreatmentsStore } = await import('../stores/treatments')
+    const store = useTreatmentsStore()
+    vi.spyOn(store, 'fetchOne').mockResolvedValue({ ...row })
+    const update = vi
+      .spyOn(store, 'update')
+      .mockResolvedValue({ treatment: row, discardedMilk: [], queued: false })
+    const updateBatch = vi
+      .spyOn(store, 'updateBatch')
+      .mockResolvedValue({ count: 3, discardedMilk: [], queued: false })
+    const rowsOfBatch = vi.spyOn(store, 'rowsOfBatch')
+    const { useHealthIssuesStore } = await import('../stores/healthIssues')
+    vi.spyOn(useHealthIssuesStore(), 'fetchByAnimal').mockResolvedValue([])
+    const wrapper = createWrapper()
+    await flushPromises()
+    return { wrapper, update, updateBatch, rowsOfBatch }
+  }
+
+  it('prefills every medicine, hides the one/many toggle and shows the animal read-only', async () => {
+    const { wrapper } = await editWrapper()
+    expect(wrapper.find('[data-test="mode-many"]').exists()).toBe(false)
+    expect(wrapper.find('.cow-search-dropdown').exists()).toBe(false)
+    expect(wrapper.find('.cow-readonly').text()).toContain('009')
+    const selects = wrapper.findAll('select.med-select')
+    expect(selects).toHaveLength(2)
+    expect((selects[1].element as HTMLSelectElement).value).toBe(MEDICATIONS[1].id)
+    expect((wrapper.find('#notes').element as HTMLTextAreaElement).value).toBe('First')
+  })
+
+  it('sends only what changed, then goes back to the treatment', async () => {
+    const { wrapper, update } = await editWrapper()
+    await wrapper.find('#notes').setValue('Second')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('tx-9', { notes: 'Second' })
+    expect(mockReplace).toHaveBeenCalledWith('/treatments/tx-9')
+  })
+
+  it('tells the detail how much milk the edit discarded', async () => {
+    const { wrapper, update } = await editWrapper()
+    update.mockResolvedValue({
+      treatment: SAVED,
+      discardedMilk: [{ id: 'm-1' }, { id: 'm-2' }],
+      queued: false,
+    })
+    await wrapper.find('#cost').setValue('55')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('tx-9', { cost: 55 })
+    expect(mockReplace).toHaveBeenCalledWith({
+      path: '/treatments/tx-9',
+      query: { discarded: '2' },
+    })
+  })
+
+  it('group edit: the total cost of the group, saved with one updateBatch', async () => {
+    const row = { ...SAVED, batch_id: 'b-1', batch_size: 3, cost: 10 }
+    const { useTreatmentsStore } = await import('../stores/treatments')
+    vi.spyOn(useTreatmentsStore(), 'rowsOfBatch').mockResolvedValue([
+      { id: 'tx-9', cost: 10 },
+      { id: 'tx-10', cost: 10 },
+      { id: 'tx-11', cost: 10.01 },
+    ])
+    const { wrapper, update, updateBatch } = await editWrapper(row, { group: '1' })
+    expect(wrapper.find('.cow-readonly').text()).toContain('treatments.groupAnimals')
+    expect((wrapper.find('#cost').element as HTMLInputElement).value).toBe('30.01')
+    await wrapper.find('#cost').setValue('90')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).not.toHaveBeenCalled()
+    expect(updateBatch).toHaveBeenCalledWith('b-1', { total_cost: 90 })
   })
 })

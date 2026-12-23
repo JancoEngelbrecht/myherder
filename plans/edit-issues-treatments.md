@@ -109,8 +109,8 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 | ----- | ----------------------------------------------------- | ----------------------------- | ----------------- | ------ |
 | A1    | Server: issue edit; delete takes its treatments       | —                             | B1                | DONE (3ddc6634) |
 | B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE (5c21d6df) |
-| A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | DONE   |
-| B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | TODO   |
+| A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | DONE (7d88720f) |
+| B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | DONE   |
 | E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | TODO   |
 | C     | Docs + full gate                                      | all                           | —                 | TODO   |
 | D     | `/code-review` (separate session) + ship              | C                             | —                 | TODO   |
@@ -156,12 +156,12 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `client/src/stores/treatments.ts`, `client/src/views/LogTreatmentView.vue`, `client/src/components/molecules/TreatmentFormFields.vue` (new), `client/src/views/TreatmentDetailView.vue`, `client/src/router/index.ts`, `client/src/i18n/en.json`, `client/src/i18n/af.json`, `client/src/tests/LogTreatmentView.test.ts`, `client/src/tests/TreatmentDetailView.test.ts`, `client/src/tests/treatments.store.test.ts`
 
-- [ ] `TreatmentFormFields.vue` molecule out of `LogTreatmentView` (no behaviour change; existing tests green)
-- [ ] Store `update()` + `updateBatch()`; shared local withdrawal helper (used by `buildLocalTreatment` too, keep-milk rule); group rows sorted `created_at, id` before `splitCost`
-- [ ] Route `/treatments/:id/edit` (+ `?group=1`); `LogTreatmentView` edit + group edit modes (group toggle hidden)
-- [ ] Edit buttons (this animal / whole group); "milk discarded" notice
-- [ ] i18n keys (en + af)
-- [ ] Tests: prefill incl. several medicines; only changed fields sent; offline edit recomputes local ends; group edit online (one call) and offline (one queued update per row, split cost); withdrawal list follows; notice shown; edit hidden for non-owner worker
+- [x] `TreatmentFormFields.vue` molecule out of `LogTreatmentView` (no behaviour change; existing tests green)
+- [x] Store `update()` + `updateBatch()`; shared local withdrawal helper (used by `buildLocalTreatment` too, keep-milk rule); group rows sorted `created_at, id` before `splitCost`
+- [x] Route `/treatments/:id/edit` (+ `?group=1`); `LogTreatmentView` edit + group edit modes (group toggle hidden)
+- [x] Edit buttons (this animal / whole group); "milk discarded" notice
+- [x] i18n keys (en + af)
+- [x] Tests: prefill incl. several medicines; only changed fields sent; offline edit recomputes local ends; group edit online (one call) and offline (one queued update per row, split cost); withdrawal list follows; notice shown; edit hidden for non-owner worker
 - **Verify:** `cd client && npx vitest run src/tests/LogTreatmentView.test.ts src/tests/TreatmentDetailView.test.ts src/tests/treatments.store.test.ts src/tests/treatmentsBatchOffline.test.ts` · `npm --prefix client run typecheck` · `npm run lint`
 - **Commit:** `feat(28-B2): edit a treatment; milk recorded in the longer withdrawal is shown`
 
@@ -206,3 +206,4 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-23: A1 done (3ddc6634): `PATCH /api/health-issues/:id`, delete takes treatments, `treatment_count`; tests in `server/tests/healthIssueEdit.test.ts` (new file, not the old one).
 - 2026-12-23: B1 done: `edit()` (REST, returns discarded milk) + `update()` (sync, row only) + `updateBatch()`; milk is discarded only when the milk window moved (a dose-only change leaves milk alone); tests in `server/tests/treatmentEdit.test.ts`.
 - 2026-12-23: A2 done: `healthIssuesStore.update()`, `/issues/:id/edit`, linked treatments card (only with `can_log_treatments`), delete text with count (device count or server `treatment_count`, the larger), inline delete error; `treatmentsStore.dropForIssue()` drops linked treatments and takes queued ones out of the queue.
+- 2026-12-23: B2 done: `TreatmentFormFields` molecule (5604ba61), store `update()`/`updateBatch()`/`rowsOfBatch()` with one `localWithdrawalEnds()` (keep-milk rule), edit + group-edit modes (form-to-patch in `utils/treatmentEdit.ts` to keep the view under 500 lines), edit buttons, notice via `?discarded=N` on the detail. Outside the Owns list: `MilkHistoryView.vue` reads `?animal_id=` so the notice's link opens that animal's milk (2 test mocks got `useRoute`).

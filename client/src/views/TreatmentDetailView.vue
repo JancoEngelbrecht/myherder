@@ -15,6 +15,15 @@
       </div>
 
       <template v-else-if="treatment">
+        <!-- After an edit: recorded milk the longer withdrawal marked discarded (Phase 28) -->
+        <div v-if="discardedCount" class="card notice-card" data-test="milk-discarded">
+          <AppIcon name="droplets" :size="16" />
+          <span>{{ t('treatments.milkDiscarded', { n: discardedCount }, discardedCount) }}</span>
+          <RouterLink :to="`/milk/history?animal_id=${treatment.animal_id}`" class="notice-link">
+            {{ t('treatments.milkDiscardedLink') }}
+          </RouterLink>
+        </div>
+
         <!-- Date & cow -->
         <div class="card">
           <div class="detail-date mono">{{ formatDateTime(treatment.treatment_date) }}</div>
@@ -116,9 +125,27 @@
           </div>
         </div>
 
-        <!-- Admin delete -->
-        <div v-if="authStore.isAdmin" class="action-row">
-          <button class="btn-danger btn-icon-label" @click="confirmDelete">
+        <!-- Edit (admin or whoever gave it) and admin delete -->
+        <div v-if="canEdit || authStore.isAdmin" class="action-row">
+          <RouterLink
+            v-if="canEdit"
+            :to="`/treatments/${route.params.id}/edit`"
+            class="btn-secondary btn-icon-label"
+            data-test="edit-one"
+          >
+            <AppIcon name="edit" :size="16" />
+            {{ treatment.batch_id ? t('treatments.editThis') : t('treatments.edit') }}
+          </RouterLink>
+          <RouterLink
+            v-if="treatment.batch_id && canEditGroup"
+            :to="`/treatments/${route.params.id}/edit?group=1`"
+            class="btn-secondary btn-icon-label"
+            data-test="edit-group"
+          >
+            <AppIcon name="users" :size="16" />
+            {{ t('treatments.editGroup') }}
+          </RouterLink>
+          <button v-if="authStore.isAdmin" class="btn-danger btn-icon-label" @click="confirmDelete">
             <AppIcon name="trash-2" :size="16" />
             {{ t('common.delete') }}
           </button>
@@ -173,6 +200,25 @@ const error = ref('')
 const showDeleteDialog = ref(false)
 const showBatchDialog = ref(false)
 const deleting = ref(false)
+// Rows of this treatment's group the device knows (for "edit whole group")
+const batchRows = ref<any[]>([])
+
+const discardedCount = computed(() => Number(route.query?.discarded) || 0)
+const canEdit = computed(
+  () =>
+    authStore.isAdmin ||
+    (!!treatment.value && treatment.value.administered_by === authStore.user?.id)
+)
+// A worker may edit the whole group only when every row of it is theirs
+const canEditGroup = computed(() => {
+  if (authStore.isAdmin) return true
+  const size = Number(treatment.value?.batch_size) || 0
+  return (
+    batchRows.value.length >= size &&
+    batchRows.value.length > 0 &&
+    batchRows.value.every((r) => r.administered_by === authStore.user?.id)
+  )
+})
 
 const isMilkActive = computed(
   () =>
@@ -203,6 +249,9 @@ async function load() {
   error.value = ''
   try {
     treatment.value = await treatmentsStore.fetchOne(route.params.id as string)
+    if (treatment.value?.batch_id && !authStore.isAdmin) {
+      batchRows.value = await treatmentsStore.rowsOfBatch(treatment.value.batch_id)
+    }
   } catch (err) {
     error.value = err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.error')
   } finally {
@@ -416,6 +465,22 @@ async function handleDelete() {
 /* Actions */
 .action-row {
   margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notice-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: var(--warning-light);
+  border: 1px solid var(--warning);
+}
+
+.notice-link {
+  font-weight: 600;
 }
 
 .action-row > * {

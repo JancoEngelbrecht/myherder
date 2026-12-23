@@ -13,6 +13,7 @@ import { useAuthStore } from '../stores/auth'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRoute: () => ({ query: {} }),
   RouterLink: { template: '<a><slot /></a>', props: ['to'] },
 }))
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), delete: vi.fn() } }))

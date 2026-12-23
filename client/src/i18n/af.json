@@ -556,7 +556,15 @@
     "noWithdrawal": "Geen onttrekkingstydperk vir gekose medikasies",
     "milkClear": "Melk vry",
     "meatClear": "Vleis vry",
-    "addNewMedication": "Nuwe medikasie…"
+    "addNewMedication": "Nuwe medikasie…",
+    "edit": "Wysig",
+    "editThis": "Wysig hierdie dier",
+    "editGroup": "Wysig hele groep",
+    "editTitle": "Wysig behandeling",
+    "editGroupTitle": "Wysig groepbehandeling",
+    "groupAnimals": "{n} dier | {n} diere",
+    "milkDiscarded": "1 melkrekord in die langer onttrekking is nou as weggegooi gemerk. | {n} melkrekords in die langer onttrekking is nou as weggegooi gemerk.",
+    "milkDiscardedLink": "Sien melk"
   },
   "withdrawal": {
     "title": "Onttrekkingswaarskuwings",

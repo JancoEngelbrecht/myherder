@@ -556,7 +556,15 @@
     "noWithdrawal": "No withdrawal period for selected medications",
     "milkClear": "Milk clear",
     "meatClear": "Meat clear",
-    "addNewMedication": "New medication…"
+    "addNewMedication": "New medication…",
+    "edit": "Edit",
+    "editThis": "Edit this animal",
+    "editGroup": "Edit whole group",
+    "editTitle": "Edit treatment",
+    "editGroupTitle": "Edit group treatment",
+    "groupAnimals": "{n} animal | {n} animals",
+    "milkDiscarded": "1 milk record in the longer withdrawal is now marked discarded. | {n} milk records in the longer withdrawal are now marked discarded.",
+    "milkDiscardedLink": "View milk"
   },
   "withdrawal": {
     "title": "Withdrawal Alerts",

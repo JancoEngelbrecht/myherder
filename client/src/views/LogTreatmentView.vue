@@ -1,11 +1,21 @@
 <template>
   <div class="page">
-    <AppHeader :title="$t('treatments.logTitle')" show-back :back-to="backRoute" />
+    <AppHeader :title="title" show-back :back-to="backRoute" />
 
     <div class="content">
-      <form @submit.prevent="submit">
+      <div v-if="loadingRecord" class="center-spinner"><div class="spinner" /></div>
+      <p v-else-if="loadError" class="form-error">{{ loadError }}</p>
+      <form v-else @submit.prevent="submit">
+        <!-- Editing: the animal (or the group's animals) can't change -->
+        <div v-if="editMode" class="form-group">
+          <label>{{ groupEdit ? $t('treatments.chooseAnimals') : animalLabel }}</label>
+          <div class="cow-readonly">
+            <span class="mono">{{ editAnimalText }}</span>
+          </div>
+        </div>
+
         <!-- One animal / many animals -->
-        <div class="form-group mode-toggle">
+        <div v-if="!editMode" class="form-group mode-toggle">
           <div
             class="filter-chips filter-chips-wrap"
             role="group"
@@ -35,7 +45,7 @@
         </div>
 
         <!-- Cow selector -->
-        <div v-if="!bulk" class="form-group">
+        <div v-if="!editMode && !bulk" class="form-group">
           <label>{{ animalLabel }} *</label>
           <AnimalSearchDropdown
             v-model="form.animal_id"
@@ -45,7 +55,7 @@
         </div>
 
         <!-- Group picker (bulk mode) -->
-        <div v-else class="form-group">
+        <div v-else-if="!editMode" class="form-group">
           <label>{{ $t('treatments.chooseAnimals') }} *</label>
           <AnimalGroupPicker v-model="selectedIds" />
           <span v-if="errors.animals" class="field-error">{{ errors.animals }}</span>
@@ -62,7 +72,10 @@
         >
           <template #before-notes>
             <!-- Link to health issue (optional, shown when cow is selected) -->
-            <div v-if="!bulk && form.animal_id && openIssues.length" class="form-group">
+            <div
+              v-if="!bulk && !groupEdit && form.animal_id && openIssues.length"
+              class="form-group"
+            >
               <label for="health-issue">{{ $t('healthIssues.linkIssue') }}</label>
               <select id="health-issue" v-model="form.health_issue_id" class="form-input">
                 <option value="">{{ $t('healthIssues.noLinkIssue') }}</option>
@@ -87,7 +100,13 @@
         <p v-if="submitError" class="form-error">{{ submitError }}</p>
 
         <button type="submit" class="btn-primary btn-full" :disabled="submitting">
-          {{ submitting ? $t('common.saving') : $t('treatments.logTreatment') }}
+          {{
+            submitting
+              ? $t('common.saving')
+              : editMode
+                ? $t('common.save')
+                : $t('treatments.logTreatment')
+          }}
         </button>
       </form>
     </div>
@@ -121,6 +140,9 @@ import { extractApiError, resolveError } from '../utils/apiError'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
 import { useToast } from '../composables/useToast'
 import { splitCost } from '../utils/splitCost'
+import { changedTreatmentFields, formFromTreatment } from '../utils/treatmentEdit'
+import type { EditForm } from '../utils/treatmentEdit'
+import { NotOnPhoneError } from '../utils/phoneRead'
 
 const { t } = useI18n()
 const { singular: animalLabel } = useSpeciesTerms()
@@ -154,9 +176,25 @@ function closeQuickAdd() {
   nextTick(() => select?.focus())
 }
 
+// Edit one treatment (/treatments/:id/edit) or its whole group (?group=1) — Phase 28
+const editId = route.params.id ? String(route.params.id) : ''
+const editMode = !!editId
+const groupEdit = editMode && route.query.group === '1'
+const title = computed(() =>
+  groupEdit
+    ? t('treatments.editGroupTitle')
+    : editMode
+      ? t('treatments.editTitle')
+      : t('treatments.logTitle')
+)
+
 const prefillAnimalId = (route.query.animal_id || route.query.cow_id || '') as string
 const prefillHealthIssueId = route.query.health_issue_id || ''
-const backRoute = prefillAnimalId ? `/animals/${prefillAnimalId}` : '/'
+const backRoute = editMode
+  ? `/treatments/${editId}`
+  : prefillAnimalId
+    ? `/animals/${prefillAnimalId}`
+    : '/'
 
 const form = ref({
   animal_id: prefillAnimalId,
@@ -176,37 +214,111 @@ if (prefillAnimalId) healthIssuesStore.fetchByAnimal(prefillAnimalId)
 watch(
   () => form.value.animal_id,
   (animalId) => {
-    form.value.health_issue_id = ''
+    // Editing: the animal was filled in from the record and can't change
+    if (!editMode) form.value.health_issue_id = ''
     if (animalId) healthIssuesStore.fetchByAnimal(animalId)
   }
 )
 
 const openIssues = computed(() => {
   if (!form.value.animal_id) return []
-  return healthIssuesStore
-    .getAnimalIssues(form.value.animal_id)
-    .filter((i) => i.status === 'open' || i.status === 'treating')
+  return healthIssuesStore.getAnimalIssues(form.value.animal_id).filter(
+    (i) =>
+      i.status === 'open' ||
+      i.status === 'treating' ||
+      // The issue an edited treatment is linked to stays choosable, resolved or not
+      (editMode && i.id === loaded?.health_issue_id)
+  )
 })
 
 // "Many animals" mode: treat a group in one save
 const MAX_BATCH = 500
 const bulk = ref(false)
 const selectedIds = ref<string[]>([])
+// Animals in the group: picked (log) or the batch's (group edit)
+const groupSize = computed(() => (groupEdit ? batchSize.value : selectedIds.value.length))
 // Cost per animal for the label (the first animal may carry one extra cent)
 const eachCost = computed(() => {
   const total = form.value.cost === '' ? 0 : Number(form.value.cost)
-  const n = selectedIds.value.length
+  const n = groupSize.value
   if (!n || Number.isNaN(total)) return '0.00'
   return Number(splitCost(total, n).at(-1) ?? 0).toFixed(2)
 })
 
 const costLabel = computed(() =>
-  bulk.value
+  bulk.value || groupEdit
     ? form.value.cost === '' || form.value.cost === null
-      ? t('treatments.bulkCostNoTotal', { n: selectedIds.value.length })
-      : t('treatments.bulkCost', { n: selectedIds.value.length, each: eachCost.value })
+      ? t('treatments.bulkCostNoTotal', { n: groupSize.value })
+      : t('treatments.bulkCost', { n: groupSize.value, each: eachCost.value })
     : t('treatments.cost')
 )
+
+// ── Edit mode ──
+const loadingRecord = ref(editMode)
+const loadError = ref('')
+const editAnimalText = ref('')
+const batchId = ref('')
+const batchSize = ref(0)
+// The form as loaded: an edit sends only the fields that differ from it
+let loaded: EditForm | null = null
+
+async function loadRecord() {
+  try {
+    const row = await treatmentsStore.fetchOne(editId)
+    if (!row) throw new Error('no treatment')
+    const start = formFromTreatment(row, medications.value)
+    if (groupEdit) {
+      if (!row.batch_id) throw new Error('not a group')
+      batchId.value = row.batch_id
+      const rows = await treatmentsStore.rowsOfBatch(row.batch_id)
+      batchSize.value = Math.max(rows.length, Number(row.batch_size) || 0)
+      editAnimalText.value = t('treatments.groupAnimals', { n: batchSize.value }, batchSize.value)
+      // The total is only known when the device has every row of the group
+      const costs = rows.map((r) => (r.cost == null || r.cost === '' ? null : Number(r.cost)))
+      start.cost =
+        rows.length === batchSize.value && costs.some((c) => c !== null)
+          ? Math.round(costs.reduce((sum, c) => sum + (c ?? 0), 0) * 100) / 100
+          : ''
+      start.health_issue_id = ''
+    } else {
+      editAnimalText.value = row.tag_number
+        ? `${row.tag_number}${row.animal_name ? ` · ${row.animal_name}` : ''}`
+        : row.animal_id
+    }
+    loaded = JSON.parse(JSON.stringify(start))
+    form.value = { ...form.value, animal_id: row.animal_id, ...start }
+    if (!groupEdit) healthIssuesStore.fetchByAnimal(row.animal_id)
+  } catch (err) {
+    loadError.value =
+      err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.errorLoading')
+  } finally {
+    loadingRecord.value = false
+  }
+}
+
+async function submitEdit() {
+  const changes = changedTreatmentFields(loaded!, form.value as EditForm, { group: groupEdit })
+  try {
+    let discarded = 0
+    if (Object.keys(changes).length) {
+      const saved = groupEdit
+        ? await treatmentsStore.updateBatch(batchId.value, changes)
+        : await treatmentsStore.update(editId, changes)
+      discarded = saved.discardedMilk.length
+    }
+    // The detail says how much recorded milk the longer withdrawal marked discarded
+    router.replace(
+      discarded ? { path: backRoute, query: { discarded: String(discarded) } } : backRoute
+    )
+  } catch (err) {
+    submitError.value =
+      (err as any)?.response?.data?.code === 'ANIMAL_LOCKED'
+        ? t('errors.animalLocked')
+        : resolveError(extractApiError(err), t)
+  } finally {
+    submitting.value = false
+  }
+}
 
 const errors = ref<Record<string, string>>({})
 const submitting = ref(false)
@@ -221,9 +333,10 @@ watch(
   { deep: true }
 )
 
-onMounted(() => {
+onMounted(async () => {
   medicationsStore.fetchAll()
   if (!issueTypesStore.hasData) issueTypesStore.fetchAll()
+  if (editMode) await loadRecord()
 })
 
 function localNow() {
@@ -245,7 +358,9 @@ async function submit() {
 
   // Validate animal(s) are selected
   const cowId = form.value.animal_id?.toString().trim() || ''
-  if (bulk.value) {
+  if (editMode) {
+    // The animal(s) come from the record
+  } else if (bulk.value) {
     if (!selectedIds.value.length) errors.value.animals = t('common.required')
     else if (selectedIds.value.length > MAX_BATCH)
       errors.value.animals = t('treatments.bulkTooMany', { max: MAX_BATCH })
@@ -265,6 +380,10 @@ async function submit() {
   if (Object.keys(errors.value).length) return
 
   submitting.value = true
+  if (editMode) {
+    await submitEdit()
+    return
+  }
   if (bulk.value) {
     await submitBulk(validMeds)
     return
@@ -343,6 +462,20 @@ async function undoBatch(batchId: string) {
   font-size: 0.8rem;
   margin-top: 4px;
   display: block;
+}
+
+.center-spinner {
+  display: flex;
+  justify-content: center;
+  padding: 40px 0;
+}
+
+.cow-readonly {
+  padding: 0.65rem 0.85rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.95rem;
 }
 
 .btn-full {
