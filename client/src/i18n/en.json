@@ -934,10 +934,10 @@
     "filterPregChecks": "Preg Checks",
     "filterDryOffs": "Dry-Offs",
     "filterHeifers": "Heifers",
-    "muted": "Phone alerts are off for this animal",
+    "muted": "Alerts are off for this animal",
     "alertMutes": {
-      "title": "Phone alerts for this animal",
-      "desc": "Switch a type off to stop phone alerts for this animal. She still shows in the Notifications list. Alerts come back by themselves after a calving, a negative preg check or an abortion.",
+      "title": "Alerts for this animal",
+      "desc": "Switch a type off to stop alerts for this animal. She still shows in the Notifications list. Alerts come back by themselves after a calving, a negative preg check or an abortion.",
       "heat": "Heat",
       "preg_check": "Preg check",
       "dry_off": "Dry-off",
