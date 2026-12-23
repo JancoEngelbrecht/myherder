@@ -107,8 +107,8 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 | Slice | What                                                  | Depends on                    | Can run alongside | Status |
 | ----- | ----------------------------------------------------- | ----------------------------- | ----------------- | ------ |
-| A1    | Server: issue edit; delete takes its treatments       | —                             | B1                | TODO   |
-| B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | TODO   |
+| A1    | Server: issue edit; delete takes its treatments       | —                             | B1                | DONE (3ddc6634) |
+| B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE   |
 | A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | TODO   |
 | B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | TODO   |
 | E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | TODO   |
@@ -121,10 +121,10 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `server/services/writes/healthIssues.ts`, `server/routes/healthIssues.ts`, `server/tests/healthIssues.test.ts`
 
-- [ ] `editSchema`; `update()` handles edit fields + status (rules in Contract)
-- [ ] `PATCH /api/health-issues/:id`
-- [ ] `remove()` deletes linked treatments via `treatments.remove()`; `treatment_count` on `GET /:id`
-- [ ] Tests: owner edits; other worker 403; admin edits any; `animal_id` → 400; empty `issue_types` → 400; teats/issue types round-trip as arrays; stale `baseUpdatedAt` via sync push → conflict; status-only patch still allowed for non-owner; audit row; delete with 2 treatments → issue + both treatments + junction rows gone, 3 tombstones, pull on another phone drops them; delete via sync push does the same
+- [x] `editSchema`; `update()` handles edit fields + status (rules in Contract)
+- [x] `PATCH /api/health-issues/:id`
+- [x] `remove()` deletes linked treatments via `treatments.remove()`; `treatment_count` on `GET /:id`
+- [x] Tests: owner edits; other worker 403; admin edits any; `animal_id` → 400; empty `issue_types` → 400; teats/issue types round-trip as arrays; stale `baseUpdatedAt` via sync push → conflict; status-only patch still allowed for non-owner; audit row; delete with 2 treatments → issue + both treatments + junction rows gone, 3 tombstones, pull on another phone drops them; delete via sync push does the same
 - **Verify:** `npm test -- --testPathPatterns="healthIssues|treatments|architecture|sync"` · `npm run lint`
 - **Commit:** `feat(28-A1): health issues can be edited; deleting one removes its treatments`
 - Note: A1 calls `treatments.remove()` (read-only use of B1's file); no edit to `treatments.ts`.
@@ -133,10 +133,10 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `server/services/writes/treatments.ts`, `server/routes/treatments.ts`, `server/tests/treatments.test.ts`, `server/tests/treatments-batch.test.ts`
 
-- [ ] `editSchema`; `update()` (rules in Contract), medicines replaced, withdrawal recomputed
-- [ ] `treatmentEnds()` shared helper (out of `recalcWithdrawals`); `update()` calls the existing `discardForWithdrawal()`
-- [ ] `updateBatch()` + `PATCH /api/treatments/batch/:batchId`; `PATCH /api/treatments/:id`
-- [ ] Tests: change medicine → new ends + junction rows; change date/time → ends move; male animal → no milk end, no discard; inactive medicine already on it stays allowed, new inactive → 404; issue of another animal → 400/404; one batch member edit leaves the others; `animal_id`/`batch_id` → 400; non-owner worker 403; milk from treatment date to new end gets discarded with reason + audit, already-discarded untouched, shorter withdrawal un-discards nothing; group edit: all rows changed, cost re-split, one bad row → nothing changed, worker with others' rows 403; sync push update applies; stale base → conflict
+- [x] `editSchema`; `update()` (rules in Contract), medicines replaced, withdrawal recomputed
+- [x] `treatmentEnds()` shared helper (out of `recalcWithdrawals`); `update()` calls the existing `discardForWithdrawal()`
+- [x] `updateBatch()` + `PATCH /api/treatments/batch/:batchId`; `PATCH /api/treatments/:id`
+- [x] Tests: change medicine → new ends + junction rows; change date/time → ends move; male animal → no milk end, no discard; inactive medicine already on it stays allowed, new inactive → 404; issue of another animal → 400/404; one batch member edit leaves the others; `animal_id`/`batch_id` → 400; non-owner worker 403; milk from treatment date to new end gets discarded with reason + audit, already-discarded untouched, shorter withdrawal un-discards nothing; group edit: all rows changed, cost re-split, one bad row → nothing changed, worker with others' rows 403; sync push update applies; stale base → conflict
 - **Verify:** `npm test -- --testPathPatterns="treatments|milkRecords|architecture|sync"` · `npm run lint`
 - **Commit:** `feat(28-B1): treatments can be edited, alone or as a group; withdrawal milk discarded`
 
@@ -203,3 +203,5 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-17: user decided Q1 (admin or the person who logged it) and Q2 (animal locked). All questions closed.
 - 2026-12-18: user decided to finish the whole of Phase 26 before starting this phase.
 - 2026-12-23: audit vs origin/main 4dc6037f (Phases 26 + 27 in). Changes: reuse 27's `discardForWithdrawal()`/`medicinesOf()`, one `treatmentEnds()` helper with 27's keep-milk rule (server + client), dropped `HAS_TREATMENTS` (contradicted the contract), offline group edit sorts rows like the server before splitting cost, `TreatmentFormFields` molecule first, slice E (harness), docs in `docs/reference/`, facts and line refs refreshed. User said yes to all three picks.
+- 2026-12-23: A1 done (3ddc6634): `PATCH /api/health-issues/:id`, delete takes treatments, `treatment_count`; tests in `server/tests/healthIssueEdit.test.ts` (new file, not the old one).
+- 2026-12-23: B1 done: `edit()` (REST, returns discarded milk) + `update()` (sync, row only) + `updateBatch()`; milk is discarded only when the milk window moved (a dose-only change leaves milk alone); tests in `server/tests/treatmentEdit.test.ts`.
