@@ -1,8 +1,8 @@
 /**
  * The two dashboard numbers the list screens do not hold in their own store: the herd card and
  * the open-issue count. Each shows what the phone counts at once, then the server's number.
- * Both read through the same rules as the lists (the herd list's "All" leaves dead animals out;
- * the issue count is the open list's total), so a card and its list never disagree, and neither
+ * The herd card counts the animals on the farm (sold, dead and outside AI bulls left out), the
+ * same number as the analytics pages; the issue count is the open list's total. Neither
  * touches a list another screen holds. The withdrawal count is `treatments.fetchWithdrawal`.
  */
 import api from './api'
@@ -12,6 +12,7 @@ import { filterHealthIssues } from '../utils/healthIssueListFilter'
 import { mayRead, phoneFinishedPull } from '../utils/phoneRead'
 import { userNamesOf } from '../utils/treatmentDisplay'
 import { useAuthStore } from '../stores/auth'
+import { liveHerdCount } from '../utils/herdCount'
 
 interface HerdCard {
   total: number | null
@@ -31,11 +32,13 @@ async function phoneKnowsHerd(): Promise<boolean> {
 }
 
 async function herdFromPhone(): Promise<HerdCard> {
-  const live = (await db.animals.toArray()).filter((a: any) => !a.deleted_at && a.status !== 'dead')
+  const live = (await db.animals.toArray()).filter(
+    (a: any) => !a.deleted_at && a.status !== 'dead' && a.status !== 'sold' && !a.is_external
+  )
   return { total: live.length, pregnant: live.filter((a: any) => a.status === 'pregnant').length }
 }
 
-/** Herd card (can_view_analytics): animals not dead, and how many are pregnant. */
+/** Herd card (can_view_analytics): animals on the farm, and how many are pregnant. */
 export async function loadHerdCard({ isLatest, show }: CountRead<HerdCard>) {
   if (!mayRead('can_view_analytics')) return
   const whole = await phoneKnowsHerd()
@@ -48,11 +51,10 @@ export async function loadHerdCard({ isLatest, show }: CountRead<HerdCard>) {
     remote: async (config) => {
       queuedNow = await watchQueued('animals')
       const { data } = await api.get('/analytics/herd-summary', config)
-      // Dead animals are history: the card counts the herd the "All" list shows
-      const dead = (data.by_status || []).find((r: any) => r.status === 'dead')
+      // The server's statuses already leave outside bulls out; sold and dead are left out here
       const pregnant = (data.by_status || []).find((r: any) => r.status === 'pregnant')
       return {
-        total: data.total == null ? null : data.total - (dead ? dead.count : 0),
+        total: data.by_status ? liveHerdCount(data.by_status) : null,
         pregnant: pregnant ? pregnant.count : 0,
       }
     },

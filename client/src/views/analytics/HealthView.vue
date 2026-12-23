@@ -265,6 +265,7 @@ import { Line, Bar } from 'vue-chartjs'
 import '../../utils/chartSetup.js'
 import '../../assets/analytics.css'
 import api from '../../services/api'
+import { liveHerdCount } from '../../utils/herdCount'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
 import {
@@ -719,7 +720,7 @@ onMounted(() => {
     api
       .get('/analytics/herd-summary')
       .then((r) => {
-        herdSize.value = r.data.total || 0
+        herdSize.value = liveHerdCount(r.data.by_status)
       })
       .catch(handleError)
   } else {

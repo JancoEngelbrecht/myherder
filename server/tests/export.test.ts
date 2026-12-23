@@ -38,6 +38,7 @@ describe('GET /api/export', () => {
     expect(Array.isArray(tables.treatments)).toBe(true)
     expect(Array.isArray(tables.medications)).toBe(true)
     expect(Array.isArray(tables.milk_records)).toBe(true)
+    expect(Array.isArray(tables.milk_taken_out)).toBe(true)
     expect(Array.isArray(tables.breeding_events)).toBe(true)
     expect(Array.isArray(tables.breed_types)).toBe(true)
     expect(Array.isArray(tables.issue_types)).toBe(true)

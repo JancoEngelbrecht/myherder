@@ -2,6 +2,7 @@
 const express = require('express')
 const db = require('../../config/database')
 const { getExpectedCalvings } = require('../../services/breedingDueService')
+const { lifePhaseSql } = require('../../helpers/inMilk')
 const {
   toStr,
   round2,
@@ -13,7 +14,14 @@ const {
   getIssueTypeDefMap,
   parseIssueCodes,
   batchCountServices,
+  onFarm,
 } = require('./helpers')
+
+const SERVICE_EVENTS = ['ai_insemination', 'bull_service']
+/** Events that end a pregnancy: a service before them is no longer waiting for a check. */
+const PREGNANCY_ENDS = ['calving', 'abortion']
+/** Too young to breed: left out of the breeding numbers. */
+const YOUNG_PHASES = ['calf', 'lamb']
 
 const router = express.Router()
 
@@ -24,13 +32,18 @@ router.get('/breeding-overview', async (req, res, next) => {
 
     const farmId = req.farmId
     // ── Repro status categories (current herd snapshot) ──────────
-    // All active females (base population)
-    const activeFemales = await db('animals')
-      .where('farm_id', farmId)
-      .whereNull('deleted_at')
-      .where('sex', 'female')
-      .whereIn('status', ['active', 'pregnant', 'dry'])
-      .select('id', 'status')
+    // Base population: females on the farm old enough to breed (calves and lambs left out)
+    const activeFemales = (
+      await onFarm(
+        db('animals as c')
+          .leftJoin('breed_types as bt', 'c.breed_type_id', 'bt.id')
+          .leftJoin('species as sp', 'c.species_id', 'sp.id')
+          .where('c.farm_id', farmId),
+        'c'
+      )
+        .where('c.sex', 'female')
+        .select('c.id', 'c.status', db.raw(`(${lifePhaseSql()}) as phase`))
+    ).filter((c) => !YOUNG_PHASES.includes(c.phase))
 
     const femaleIds = activeFemales.map((c) => c.id)
 
@@ -54,27 +67,32 @@ router.get('/breeding-overview', async (req, res, next) => {
 
     const [bredRows, cowsWithEvents, abortionRow, pregPositiveRow, calvingRows, positiveChecks] =
       await Promise.all([
-        // Bred awaiting check = has insemination but no preg_check after latest insemination
+        // Bred awaiting check = served, and since then no preg check and no calving/abortion
         femaleIds.length > 0
           ? db('breeding_events as latest_ins')
               .where('latest_ins.farm_id', farmId)
               .whereIn('latest_ins.animal_id', femaleIds)
-              .whereIn('latest_ins.event_type', ['ai_insemination', 'bull_service'])
+              .whereIn('latest_ins.event_type', SERVICE_EVENTS)
               .whereNotExists(function () {
                 this.select(db.raw(1))
                   .from('breeding_events as pc')
                   .whereRaw('pc.animal_id = latest_ins.animal_id')
-                  .whereIn('pc.event_type', ['preg_check_positive', 'preg_check_negative'])
+                  .whereIn('pc.event_type', [
+                    'preg_check_positive',
+                    'preg_check_negative',
+                    ...PREGNANCY_ENDS,
+                  ])
                   .whereRaw('pc.event_date >= latest_ins.event_date')
               })
               .select('latest_ins.animal_id')
               .groupBy('latest_ins.animal_id')
           : Promise.resolve([]),
-        // Heifer not bred = active females with zero breeding events ever
+        // Females ever served (a heifer with none is "not bred yet")
         femaleIds.length > 0
           ? db('breeding_events')
               .where('farm_id', farmId)
               .whereIn('animal_id', femaleIds)
+              .whereIn('event_type', SERVICE_EVENTS)
               .select('animal_id')
               .groupBy('animal_id')
           : Promise.resolve([]),
@@ -114,6 +132,7 @@ router.get('/breeding-overview', async (req, res, next) => {
     const cowsWithEventsSet = new Set(cowsWithEvents.map((r) => r.animal_id))
     for (const cow of activeFemales) {
       if (
+        cow.phase === 'heifer' &&
         !pregnantIds.has(cow.id) &&
         !dryIds.has(cow.id) &&
         !bredAwaitingIds.has(cow.id) &&
@@ -293,12 +312,22 @@ router.get('/conception-rate', async (req, res, next) => {
 router.get('/calving-interval', async (req, res, next) => {
   try {
     const { start, endTs } = defaultRange(req.query.from, req.query.to)
+    // Every calving of the animals that calved in the period: the interval to a calving in
+    // the period counts from the one before it, whenever that was
     const rows = await db('breeding_events as be')
       .where('be.farm_id', req.farmId)
       .join('animals as c', 'be.animal_id', 'c.id')
       .whereNull('c.deleted_at')
       .where('be.event_type', 'calving')
-      .whereBetween('be.event_date', [start, endTs])
+      .whereIn(
+        'be.animal_id',
+        db('breeding_events')
+          .where('farm_id', req.farmId)
+          .where('event_type', 'calving')
+          .whereBetween('event_date', [start, endTs])
+          .select('animal_id')
+      )
+      .where('be.event_date', '<=', endTs)
       .select('be.animal_id', 'be.event_date', 'c.tag_number', 'c.name')
       .orderBy(['be.animal_id', 'be.event_date'])
 
@@ -311,22 +340,22 @@ router.get('/calving-interval', async (req, res, next) => {
       byCow[row.animal_id].dates.push(row.event_date)
     }
 
-    // Calculate per-animal average interval (only animals with 2+ calvings)
+    // Per animal: average of the intervals that end in the period (needs a calving before)
     const intervals = []
     for (const [animal_id, animal] of Object.entries(byCow)) {
-      if (animal.dates.length < 2) continue
-      let totalDays = 0
+      const gaps = []
       for (let i = 1; i < animal.dates.length; i++) {
+        if (toStr(animal.dates[i]) < start) continue
         const diff = new Date(animal.dates[i]) - new Date(animal.dates[i - 1])
-        totalDays += Math.round(diff / MS_PER_DAY)
+        gaps.push(Math.round(diff / MS_PER_DAY))
       }
-      const interval_days = Math.round(totalDays / (animal.dates.length - 1))
+      if (gaps.length === 0) continue
       intervals.push({
         cow_id: animal_id,
         tag_number: animal.tag_number,
         name: animal.name,
-        interval_days,
-        calving_count: animal.dates.length,
+        interval_days: Math.round(gaps.reduce((sum, d) => sum + d, 0) / gaps.length),
+        calving_count: gaps.length + 1,
       })
     }
 
@@ -360,19 +389,21 @@ router.get('/days-open', async (req, res, next) => {
         .whereBetween('be.event_date', [start, endTs])
         .select('be.animal_id', 'be.event_date', 'c.tag_number', 'c.name')
         .orderBy(['be.animal_id', 'be.event_date']),
+      // The check may fall after the period: a calving late in the period still counts
       db('breeding_events')
         .where('farm_id', req.farmId)
-        .where('event_type', 'preg_check_positive')
-        .whereBetween('event_date', [start, endTs])
-        .select('animal_id', 'event_date')
+        .whereIn('event_type', ['preg_check_positive', 'calving'])
+        .where('event_date', '>', start)
+        .select('animal_id', 'event_type', 'event_date')
         .orderBy(['animal_id', 'event_date']),
     ])
 
-    // Index preg checks by animal for fast lookup
+    // Index preg checks and calvings by animal for fast lookup
     const pregByCow = {}
-    for (const pc of pregChecks) {
-      if (!pregByCow[pc.animal_id]) pregByCow[pc.animal_id] = []
-      pregByCow[pc.animal_id].push(pc.event_date)
+    const calvingsByCow = {}
+    for (const ev of pregChecks) {
+      const index = ev.event_type === 'calving' ? calvingsByCow : pregByCow
+      ;(index[ev.animal_id] ??= []).push(ev.event_date)
     }
 
     // For each calving, find the next preg_check_positive for the same animal
@@ -381,7 +412,13 @@ router.get('/days-open', async (req, res, next) => {
 
     for (const calving of calvings) {
       const checks = pregByCow[calving.animal_id] || []
-      const nextCheck = checks.find((d) => d > calving.event_date)
+      const nextCalving = (calvingsByCow[calving.animal_id] || []).find(
+        (d) => d > calving.event_date
+      )
+      // The first positive check after this calving, before she calves again
+      const nextCheck = checks.find(
+        (d) => d > calving.event_date && (!nextCalving || d < nextCalving)
+      )
       if (!nextCheck) continue
 
       // Deduplicate by calving event_date per animal

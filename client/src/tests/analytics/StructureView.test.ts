@@ -196,11 +196,18 @@ describe('StructureView', () => {
     expect(chips.length).toBe(7)
 
     const text = wrapper.text()
-    expect(text).toContain('52') // total herd
+    expect(text).toContain('47') // total herd
     expect(text).toContain('30') // milking cows
     expect(text).toContain('5') // dry cows
     expect(text).toContain('8') // heifers
     expect(text).toContain('26.67%') // replacement rate
+  })
+
+  it('total herd leaves sold and dead animals out', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.find('.stat-chip .stat-value').text()).toBe('47')
   })
 
   it('shows replacement rate with warn class when < 25%', async () => {
@@ -272,8 +279,8 @@ describe('StructureView', () => {
   })
 
   it('shows turnover rate with warn class when > 5%', async () => {
-    // total_removals=4, total=52 → 7.69% → warn
-    const warnTurnover = { ...TURNOVER_RESPONSE.data, total_removals: 4 }
+    // total_removals=3, live herd=47 → 6.38% → warn
+    const warnTurnover = { ...TURNOVER_RESPONSE.data, total_removals: 3 }
     api.get.mockImplementation((url) => {
       if (url.includes('herd-summary')) return Promise.resolve(HERD_SUMMARY_RESPONSE)
       if (url.includes('age-distribution')) return Promise.resolve(AGE_RESPONSE)

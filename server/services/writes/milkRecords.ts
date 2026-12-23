@@ -2,7 +2,7 @@
 import { randomUUID } from 'crypto'
 const Joi = require('joi')
 const { DomainError, validate } = require('./context')
-const { assertAllowed, assertOwnerOrAdmin } = require('./policy')
+const { assertAllowed, assertOwnerOrAdmin, isAdmin } = require('./policy')
 const {
   findAnimal,
   findInFarm,
@@ -30,6 +30,17 @@ export const pullWindow = { column: 'recording_date', days: MILK_PULL_WINDOW_DAY
 const PERMISSION = 'can_record_milk'
 const AUDIT_TYPE = 'milk_record'
 export const VALID_SESSIONS: string[] = MILK_SESSIONS
+/**
+ * What happened to a milking's milk (Phase 29). NULL = normal milk. `used`: calved
+ * recently, the worker chose Use; `calf`: it went to the calf; `withdrawal`: medicine.
+ * Invariant kept here only: milk_discarded is true exactly for `calf` and `withdrawal`,
+ * so usable milk is `milk_discarded = false` in every query.
+ */
+export const MILK_USES = ['used', 'calf', 'withdrawal'] as const
+const DISCARDING_USES = new Set(['calf', 'withdrawal'])
+const milkUseSchema = Joi.string()
+  .valid(...MILK_USES)
+  .allow(null)
 
 export const createSchema = Joi.object({
   id: Joi.string().uuid(),
@@ -49,6 +60,7 @@ export const createSchema = Joi.object({
   // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
   // shows and the lab sheet prints); '' and blanks are stored as NULL
   sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
+  milk_use: milkUseSchema,
   // When the phone captured the value (not stored). Offline records sync later,
   // and withdrawal must be judged at capture time, not at sync time.
   captured_at: Joi.string().isoDate().allow(null),
@@ -62,6 +74,7 @@ export const updateSchema = Joi.object({
   // Lab bottle number for this milking: trimmed, stored in capitals (what the screen
   // shows and the lab sheet prints); '' and blanks are stored as NULL
   sample_number: Joi.string().trim().uppercase().max(20).allow('', null),
+  milk_use: milkUseSchema,
 })
 
 const toIso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
@@ -76,9 +89,31 @@ function captureMoment(capturedAt: unknown): string {
 }
 
 /**
+ * The milk use a save ends with, and its discard flag (the input rules of
+ * plans/usable-milk.md): a sent `milk_use` decides; without one (an older app) a
+ * discarded milking is a withdrawal, and `milk_discarded: false` keeps an existing
+ * calf/used choice (an old app resends false with every litres edit). Leaving
+ * withdrawal clears its reason; calf milk has none (screens translate the use).
+ * Mutates `value`. Returns false when the patch does not touch the use or the flag.
+ */
+function resolveMilkUse(value: Record<string, any>, existing?: Record<string, any>): boolean {
+  let use: string | null
+  if (value.milk_use !== undefined) use = value.milk_use
+  else if (value.milk_discarded === true) use = 'withdrawal'
+  else if (value.milk_discarded === false) {
+    use = existing && ['calf', 'used'].includes(existing.milk_use) ? existing.milk_use : null
+  } else return false
+  value.milk_use = use
+  value.milk_discarded = DISCARDING_USES.has(use as string)
+  if (use !== 'withdrawal') value.discard_reason = null
+  return true
+}
+
+/**
  * Milk from an animal on milk withdrawal at the moment it was captured is
- * always discarded: treated at or before `at`, withdrawal not yet over.
- * Mutates `value` (milk_discarded + discard_reason) when a withdrawal applies.
+ * always discarded: treated at or before `at`, withdrawal not yet over. Withdrawal
+ * wins over calf milk and Use. Mutates `value` (milk_use, milk_discarded,
+ * discard_reason) when a withdrawal applies.
  */
 async function applyWithdrawalFlag(
   ctx: WriteContext,
@@ -86,7 +121,7 @@ async function applyWithdrawalFlag(
   value: Record<string, any>,
   at: string
 ): Promise<void> {
-  if (value.milk_discarded) return
+  if (value.milk_use === 'withdrawal') return
   const withdrawal = await ctx
     .trx('treatments')
     .where('farm_id', ctx.farmId)
@@ -98,6 +133,7 @@ async function applyWithdrawalFlag(
   if (!withdrawal) return
   const end = withdrawal.withdrawal_end_milk
   const endDate = (end instanceof Date ? end.toISOString() : String(end)).slice(0, 10)
+  value.milk_use = 'withdrawal'
   value.milk_discarded = true
   value.discard_reason = value.discard_reason || `Medication withdrawal until ${endDate}`
 }
@@ -134,6 +170,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     )
   }
 
+  resolveMilkUse(value)
   await applyWithdrawalFlag(ctx, value.animal_id, value, captureMoment(value.captured_at))
 
   const now = new Date().toISOString()
@@ -148,6 +185,7 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     session_time: value.session_time || null,
     milk_discarded: value.milk_discarded,
     discard_reason: value.discard_reason || null,
+    milk_use: value.milk_use ?? null,
     notes: value.notes || null,
     sample_number: value.sample_number || null,
     created_at: now,
@@ -158,10 +196,31 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   return { created: true, row }
 }
 
-/** The patch changes the sample number and nothing else. */
-function isSampleOnlyPatch(patch: Record<string, unknown>): boolean {
+/**
+ * Milk stored as withdrawal milk stays withdrawal milk (it may have been marked after it was
+ * saved, by a treatment or a longer withdrawal, which the check at `created_at` can't see):
+ * only an admin may take it out. Others' changes of the use leave it, reason included.
+ */
+function keepWithdrawal(
+  ctx: WriteContext,
+  existing: Record<string, any>,
+  value: Record<string, any>
+): void {
+  if (existing.milk_use !== 'withdrawal' || value.milk_use === 'withdrawal') return
+  if (isAdmin(ctx.user)) return
+  value.milk_use = 'withdrawal'
+  value.milk_discarded = true
+  delete value.discard_reason
+}
+
+// Anyone who records milk may set these on any milking: the lab bottle number, and
+// whether the milk went to the calf or was used (Phase 29)
+const OPEN_FIELDS = new Set(['sample_number', 'milk_use'])
+
+/** The patch changes only fields any milker may set. */
+function isOpenPatch(patch: Record<string, unknown>): boolean {
   const keys = Object.keys(patch || {})
-  return keys.length > 0 && keys.every((k) => k === 'sample_number')
+  return keys.length > 0 && keys.every((k) => OPEN_FIELDS.has(k))
 }
 
 export async function update(
@@ -172,9 +231,9 @@ export async function update(
 ) {
   assertAllowed(ctx, { permission: PERMISSION })
   const existing = await findInFarm(ctx, table, id, 'Milk record not found')
-  // Anyone who records milk may label any milking's lab bottle; litres and the
-  // discard flag stay with the person who recorded it (or an admin)
-  if (!isSampleOnlyPatch(patch)) {
+  // Anyone who records milk may label any milking's lab bottle and choose Calf or Use;
+  // litres and the discard flag stay with the person who recorded it (or an admin)
+  if (!isOpenPatch(patch)) {
     assertOwnerOrAdmin(ctx, existing, 'recorded_by', 'Not authorised to edit this record')
   }
   assertNotStale(existing, options.baseUpdatedAt)
@@ -182,9 +241,10 @@ export async function update(
   const value = validate(updateSchema, patch, { partial: true })
   if (value.litres !== undefined) value.litres = roundLitres(value.litres)
   if (value.sample_number !== undefined) value.sample_number = value.sample_number || null
-  // Discard flag cannot be removed while the animal is still on withdrawal
-  // Judged at the time the record was first saved, like the original value
-  if (value.milk_discarded === false) {
+  // The milk use can't leave withdrawal while the animal is still on it: judged at the
+  // time the record was first saved, like the original value
+  if (resolveMilkUse(value, existing)) {
+    keepWithdrawal(ctx, existing, value)
     await applyWithdrawalFlag(
       ctx,
       existing.animal_id,
@@ -216,7 +276,9 @@ export async function remove(ctx: WriteContext, id: string) {
  * A withdrawal got longer (Phase 27 medicine change; Phase 28 treatment edit): the
  * animal's milk recorded from `fromDate` to the day of `milkEnd` (whole edge days:
  * the safe side) that is not yet discarded is marked discarded. Never un-discards.
- * A system action: no owner check. Returns the changed rows.
+ * Calf milk in it becomes withdrawal milk too (withdrawal wins), but it was not usable
+ * before, so it is not returned. A system action: no owner check. Returns the rows
+ * that were usable and are now discarded.
  */
 export async function discardForWithdrawal(
   ctx: WriteContext,
@@ -230,12 +292,13 @@ export async function discardForWithdrawal(
     .where('farm_id', ctx.farmId)
     .where('animal_id', options.animalId)
     .whereBetween('recording_date', [fromDate, endDate])
-    .where('milk_discarded', false)
+    .where((q: any) => q.where('milk_discarded', false).orWhere('milk_use', 'calf'))
     .orderBy('recording_date')
     .orderBy('id')
   if (!rows.length) return []
   const updates = {
     milk_discarded: true,
+    milk_use: 'withdrawal',
     discard_reason: `Medication withdrawal until ${endDate}`,
     updated_at: new Date().toISOString(),
   }
@@ -247,14 +310,17 @@ export async function discardForWithdrawal(
       .whereIn('id', ids.slice(i, i + 200))
       .update(updates)
   }
-  const changed = rows.map((row: any) => ({ ...row, ...updates }))
-  for (let i = 0; i < rows.length; i++) {
-    await audit(ctx, 'update', AUDIT_TYPE, rows[i].id, {
-      oldValues: { milk_discarded: rows[i].milk_discarded, discard_reason: rows[i].discard_reason },
+  for (const row of rows) {
+    await audit(ctx, 'update', AUDIT_TYPE, row.id, {
+      oldValues: {
+        milk_discarded: row.milk_discarded,
+        milk_use: row.milk_use ?? null,
+        discard_reason: row.discard_reason,
+      },
       newValues: { ...updates, _withdrawal_change: options.source },
     })
   }
-  return changed
+  return rows.filter((row: any) => !row.milk_discarded).map((row: any) => ({ ...row, ...updates }))
 }
 
 module.exports = {
@@ -266,6 +332,7 @@ module.exports = {
   pullWindow,
   MILK_PULL_WINDOW_DAYS,
   VALID_SESSIONS,
+  MILK_USES,
   createSchema,
   updateSchema,
   create,

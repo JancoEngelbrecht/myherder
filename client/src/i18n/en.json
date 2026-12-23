@@ -341,9 +341,8 @@
     "title": "Analytics",
     "herdStatus": "Herd Status",
     "topProducers": "Top Producers",
-    "avgDaily": "Avg daily (L)",
-    "discardedLitres": "Discarded (L)",
-    "discardedTotal": "Total discarded",
+    "avgDaily": "Avg milk given / day (L)",
+    "discardedTotal": "Total not sold",
     "pregnantCount": "Pregnant",
     "notPregnantCount": "Not Pregnant",
     "pregnancyRate": "Pregnancy Rate",
@@ -361,7 +360,7 @@
     },
     "landing": {
       "todaySnapshot": "Today's Snapshot",
-      "litresToday": "Litres Today",
+      "litresToday": "Usable Litres Today",
       "cowsMilked": "{animals} Milked",
       "activeIssues": "Active Issues",
       "breedingDue": "Breeding Due",
@@ -383,13 +382,16 @@
     },
     "financial": {
       "title": "Financial",
-      "litresPerCow": "Litres per {animal} per Day",
+      "litresPerCow": "Milk given per {animal} per Day",
       "revenue": "Revenue per Month",
-      "revenueSubtitle": "Based on R{price}/litre",
+      "revenueSubtitle": "Usable milk at R{price}/litre",
       "treatmentCostPerCow": "Treatment Cost per {animal}",
-      "wastedMilkValue": "Wasted Milk Value",
       "bottomProducers": "Bottom Producers",
-      "noMilkPrice": "Set milk price in Settings to see revenue"
+      "noMilkPrice": "Set milk price in Settings to see revenue",
+      "milkNotSold": "Milk Not Sold",
+      "notSoldWithdrawal": "Medicine withdrawal",
+      "notSoldCalf": "Calf",
+      "notSoldTakenOut": "Taken out"
     },
     "fertility": {
       "title": "Fertility",
@@ -664,7 +666,8 @@
       "breedingEvents": "Breeding Events",
       "breedTypes": "Breed Types",
       "issueTypes": "Issue Types",
-      "animals": "Animals"
+      "animals": "Animals",
+      "milkTakenOut": "Milk Taken Out"
     },
     "pendingSwitchWarning": "You have {count} unsaved change(s) that haven't synced yet. Switching farms now will lose these changes.",
     "switchAnyway": "Switch Anyway",
@@ -776,7 +779,6 @@
     "recordRemoved": "✓ Removed",
     "syncError": "⚠ Error",
     "withdrawalBanner": "⚠ MILK DISCARDED — Withdrawal until {date}",
-    "summary": "{recorded} of {total} recorded • {litres} L • {discarded} discarded",
     "noActiveCows": "No active cows to record",
     "notInMilkMatches": "Not in the milking list:",
     "notInMilkReason": {
@@ -798,14 +800,48 @@
     "withdrawalDiscard": "Medication withdrawal until {date}",
     "sampleNumber": "Sample no.",
     "sampleDuplicate": "Same sample no. as another cow",
-    "sampleNeedsLitres": "Enter litres to save"
+    "sampleNeedsLitres": "Enter litres to save",
+    "calfBanner": "Calved {date}, day {day} of {days}: milk is for the calf",
+    "calfChoice": "Where does this milk go?",
+    "useCalf": "Calf",
+    "useUse": "Use",
+    "summaryRecorded": "{recorded} of {total} recorded",
+    "summaryGiven": "Given {litres} L",
+    "summaryWithdrawal": "Withdrawal {litres} L",
+    "summaryCalf": "Calf {litres} L",
+    "summaryTakenOut": "Taken out {litres} L",
+    "summaryUsable": "Usable {litres} L"
+  },
+  "milkTakenOut": {
+    "title": "Milk taken out",
+    "bar": "Milk taken out: {litres} L ({count})",
+    "barNone": "Milk taken out: none",
+    "add": "Add milk taken out",
+    "litres": "Litres",
+    "reason": "Reason",
+    "reasons": {
+      "calves": "Bigger calves",
+      "household": "Household use",
+      "spoiled": "Spilled or spoiled",
+      "other": "Other"
+    },
+    "note": "Note",
+    "noteOptional": "Note (optional)",
+    "noteRequired": "Say what the milk was used for.",
+    "litresInvalid": "Enter litres more than 0.",
+    "hint": "Only milk taken from the usable milk. Don't add calf or medicine withdrawal milk again.",
+    "by": "by {name}",
+    "deleteConfirm": "Delete {litres} L taken out ({reason})?",
+    "moreThanUsable": "More milk taken out than the usable milk so far. It is still saved: other devices' milkings may not have synced yet.",
+    "forSession": "For {date}, {session}",
+    "empty": "Nothing taken out in this session."
   },
   "milkHistory": {
     "unknownAnimal": "Unknown cow",
     "title": "Milk Records",
     "filterSession": "Session",
     "summaryCount": "{count} records",
-    "summaryLitres": "{litres} L",
+    "summaryLitres": "{litres} L given",
     "noRecords": "No milk records found",
     "discardedLabel": "Discarded",
     "recordedBy": "Recorded by: {name}",
@@ -826,7 +862,8 @@
     "filterRecordedBy": "Recorded by",
     "filterAllRecorders": "All recorders",
     "filterAllSessions": "All sessions",
-    "offlinePartial": "Offline, this device only has milk records from {from}. Connect to see older records."
+    "offlinePartial": "Offline, this device only has milk records from {from}. Connect to see older records.",
+    "calfLabel": "Calf"
   },
   "breeding": {
     "title": "Breeding & Reproduction",
@@ -1198,7 +1235,8 @@
       "treatment": "Treatment",
       "milk_record": "Milk Record",
       "breeding_event": "Breeding Event",
-      "medication": "Medication"
+      "medication": "Medication",
+      "milk_taken_out": "Milk Taken Out"
     },
     "showDetails": "Details",
     "hideDetails": "Hide",
@@ -1275,8 +1313,8 @@
         "desc": "Complete traceability of all treatments, medications, costs and vet visits"
       },
       "discardedMilk": {
-        "name": "Discarded Milk",
-        "desc": "Accountability log of all discarded milk with reasons"
+        "name": "Discarded and Used Milk",
+        "desc": "Milk not sold: medicine withdrawal, calf milk and milk taken out, each with a subtotal"
       },
       "medicationUsage": {
         "name": "Medication Usage",
@@ -1284,7 +1322,7 @@
       },
       "milkProduction": {
         "name": "Milk Production",
-        "desc": "Per-cow production summary with daily and session averages"
+        "desc": "Usable milk per cow, with daily and session averages; milk taken out and the usable total at the end"
       },
       "milkSamples": {
         "name": "Milk Samples",
@@ -1429,12 +1467,15 @@
           "Tap 'Save'. If the cow is on medication withdrawal, the app warns you so you know the milk may not be safe to sell.",
           "Repeat for each cow. You can see a summary of the session totals at the top of the page."
         ],
-        "next": "The record is saved to the server (or queued offline). You can view it later in Milk History. The dashboard shows today's total litres.",
+        "next": "The record is saved to the server (or kept on the device without signal). You can view it later in Milk History. The dashboard shows today's usable litres.",
         "tips": [
           "You can only record one entry per cow per session per day — duplicates are blocked.",
           "If you're offline, records save locally and sync when you're back online.",
           "The withdrawal warning comes from treatments — if a cow was treated with medication, the system knows the withdrawal period.",
-          "You can edit a record you made, but only admins can delete records."
+          "You can edit a record you made, but only admins can delete records.",
+          "For 5 days after calving (the calving day is day 1) a cow's card says her milk is for the calf. Choose Calf or Use: Calf is chosen until you press Use, and the cow's next milkings start on what you chose last. You can change it later, like the litres.",
+          "Calf milk and withdrawal milk are not counted as usable milk. The footer shows both: milk given (every litre) and usable milk.",
+          "Milk taken out of the usable milk (for bigger calves, the house, spilled or spoiled, or other) goes in the 'Milk taken out' bar at the top, per session: tap it to add, change or delete. Only add milk taken from the usable milk, not calf or withdrawal milk again. It leaves the usable total and shows on the Discarded and Used Milk report."
         ]
       },
       "milk-history": {
@@ -1458,7 +1499,8 @@
         "tips": [
           "Use the 'Discarded' filter to see only milk that was marked as discarded (e.g. due to withdrawal).",
           "The pagination shows 20 records per page — use the page controls at the bottom to navigate.",
-          "For detailed analytics on milk production trends, visit the Analytics section."
+          "For detailed analytics on milk production trends, visit the Analytics section.",
+          "Calf milk has its own Calf badge. The 'Discarded' filter finds both calf milk and withdrawal milk."
         ]
       },
       "working-without-signal": {

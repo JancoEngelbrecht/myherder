@@ -638,8 +638,9 @@ describe('late_morning session', () => {
     const { body } = await request(app)
       .get(`/api/milk-records/summary?date=${date}`)
       .set('Authorization', adminToken())
-    expect(body.sessions.late_morning).toEqual({ total: 8, discarded: 0, count: 1 })
-    expect(body.sessions.evening).toEqual({ total: 0, discarded: 0, count: 0 })
+    const none = { discarded: 0, withdrawal: 0, calf: 0, taken_out: 0 }
+    expect(body.sessions.late_morning).toEqual({ total: 8, usable: 8, ...none, count: 1 })
+    expect(body.sessions.evening).toEqual({ total: 0, usable: 0, ...none, count: 0 })
     expect(body.sessions.day.total).toBe(26)
   })
 

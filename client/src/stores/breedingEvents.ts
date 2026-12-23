@@ -20,6 +20,7 @@ import {
 } from '../config/breedingEventTypes'
 import { useBreedingAlertsStore } from './breedingAlerts'
 import { deriveUpcoming, type AlertWindows } from '../utils/breedingUpcoming'
+import { BIRTH_EVENT_TYPES, latestBirthDay } from '../utils/calfMilk'
 
 const FINAL_STATUSES = ['sold', 'dead']
 
@@ -459,6 +460,9 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     log.touch(event.id)
     events.value.unshift(event)
     await applyEventLocally(event)
+    if (isBirth(event.event_type)) {
+      await refreshLastCalvingLocally(event.animal_id, latestBirthDay([event]))
+    }
     if (!queued) fetchUpcoming().catch(() => {})
     return event
   }
@@ -532,6 +536,35 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     }
   }
 
+  /**
+   * The cached animal's last calving date (Phase 29) after a birth event was added,
+   * moved, retyped or deleted on this device: the newest calving/lambing of the cached
+   * events. `added`: a new birth only ever moves it forward (the cache may lack
+   * events, e.g. a worker without the breeding permission keeps none). Like the server
+   * it is written only when it changed; updated_at stays the server's (the clash base).
+   * The next pull brings the server's value.
+   */
+  async function refreshLastCalvingLocally(animalId: string, added: string | null = null) {
+    try {
+      const animal = await db.animals.get(animalId)
+      if (!animal) return
+      const stored = animal.last_calving_date ? String(animal.last_calving_date).slice(0, 10) : null
+      const cached = await db.breedingEvents.where('animal_id').equals(animalId).toArray()
+      let day = latestBirthDay(cached)
+      if (added) day = [day, added, stored].filter(Boolean).sort().pop() ?? null
+      if (day === stored) return
+      const updated = { ...animal, last_calving_date: day }
+      await db.animals.put(updated)
+      const animalsStore = useAnimalsStore()
+      const idx = animalsStore.animals.findIndex((a: any) => a.id === animalId)
+      if (idx !== -1) animalsStore.animals[idx] = updated
+    } catch {
+      // Cache only: the next sync pull brings the server's row
+    }
+  }
+
+  const isBirth = (type: unknown) => BIRTH_EVENT_TYPES.includes(type as string)
+
   // ── Update ───────────────────────────────────────────────────────────────────
 
   /** Apply a server/queued result to IndexedDB + the reactive list. */
@@ -557,6 +590,11 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
     await storeEvent(event)
     if (patch.event_type && patch.event_type !== existing?.event_type) {
       await applyEventLocally({ ...event, event_type: patch.event_type })
+    }
+    // A birth event moved or became / stopped being one: the last calving follows
+    const moved = 'event_type' in patch || 'event_date' in patch
+    if (moved && (isBirth(existing?.event_type) || isBirth(event.event_type))) {
+      await refreshLastCalvingLocally(event.animal_id)
     }
     if (!queued) fetchUpcoming().catch(() => {})
     return event
@@ -646,6 +684,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
 
   async function deleteEvent(id: string) {
     const backup = events.value.find((e) => e.id === id)
+    const cached = backup ?? (await db.breedingEvents.get(id).catch(() => null))
     events.value = events.value.filter((e) => e.id !== id)
     try {
       await writeThrough({
@@ -658,6 +697,7 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
       await db.breedingEvents.delete(id)
       // Marked once it is done: a read that started meanwhile has an older answer
       log.remove(id)
+      if (cached && isBirth(cached.event_type)) await refreshLastCalvingLocally(cached.animal_id)
     } catch (err) {
       if (backup) events.value.unshift(backup)
       throw err

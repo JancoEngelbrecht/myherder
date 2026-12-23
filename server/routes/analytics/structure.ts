@@ -1,11 +1,17 @@
 // @ts-nocheck
 const express = require('express')
 const db = require('../../config/database')
-const { round2, localDate, defaultRange, monthExpr, ageYearsExpr } = require('./helpers')
+const {
+  round2,
+  defaultRange,
+  ageYearsExpr,
+  onFarm,
+  herdTimeline,
+  monthsBetween,
+  nextMonthStart,
+} = require('./helpers')
 
 const router = express.Router()
-
-const STATUS_DATE_EXPR = 'COALESCE(status_changed_at, updated_at)'
 
 // GET /api/analytics/age-distribution
 router.get('/age-distribution', async (req, res, next) => {
@@ -20,9 +26,8 @@ router.get('/age-distribution', async (req, res, next) => {
       ELSE '8+yr'
     END`
 
-    const rows = await db('animals')
-      .where('farm_id', req.farmId)
-      .whereNull('deleted_at')
+    // The herd on the farm today: sold, dead and outside bulls left out
+    const rows = await onFarm(db('animals').where('farm_id', req.farmId))
       .select(
         db.raw(`${BRACKET_SQL} as bracket`),
         db.raw('COUNT(*) as count'),
@@ -58,9 +63,7 @@ router.get('/age-distribution', async (req, res, next) => {
 // GET /api/analytics/breed-composition
 router.get('/breed-composition', async (req, res, next) => {
   try {
-    const rows = await db('animals')
-      .where('animals.farm_id', req.farmId)
-      .whereNull('animals.deleted_at')
+    const rows = await onFarm(db('animals').where('animals.farm_id', req.farmId))
       .leftJoin('breed_types', 'animals.breed_type_id', 'breed_types.id')
       .select(
         db.raw("COALESCE(breed_types.name, 'Unassigned') as name"),
@@ -85,38 +88,36 @@ router.get('/breed-composition', async (req, res, next) => {
 })
 
 // GET /api/analytics/mortality-rate
+// Per month: animals that left (sold/dead) as % of the animals on the farm at some point that month
 router.get('/mortality-rate', async (req, res, next) => {
   try {
     const { start, endTs } = defaultRange(req.query.from, req.query.to)
+    const timeline = await herdTimeline(req.farmId)
 
-    const [herdRow, rows] = await Promise.all([
-      db('animals')
-        .where('farm_id', req.farmId)
-        .whereNull('deleted_at')
-        .count('id as herd_size')
-        .first(),
-      db('animals')
-        .where('farm_id', req.farmId)
-        .whereNull('deleted_at')
-        .whereIn('status', ['sold', 'dead'])
-        .whereRaw(`${STATUS_DATE_EXPR} BETWEEN ? AND ?`, [start, endTs])
-        .select(
-          db.raw(`${monthExpr(STATUS_DATE_EXPR)} as month`),
-          db.raw("SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) as sold"),
-          db.raw("SUM(CASE WHEN status = 'dead' THEN 1 ELSE 0 END) as dead")
-        )
-        .groupByRaw(monthExpr(STATUS_DATE_EXPR))
-        .orderBy('month'),
-    ])
+    const byMonth = {}
+    for (const a of timeline) {
+      if (!a.left || a.left < start || a.left > endTs) continue
+      const month = a.left.slice(0, 7)
+      byMonth[month] ??= { sold: 0, dead: 0 }
+      byMonth[month][a.status]++
+    }
 
-    const herdSize = Number(herdRow?.herd_size) || 0
-
-    const months = rows.map((row) => ({
-      month: row.month,
-      sold: Number(row.sold) || 0,
-      dead: Number(row.dead) || 0,
-      rate_pct: herdSize > 0 ? round2(((Number(row.sold) + Number(row.dead)) / herdSize) * 100) : 0,
-    }))
+    const months = Object.keys(byMonth)
+      .sort()
+      .map((month) => {
+        const monthStart = `${month}-01`
+        const next = nextMonthStart(month)
+        const present = timeline.filter(
+          (a) => a.added < next && (!a.left || a.left >= monthStart)
+        ).length
+        const { sold, dead } = byMonth[month]
+        return {
+          month,
+          sold,
+          dead,
+          rate_pct: present > 0 ? round2(((sold + dead) / present) * 100) : 0,
+        }
+      })
 
     const total_lost = months.reduce((sum, m) => sum + m.sold + m.dead, 0)
     const avg_rate_pct =
@@ -129,38 +130,22 @@ router.get('/mortality-rate', async (req, res, next) => {
 })
 
 // GET /api/analytics/herd-turnover
+// Additions = animals entered in the app that month; removals = animals that left (sold/dead)
 router.get('/herd-turnover', async (req, res, next) => {
   try {
     const { start, endTs } = defaultRange(req.query.from, req.query.to)
+    const timeline = await herdTimeline(req.farmId)
 
-    // Additions + removals in parallel
-    const [addedRows, removedRows] = await Promise.all([
-      // Include soft-deleted cows — they were real additions to the herd
-      db('animals')
-        .where('farm_id', req.farmId)
-        .whereBetween('created_at', [start, endTs])
-        .select(db.raw(`${monthExpr('created_at')} as month`))
-        .count('id as additions')
-        .groupByRaw(`${monthExpr('created_at')}`),
-      db('animals')
-        .where('farm_id', req.farmId)
-        .whereNull('deleted_at')
-        .whereIn('status', ['sold', 'dead'])
-        .whereRaw(`${STATUS_DATE_EXPR} BETWEEN ? AND ?`, [start, endTs])
-        .select(db.raw(`${monthExpr(STATUS_DATE_EXPR)} as month`))
-        .count('id as removals')
-        .groupByRaw(monthExpr(STATUS_DATE_EXPR)),
-    ])
-
-    // Merge into single month map
     const monthMap = {}
-    for (const row of addedRows) {
-      if (!monthMap[row.month]) monthMap[row.month] = { additions: 0, removals: 0 }
-      monthMap[row.month].additions = Number(row.additions)
+    const bump = (date, key) => {
+      if (!date || date < start || date > endTs) return
+      const month = date.slice(0, 7)
+      monthMap[month] ??= { additions: 0, removals: 0 }
+      monthMap[month][key]++
     }
-    for (const row of removedRows) {
-      if (!monthMap[row.month]) monthMap[row.month] = { additions: 0, removals: 0 }
-      monthMap[row.month].removals = Number(row.removals)
+    for (const a of timeline) {
+      bump(a.added, 'additions')
+      bump(a.left, 'removals')
     }
 
     const months = Object.entries(monthMap)
@@ -182,51 +167,17 @@ router.get('/herd-turnover', async (req, res, next) => {
 })
 
 // GET /api/analytics/herd-size-trend
+// Animals on the farm at the end of each month: entered by then and not sold/dead by then
 router.get('/herd-size-trend', async (req, res, next) => {
   try {
-    const { start, end, endTs } = defaultRange(req.query.from, req.query.to)
+    const { start, end } = defaultRange(req.query.from, req.query.to)
+    const timeline = await herdTimeline(req.farmId)
 
-    // Count cows added per month — include soft-deleted cows (they were real additions).
-    // Upper-bound by endTs so the DB can use the created_at index rather than scanning
-    // all historical rows, and exclude future-dated records from a different query window.
-    const addedRows = await db('animals')
-      .where('farm_id', req.farmId)
-      .where('created_at', '<=', endTs)
-      .select(db.raw(`${monthExpr('created_at')} as month`))
-      .count('id as added')
-      .groupByRaw(`${monthExpr('created_at')}`)
-      .orderBy('month')
-
-    // Build a cumulative total up to and including each month
-    let running = 0
-    const cumulativeMap = {}
-    for (const row of addedRows) {
-      running += Number(row.added)
-      cumulativeMap[row.month] = running
-    }
-
-    // Generate all months in the requested range and look up cumulative total
-    const months = []
-    const cursor = new Date(start.slice(0, 7) + '-01')
-    const endDate = new Date(end.slice(0, 7) + '-01')
-
-    let lastKnown = 0
-    // Carry forward the running total for months before the requested range
-    // so the first in-range month starts at the correct cumulative count
-    for (const [month, total] of Object.entries(cumulativeMap).sort()) {
-      if (month < start.slice(0, 7)) {
-        lastKnown = total
-      }
-    }
-
-    while (cursor <= endDate) {
-      const label = localDate(cursor).slice(0, 7)
-      if (cumulativeMap[label] !== undefined) {
-        lastKnown = cumulativeMap[label]
-      }
-      months.push({ month: label, total: lastKnown })
-      cursor.setMonth(cursor.getMonth() + 1)
-    }
+    const months = monthsBetween(start, end).map((month) => {
+      const next = nextMonthStart(month)
+      const total = timeline.filter((a) => a.added < next && (!a.left || a.left >= next)).length
+      return { month, total }
+    })
 
     res.json({ months })
   } catch (err) {

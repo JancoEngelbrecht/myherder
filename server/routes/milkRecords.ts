@@ -14,6 +14,7 @@ const {
 const milkWrites = require('../services/writes/milkRecords')
 const { withWrite } = require('../services/writes/context')
 const { activeMilkWithdrawals } = require('../services/treatmentReads')
+const { milkSums, takenOut } = require('../helpers/usableMilk')
 const { VALID_SESSIONS } = milkWrites
 
 const router = express.Router()
@@ -160,6 +161,9 @@ router.get('/recorders', authorize('can_record_milk'), async (req, res, next) =>
 })
 
 // GET /api/milk-records/summary?date=YYYY-MM-DD
+// Per session and day: total (= milk given), discarded, count; and since Phase 29 the
+// split of the discarded milk (withdrawal, calf), taken_out (part B) and
+// usable = total − discarded − taken out (not clamped: a negative total shows).
 router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
   try {
     const { date } = req.query
@@ -167,6 +171,7 @@ router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
     if (!ISO_DATE_RE.test(date))
       return res.status(400).json({ error: 'Invalid date format — expected YYYY-MM-DD' })
 
+    const sums = milkSums('mr')
     const rows = await db('milk_records as mr')
       .where('mr.farm_id', req.farmId)
       .join('animals as c', 'mr.animal_id', 'c.id')
@@ -174,31 +179,44 @@ router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
       .where('mr.recording_date', date)
       .select(
         'mr.session',
-        db.raw('SUM(mr.litres) as total'),
+        db.raw(`${sums.given} as total`),
         db.raw('COUNT(*) as count'),
-        db.raw('SUM(CASE WHEN mr.milk_discarded = 1 THEN mr.litres ELSE 0 END) as discarded')
+        db.raw(`${sums.discarded} as discarded`),
+        db.raw(`${sums.withdrawal} as withdrawal`),
+        db.raw(`${sums.calf} as calf`),
+        db.raw(`${sums.usable} as usable`)
       )
       .groupBy('mr.session')
+    const outRows = await takenOut(db, req.farmId)
+      .where('recording_date', date)
+      .select('session')
+      .sum('litres as litres')
+      .groupBy('session')
 
     const round = (n) => Math.round(n * 100) / 100
-    const empty = () => ({ total: 0, discarded: 0, count: 0 })
+    const FIELDS = ['total', 'discarded', 'withdrawal', 'calf', 'taken_out', 'usable']
+    const empty = () => ({ ...Object.fromEntries(FIELDS.map((f) => [f, 0])), count: 0 })
     const summary = {
       ...Object.fromEntries(VALID_SESSIONS.map((s) => [s, empty()])),
       day: empty(),
     }
 
     for (const row of rows) {
-      const total = Number(row.total) || 0
-      const discarded = Number(row.discarded) || 0
-      const count = Number(row.count) || 0
-      summary[row.session] = { total: round(total), discarded: round(discarded), count }
-      summary.day.total += total
-      summary.day.discarded += discarded
-      summary.day.count += count
+      const entry = { ...empty(), count: Number(row.count) || 0 }
+      for (const f of FIELDS) entry[f] = round(Number(row[f]) || 0)
+      summary[row.session] = entry
     }
-
-    summary.day.total = round(summary.day.total)
-    summary.day.discarded = round(summary.day.discarded)
+    for (const row of outRows) {
+      const entry = summary[row.session] ?? (summary[row.session] = empty())
+      entry.taken_out = round(Number(row.litres) || 0)
+      entry.usable = round(entry.usable - entry.taken_out)
+    }
+    for (const [session, entry] of Object.entries(summary)) {
+      if (session === 'day') continue
+      summary.day.count += entry.count
+      for (const f of FIELDS) summary.day[f] += entry[f]
+    }
+    for (const f of FIELDS) summary.day[f] = round(summary.day[f])
 
     res.json({ date, sessions: summary })
   } catch (err) {

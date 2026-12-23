@@ -167,6 +167,7 @@ import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import { useAnalytics } from '../composables/useAnalytics'
 import { useSpeciesTerms } from '../composables/useSpeciesTerms'
+import { liveHerdCount } from '../utils/herdCount'
 import '../assets/analytics.css'
 
 const { offline, flags, handleError, t } = useAnalytics()
@@ -187,10 +188,12 @@ const kpis = ref({
   breeding_actions_due: 0,
 })
 
-const totalHerd = ref(0)
 const rawStatus = ref([])
 
 // ── Computed ──────────────────────────────────────────
+
+// Animals still on the farm; the status bars below still show sold and dead
+const totalHerd = computed(() => liveHerdCount(rawStatus.value))
 
 const litresTrendPct = computed(() => {
   const avg = kpis.value.litres_7day_avg
@@ -231,7 +234,6 @@ onMounted(() => {
     .get('/analytics/herd-summary')
     .then((r) => {
       rawStatus.value = r.data.by_status || []
-      totalHerd.value = r.data.total || 0
     })
     .catch(handleError)
     .finally(() => {

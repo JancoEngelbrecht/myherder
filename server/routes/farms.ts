@@ -148,6 +148,7 @@ router.get('/export', async (req, res, next) => {
       treatments,
       medications,
       milkRecords,
+      milkTakenOut,
       breedingEvents,
       breedTypes,
       issueTypes,
@@ -160,6 +161,7 @@ router.get('/export', async (req, res, next) => {
       db('treatments').whereIn('farm_id', farmIds),
       db('medications').whereIn('farm_id', farmIds),
       db('milk_records').whereIn('farm_id', farmIds),
+      db('milk_taken_out').whereIn('farm_id', farmIds),
       db('breeding_events').whereIn('farm_id', farmIds),
       db('breed_types').whereIn('farm_id', farmIds),
       db('issue_type_definitions').whereIn('farm_id', farmIds),
@@ -174,6 +176,7 @@ router.get('/export', async (req, res, next) => {
       treatments: groupByFarm(treatments),
       medications: groupByFarm(medications),
       milk_records: groupByFarm(milkRecords),
+      milk_taken_out: groupByFarm(milkTakenOut),
       breeding_events: groupByFarm(breedingEvents),
       breed_types: groupByFarm(breedTypes),
       issue_types: groupByFarm(issueTypes),
@@ -201,6 +204,7 @@ router.get('/export', async (req, res, next) => {
         treatments: grouped.treatments[farm.id] || [],
         medications: grouped.medications[farm.id] || [],
         milk_records: grouped.milk_records[farm.id] || [],
+        milk_taken_out: grouped.milk_taken_out[farm.id] || [],
         breeding_events: grouped.breeding_events[farm.id] || [],
         breed_types: grouped.breed_types[farm.id] || [],
         issue_types: grouped.issue_types[farm.id] || [],
@@ -542,6 +546,7 @@ router.delete('/:id', async (req, res, next) => {
         await trx('health_issue_comments').where('farm_id', farm.id).del()
         await trx('treatments').where('farm_id', farm.id).del()
         await trx('milk_records').where('farm_id', farm.id).del()
+        await trx('milk_taken_out').where('farm_id', farm.id).del()
         await trx('breeding_events').where('farm_id', farm.id).del()
         await trx('health_issues').where('farm_id', farm.id).del()
         await trx('animals').where('farm_id', farm.id).del()

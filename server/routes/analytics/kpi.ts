@@ -1,15 +1,33 @@
 const express = require('express')
 const db = require('../../config/database')
-const { round2, localDate } = require('./helpers')
+const { round2 } = require('./helpers')
 const { inMilkSql, lifePhaseSql } = require('../../helpers/inMilk')
+const { milkSums, takenOut } = require('../../helpers/usableMilk')
+const { getDueByType, ALERT_TYPES } = require('../../services/breedingDueService')
+const { getSettings } = require('../../services/breedingAlertSettings')
+const { farmClock } = require('../../helpers/farmTime')
 
-/** Live animals of the farm, joined the way lifePhaseSql()/inMilkSql() need. */
+/**
+ * Animals of the farm (not deleted, not outside bulls), joined the way
+ * lifePhaseSql()/inMilkSql() need. Sold and dead are still in: callers filter.
+ */
 function animalsWithPhase(farmId: string) {
   return db('animals as c')
     .leftJoin('breed_types as bt', 'c.breed_type_id', 'bt.id')
     .leftJoin('species as sp', 'c.species_id', 'sp.id')
     .where('c.farm_id', farmId)
     .whereNull('c.deleted_at')
+    .where('c.is_external', false)
+}
+
+/** Breeding actions due: everything the Breeding page lists today (same rules, same windows). */
+async function countBreedingDue(farmId: string): Promise<number> {
+  const settings = await getSettings(db, farmId)
+  const daysAhead = Object.fromEntries(
+    ALERT_TYPES.map((type: string) => [type, settings.types[type].days_ahead])
+  )
+  const due = await getDueByType(db, farmId, { today: farmClock().date, daysAhead })
+  return Object.values(due).reduce((sum: number, items: any) => sum + items.length, 0) as number
 }
 
 const router = express.Router()
@@ -17,55 +35,56 @@ const router = express.Router()
 // GET /api/analytics/daily-kpis
 router.get('/daily-kpis', async (req, res, next) => {
   try {
-    const today = localDate(new Date())
-    const sevenAgo = new Date()
-    sevenAgo.setDate(sevenAgo.getDate() - 7)
-    const sevenAgoStr = localDate(sevenAgo)
+    // The farm's own date (the server runs on UTC, the farm 2 hours ahead)
+    const today = farmClock().date
+    const sevenAgoStr = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * 86400000)
+      .toISOString()
+      .slice(0, 10)
 
     const farmId = req.farmId
-    const [milkToday, milk7d, cowsToday, expected, healthOpen, breedingDue] = await Promise.all([
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', today)
-        .sum('litres as total')
-        .first(),
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', '>=', sevenAgoStr)
-        .where('recording_date', '<', today)
-        .sum('litres as total')
-        .first(),
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', today)
-        .countDistinct('animal_id as count')
-        .first(),
-      // Expected at milking: every animal in milk (calved cows / ewes, not dry)
-      animalsWithPhase(farmId).whereRaw(inMilkSql()).count('* as count').first(),
-      db('health_issues')
-        .where('farm_id', farmId)
-        .whereIn('status', ['open', 'treating'])
-        .count('* as count')
-        .first(),
-      db('breeding_events')
-        .where('farm_id', farmId)
-        .whereNull('dismissed_at')
-        .where(function () {
-          this.where('expected_next_heat', '<=', today)
-            .orWhere('expected_preg_check', '<=', today)
-            .orWhere('expected_calving', '<=', today)
-            .orWhere('expected_dry_off', '<=', today)
-        })
-        .count('* as count')
-        .first(),
-    ])
+    const [milkToday, milk7d, cowsToday, expected, healthOpen, breedingDue, outToday, out7d] =
+      await Promise.all([
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', today)
+          // Usable milk (Phase 29): withdrawal and calf milk are not production
+          .select(db.raw(`${milkSums().usable} as total`))
+          .first(),
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', '>=', sevenAgoStr)
+          .where('recording_date', '<', today)
+          .select(db.raw(`${milkSums().usable} as total`))
+          .first(),
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', today)
+          .countDistinct('animal_id as count')
+          .first(),
+        // Expected at milking: every animal in milk (calved cows / ewes, not dry)
+        animalsWithPhase(farmId).whereRaw(inMilkSql()).count('* as count').first(),
+        db('health_issues')
+          .where('farm_id', farmId)
+          .whereIn('status', ['open', 'treating'])
+          .count('* as count')
+          .first(),
+        countBreedingDue(farmId),
+        // Milk taken out (part B) leaves the usable milk too
+        takenOut(db, farmId).where('recording_date', today).sum('litres as total').first(),
+        takenOut(db, farmId)
+          .where('recording_date', '>=', sevenAgoStr)
+          .where('recording_date', '<', today)
+          .sum('litres as total')
+          .first(),
+      ])
 
-    const litres_today = round2(Number(milkToday?.total) || 0)
-    const litres_7day_avg = round2((Number(milk7d?.total) || 0) / 7)
+    const usable = (milk, out) => (Number(milk?.total) || 0) - (Number(out?.total) || 0)
+    const litres_today = round2(usable(milkToday, outToday))
+    const litres_7day_avg = round2(usable(milk7d, out7d) / 7)
     const cows_milked_today = Number(cowsToday?.count) || 0
     const cows_expected = Number(expected?.count) || 0
     const active_health_issues = Number(healthOpen?.count) || 0
-    const breeding_actions_due = Number(breedingDue?.count) || 0
+    const breeding_actions_due = breedingDue
 
     res.json({
       litres_today,
@@ -88,8 +107,13 @@ router.get('/herd-summary', async (req, res, next) => {
     const [[summary], statusRows] = await Promise.all([
       animalsWithPhase(farmId).select(
         db.raw('COUNT(*) as total'),
-        db.raw("SUM(CASE WHEN c.sex = 'male' THEN 1 ELSE 0 END) as males"),
-        db.raw("SUM(CASE WHEN c.sex = 'female' THEN 1 ELSE 0 END) as females"),
+        // Males/females on the farm today (sold and dead left out)
+        db.raw(
+          "SUM(CASE WHEN c.sex = 'male' AND c.status NOT IN ('sold', 'dead') THEN 1 ELSE 0 END) as males"
+        ),
+        db.raw(
+          "SUM(CASE WHEN c.sex = 'female' AND c.status NOT IN ('sold', 'dead') THEN 1 ELSE 0 END) as females"
+        ),
         db.raw(
           "SUM(CASE WHEN c.sex = 'female' AND c.status = 'dry' THEN 1 ELSE 0 END) as dry_count"
         ),
@@ -102,6 +126,7 @@ router.get('/herd-summary', async (req, res, next) => {
       db('animals')
         .where('farm_id', farmId)
         .whereNull('deleted_at')
+        .where('is_external', false)
         .select('status')
         .count('* as count')
         .groupBy('status'),

@@ -1,6 +1,6 @@
 # Phase 28: Edit Health Issues and Treatments, Clear Delete Block
 
-> Status: IN PROGRESS (2026-12-23). Audited 2026-12-23 against origin/main 4dc6037f (after Phases 26 + 27); plan updated with the outcome (see Progress Log). Built in worktree `C:/projects/myherder.worktrees/phase-28`, branch `phase-28-edit-issues-treatments`.
+> Status: DEPLOYED 2026-12-23 (main 3ef92eb4). Audited 2026-12-23 against origin/main 4dc6037f (after Phases 26 + 27); plan updated with the outcome (see Progress Log). Built in worktree `C:/projects/myherder.worktrees/phase-28`, branch `phase-28-edit-issues-treatments`.
 
 ## Why
 
@@ -113,7 +113,7 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 | B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | DONE (45c87536) |
 | E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | DONE (98d65dfa) |
 | C     | Docs + full gate                                      | all                           | —                 | DONE   |
-| D     | `/code-review` (separate session) + ship              | C                             | —                 | REVIEWED, deploy pending |
+| D     | `/code-review` (separate session) + ship              | C                             | —                 | DONE (deployed 3ef92eb4) |
 
 ## Slices
 
@@ -210,3 +210,4 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-23: E done: `e2e/slice28.js` 22/22 on the prod build (edit → milk discarded, issue delete takes its treatment, group edit offline, unsent edit → conflict kept). Gotcha: the harness's `db.rows` reads DATETIME in the machine's local zone (8 h off here), so take dates from the app's answers, not from `db.rows`, when a calendar day matters.
 - 2026-12-23: reviewer agent: no critical; fixed teats wiped on edit load, `treatment_count` only with `can_log_treatments`, issue link needs `can_log_issues`, empty group guard (f45114f8). Kept as designed: UTC-day start of the discard window (safe side), local cent order for offline-made rows, no offline milk discard on the device.
 - 2026-12-23: full gate green: lint, typecheck x2, jest 1322, MariaDB 57/57, client 1877, format, knip = main, build, prod-e2e 373/373, update-from-main 40/40, weak-signal 68/68. Deploy pending (ask about milking first).
+- 2026-12-23: deployed at ~10:50 SA (outside milking): main 4dc6037f..3ef92eb4, CI run 51290670946 green; live index-aRz8zdsd.js matches the build, /api/sync/health ok, server dist has the new write code. No migration, no data fix.

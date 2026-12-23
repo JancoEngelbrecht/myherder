@@ -1162,13 +1162,23 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 **Deliverable:** A medicine or worker setting change takes effect on existing records and sessions at once, and the admin sees what it changed.
 
-### Phase 28: Edit Health Issues and Treatments, Clear Delete Block — BUILT (deploy pending)
+### Phase 28: Edit Health Issues and Treatments, Clear Delete Block — DEPLOYED 2026-12-23 (main 3ef92eb4)
 
 **Goal:** Found by the user (2026-12-17): a health issue can only change status and a treatment can't be edited at all, so a mistake means delete and re-log. Deleting an issue with a linked treatment shows an English-only error that hides the whole issue. Add edit for both (offline too; a group treatment edited per animal or as a whole group; withdrawal recalculated and milk in the withdrawal discarded automatically), list the treatments given for an issue, and let deleting an issue delete its treatments too.
 
-> Sub-plan: [plans/edit-issues-treatments.md](plans/edit-issues-treatments.md)
+> Sub-plan: [plans/edit-issues-treatments.md](plans/edit-issues-treatments.md) (COMPLETE)
 
 **Deliverable:** A farmer fixes a wrong issue or treatment from its detail screen, online or offline, and deleting an issue takes its treatments with it.
+
+---
+
+### Phase 29: Usable Milk: Calf Milk After Calving, Corrected Totals, Milk Taken Out — Part A DEPLOYED 2026-12-23 (main 18660417); Part B built and gated, waiting for the deploy
+
+**Goal:** Asked by the user (2026-12-18): the litres shown as production must be the litres that can be used or sold. (A) For 5 days after calving the milk screen advises that a cow's milk is for her calf, and the worker chooses Calf or Use; calf and withdrawal milk leave the production totals (withdrawal milk wrongly counted until now) and go on the discarded milk report, while cow productivity still counts all milk given. (B) Milk taken out of a session for the bigger calves, the household or spoilage is recorded with litres and a reason, and leaves the usable total.
+
+> Sub-plan: [plans/usable-milk.md](plans/usable-milk.md)
+
+**Deliverable:** Given − withdrawal − calf − taken out = usable, the same on the milk screen, dashboard, analytics and reports.
 
 ---
 

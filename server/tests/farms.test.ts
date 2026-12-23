@@ -462,6 +462,17 @@ describe('DELETE /api/farms/:id — hard delete', () => {
       created_at: now,
       updated_at: now,
     })
+    await db('milk_taken_out').insert({
+      id: randomUUID(),
+      farm_id: targetFarmId,
+      recording_date: '2026-01-01',
+      session: 'morning',
+      litres: 5,
+      reason: 'household',
+      recorded_by: targetUserId,
+      created_at: now,
+      updated_at: now,
+    })
     await db('breeding_events').insert({
       id: randomUUID(),
       farm_id: targetFarmId,
@@ -555,6 +566,7 @@ describe('DELETE /api/farms/:id — hard delete', () => {
     expect(await db('animals').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('treatments').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('milk_records').where('farm_id', targetFarmId).first()).toBeUndefined()
+    expect(await db('milk_taken_out').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('health_issues').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('health_issue_comments').where('farm_id', targetFarmId).first()).toBeUndefined()
     expect(await db('breeding_events').where('farm_id', targetFarmId).first()).toBeUndefined()

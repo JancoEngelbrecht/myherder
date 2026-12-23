@@ -618,3 +618,59 @@ describe('lastCalvingDates', () => {
     expect((await store.lastCalvingDates()).size).toBe(0)
   })
 })
+
+// ── Phase 29: the cached animal's last calving date ─────────────────────────────
+
+describe('last calving date on the device', () => {
+  const offline = () => {
+    connection.value = 'offline'
+    for (const m of [api.post, api.patch, api.delete]) m.mockRejectedValue(noAnswer())
+  }
+  const lastCalving = async (id: string) => (await db.animals.get(id))?.last_calving_date ?? null
+
+  it('a calving logged without signal sets it at once (farm day); updated_at stays', async () => {
+    await phoneHas([], [animal('a1', { last_calving_date: '2025-01-01' })])
+    offline()
+    await store.createEvent({
+      animal_id: 'a1',
+      event_type: 'calving',
+      event_date: '2026-03-04T22:30:00.000Z', // 00:30 on the 5th, farm time
+    })
+    const a1 = await db.animals.get('a1')
+    expect(a1.last_calving_date).toBe('2026-03-05')
+    expect(a1.updated_at).toBe(OLD)
+  })
+
+  it('an older calving, or a heat, changes nothing', async () => {
+    await phoneHas([], [animal('a1', { last_calving_date: '2026-03-10' })])
+    offline()
+    await store.createEvent({
+      animal_id: 'a1',
+      event_type: 'calving',
+      event_date: '2026-01-01T08:00:00.000Z',
+    })
+    await store.createEvent({
+      animal_id: 'a1',
+      event_type: 'heat_observed',
+      event_date: '2026-03-20T08:00:00.000Z',
+    })
+    expect(await lastCalving('a1')).toBe('2026-03-10')
+  })
+
+  it('an offline date edit and delete recompute it from the cached events', async () => {
+    await phoneHas(
+      [
+        event('e1', 'a1', 1, { event_type: 'calving' }),
+        event('e2', 'a1', 9, { event_type: 'calving' }),
+      ],
+      [animal('a1', { last_calving_date: '2026-03-09' })]
+    )
+    offline()
+    await store.updateEvent('e2', { event_date: '2026-03-12T08:00:00.000Z' })
+    expect(await lastCalving('a1')).toBe('2026-03-12')
+    await store.deleteEvent('e2')
+    expect(await lastCalving('a1')).toBe('2026-03-01')
+    await store.deleteEvent('e1')
+    expect(await lastCalving('a1')).toBeNull()
+  })
+})

@@ -92,6 +92,16 @@
       {{ resolveError(animalsStore.error, t) }}
     </div>
 
+    <!-- Milk taken out of this session's usable milk (Phase 29 part B) -->
+    <!-- Always mounted: a half-typed entry survives a session change or reload -->
+    <MilkTakenOut
+      ref="takenOutPanel"
+      :date="selectedDate"
+      :session="selectedSession"
+      :readonly="milkStore.loading || milkStore.offlineUnavailable || dateFieldEmpty"
+      :usable="summary.usableBeforeTakenOut"
+    />
+
     <!-- Loading (the session, or the whole herd: never list cows from a partial herd) -->
     <div v-if="milkStore.loading || herdLoading || !withdrawalReady" class="empty-state">
       <span class="spinner" />
@@ -129,8 +139,12 @@
         :withdrawal-until="withdrawalEndDate(cow.id)"
         :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
         :duplicate-sample="duplicateSamples.has(sampleKey(milkStore.getRecord(cow.id)))"
+        :calf-day="cardUse(cow) ? calfDayOf(cow) : null"
+        :calved-on="cow.last_calving_date ? String(cow.last_calving_date).slice(0, 10) : null"
+        :milk-use="cardUse(cow)"
         @update="(litres) => handleUpdate(cow.id, litres)"
         @update-sample="(sample) => handleSampleUpdate(cow.id, sample)"
+        @update-use="(use) => handleUseUpdate(cow.id, use)"
       />
     </div>
 
@@ -145,15 +159,17 @@
     />
 
     <!-- Summary footer -->
+    <!-- Milk given and usable milk, always named apart (Phase 29) -->
     <div v-if="!milkStore.loading && qualifyingCows.length > 0" class="summary-footer">
-      {{
-        t('milkRecording.summary', {
-          recorded: summary.recorded,
-          total: qualifyingCows.length,
-          litres: summary.litres,
-          discarded: summary.discarded,
-        })
-      }}
+      <div>
+        {{
+          t('milkRecording.summaryRecorded', {
+            recorded: summary.recorded,
+            total: qualifyingCows.length,
+          })
+        }}
+      </div>
+      <div data-summary-litres>{{ summaryLitres }}</div>
     </div>
   </div>
 </template>
@@ -164,6 +180,8 @@ import { useI18n } from 'vue-i18n'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import MilkEntryCard from '../components/molecules/MilkEntryCard.vue'
+import MilkTakenOut from '../components/organisms/MilkTakenOut.vue'
+import { useMilkTakenOutStore } from '../stores/milkTakenOut'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
@@ -177,6 +195,7 @@ import { useMilkSessionClock } from '../composables/useMilkSessionClock'
 import { useToast } from '../composables/useToast'
 import { formatDate } from '../utils/format'
 import { deriveSession } from '../utils/milkSession'
+import { calfMilkDay, defaultMilkUse, isDiscardingUse, type CalfChoice } from '../utils/calfMilk'
 import { isOnline, animalsVersion, milkVersion, queuedChanges } from '../services/syncManager'
 import { watchQueued } from '../services/offlineRead'
 import { fetchMilkWithdrawals, readMilkWithdrawals } from '../services/milkWithdrawals'
@@ -187,6 +206,8 @@ const toast = useToast()
 
 const animalsStore = useAnimalsStore()
 const milkStore = useMilkRecordsStore()
+const takenOutStore = useMilkTakenOutStore()
+const takenOutPanel = ref<{ hasUnsaved: () => boolean } | null>(null)
 
 const searchQuery = ref('')
 
@@ -205,7 +226,8 @@ const {
   keepSession,
   noteEntry,
 } = useMilkSessionClock({
-  hasUnsaved: () => milkStore.hasUnsaved(),
+  // A half-typed milk taken out entry holds the session too
+  hasUnsaved: () => milkStore.hasUnsaved() || !!takenOutPanel.value?.hasUnsaved(),
   onMoved: (from) =>
     toast.show(
       t('milkRecording.sessionMoved', {
@@ -375,22 +397,121 @@ function withdrawalEndDate(cowId) {
   return withdrawalMap.value[cowId]?.withdrawal_end_milk ?? null
 }
 
+// ── Calf milk (Phase 29) ──────────────────────────────────────────────────────
+// For 5 days after calving (the session's date counts, not today) the card advises that
+// the milk is for the calf; the worker chooses Calf or Use. Withdrawal wins over both.
+
+function calfDayOf(cow): number | null {
+  return calfMilkDay(cow.last_calving_date, selectedDate.value)
+}
+
+// Milkings kept on this device for cows inside their calf days: the cow's last choice
+// decides the advice. Read again on a new session and after a sync.
+const calfHistory = ref<Record<string, any[]>>({})
+let historyLoad = 0
+const calfCowIds = computed(() =>
+  qualifyingCows.value
+    .filter((c) => calfDayOf(c) != null)
+    .map((c) => c.id)
+    .sort()
+    .join(',')
+)
+
+async function loadCalfHistory() {
+  const load = ++historyLoad
+  const ids = calfCowIds.value ? calfCowIds.value.split(',') : []
+  if (!ids.length) {
+    calfHistory.value = {}
+    return
+  }
+  try {
+    const rows = await db.milkRecords.where('animal_id').anyOf(ids).toArray()
+    if (load !== historyLoad) return
+    const byCow: Record<string, any[]> = {}
+    for (const r of rows) (byCow[r.animal_id] ??= []).push(r)
+    calfHistory.value = byCow
+  } catch (e) {
+    // Unreadable: every cow in her calf days starts on Calf
+    console.warn('[milk] calf milk history unavailable', e)
+  }
+}
+
+/**
+ * What the Calf/Use buttons show, or null when the cow has none: the record's own choice
+ * once saved (a milking saved without one shows as Use), else the advice. No buttons
+ * on withdrawal, nor on a milking the server marked as withdrawal milk.
+ */
+function cardUse(cow): CalfChoice | null {
+  const calfDay = calfDayOf(cow)
+  if (!calfDay || isOnWithdrawal(cow.id)) return null
+  const r = milkStore.getRecord(cow.id)
+  if (r?.milk_use === 'withdrawal') return null
+  if (r?.milk_use === 'calf' || r?.milk_use === 'used') return r.milk_use
+  if (r && r.litres != null) return 'used'
+  return defaultMilkUse({
+    calvedOn: cow.last_calving_date,
+    date: selectedDate.value,
+    session: selectedSession.value,
+    history: calfHistory.value[cow.id] ?? [],
+  })
+}
+
+/** The milk use a litres save of this cow carries. */
+function milkUseFor(cowId: string) {
+  if (isOnWithdrawal(cowId)) return 'withdrawal'
+  // Marked as withdrawal milk by the server (maybe after it was saved): it stays so
+  if (milkStore.getRecord(cowId)?.milk_use === 'withdrawal') return 'withdrawal'
+  const cow = animalsStore.animals.find((c) => c.id === cowId)
+  const shown = cow ? cardUse(cow) : null
+  if (shown) return shown
+  // Outside the calf days a litres edit keeps a choice made earlier
+  const r = milkStore.getRecord(cowId)
+  return r?.milk_use === 'calf' || r?.milk_use === 'used' ? r.milk_use : null
+}
+
 // ── Summary ─────────────────────────────────────────────────────────────────
+
+const round2 = (n: number) => Math.round(n * 100) / 100
 
 const summary = computed(() => {
   let recorded = 0,
-    litres = 0,
-    discarded = 0
+    given = 0,
+    withdrawal = 0,
+    calf = 0
   for (const c of qualifyingCows.value) {
     const r = milkStore.getRecord(c.id)
     // A sample number typed without litres is not saved yet: not a recorded milking
     if (r && r.litres != null) {
       recorded++
-      litres += Number(r.litres) || 0
-      if (r.milk_discarded) discarded++
+      const litres = Number(r.litres) || 0
+      given += litres
+      // Withdrawal wins: the screen's flag, or what the server decided
+      if (isOnWithdrawal(c.id) || (r.milk_discarded && r.milk_use !== 'calf')) withdrawal += litres
+      else if (r.milk_use === 'calf') calf += litres
     }
   }
-  return { recorded, litres: Math.round(litres * 100) / 100, discarded }
+  // Milk taken out of the session (part B): not per cow, never clamped at 0
+  const takenOut = takenOutStore.rows.reduce((s, r) => s + (Number(r.litres) || 0), 0)
+  return {
+    recorded,
+    given: round2(given),
+    withdrawal: round2(withdrawal),
+    calf: round2(calf),
+    takenOut: round2(takenOut),
+    usableBeforeTakenOut: round2(given - withdrawal - calf),
+    usable: round2(given - withdrawal - calf - takenOut),
+  }
+})
+
+/** "Given 420 L • Withdrawal 12 L • Calf 18 L • Usable 390 L" (empty parts left out). */
+const summaryLitres = computed(() => {
+  const s = summary.value
+  const parts = [t('milkRecording.summaryGiven', { litres: s.given })]
+  if (s.withdrawal) parts.push(t('milkRecording.summaryWithdrawal', { litres: s.withdrawal }))
+  if (s.calf) parts.push(t('milkRecording.summaryCalf', { litres: s.calf }))
+  if (s.takenOut) parts.push(t('milkRecording.summaryTakenOut', { litres: s.takenOut }))
+  parts.push(t('milkRecording.summaryUsable', { litres: s.usable }))
+  return parts.join(' • ')
 })
 
 // ── Sample numbers ────────────────────────────────────────────────────────────
@@ -428,19 +549,30 @@ function handleSampleUpdate(cowId, sampleNumber: string) {
   milkStore.autoSave(cowId, { sampleNumber }, saveContext(cowId))
 }
 
-/** The session being recorded + this cow's withdrawal state (her milk is discarded). */
+/** Calf or Use pressed: saved at once on a saved milking, else it goes with the litres. */
+function handleUseUpdate(cowId, milkUse: CalfChoice) {
+  noteEntry()
+  milkStore.autoSave(cowId, { milkUse }, saveContext(cowId))
+}
+
+/** The session being recorded + this cow's withdrawal state and milk use. */
 function saveContext(cowId) {
   const onWithdrawal = isOnWithdrawal(cowId)
   const endDate = withdrawalEndDate(cowId)
+  const milkUse = milkUseFor(cowId)
   return {
     session: selectedSession.value,
     date: selectedDate.value,
     sessionTime: selectedTime.value,
-    discarded: onWithdrawal,
+    milkUse,
+    discarded: isDiscardingUse(milkUse),
     discardReason:
       onWithdrawal && endDate
         ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
-        : null,
+        : // Withdrawal milk marked by the server keeps its reason
+          milkUse === 'withdrawal'
+          ? (milkStore.getRecord(cowId)?.discard_reason ?? null)
+          : null,
   }
 }
 
@@ -493,6 +625,7 @@ async function loadRecords(opts: { force?: boolean } = {}) {
   await Promise.all([
     loadWithdrawals(opts),
     milkStore.fetchSession(selectedDate.value, selectedSession.value, opts),
+    takenOutStore.load(selectedDate.value, selectedSession.value, opts),
   ])
 }
 
@@ -506,6 +639,7 @@ onMounted(async () => {
 })
 
 watch([selectedDate, selectedSession], () => loadRecords())
+watch([selectedDate, selectedSession, calfCowIds], () => loadCalfHistory(), { immediate: true })
 
 // A session that was read-only without the server loads properly once back online
 watch(isOnline, (online) => {
@@ -523,7 +657,9 @@ watch(animalsVersion, () => animalsStore.fetchAll())
 // treatment pushed meanwhile is no longer "queued" but may be missing from an older answer
 watch(milkVersion, () => {
   void milkStore.refreshFromPhone()
+  void takenOutStore.refreshFromPhone()
   void loadWithdrawals()
+  void loadCalfHistory()
 })
 </script>
 
@@ -665,7 +801,8 @@ watch(milkVersion, () => {
   grid-template-columns: 1fr;
   gap: 0.6rem;
   padding: 0.75rem 1rem;
-  padding-bottom: 5rem;
+  /* Clears the two-line footer (recorded; given and usable litres) */
+  padding-bottom: 6.5rem;
 }
 
 @media (min-width: 720px) {
@@ -710,5 +847,8 @@ watch(milkVersion, () => {
   text-align: center;
   font-family: var(--font-mono);
   z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 </style>

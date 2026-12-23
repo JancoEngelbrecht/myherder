@@ -2094,3 +2094,36 @@ describe('syncManager — requested full pull', () => {
     expect(api.get.mock.calls.at(-1)[1].params.full).toBeUndefined()
   })
 })
+
+// Phase 29 B: a table an app update added is asked for whole once, without a full download
+describe('syncManager — fresh tables after an app update', () => {
+  it('asks once for the new table whole, keeps the pull incremental, and keeps the mark on failure', async () => {
+    await db.syncMeta.put({ key: 'lastPullTimestamp', value: '2026-01-01T00:00:00Z' })
+    await db.syncMeta.put({ key: 'freshTables', value: ['milkTakenOut'] })
+
+    api.get.mockRejectedValueOnce(new Error('Network Error'))
+    await pullChanges().catch(() => {})
+    expect(api.get.mock.calls.at(-1)[1].params).toMatchObject({
+      since: '2026-01-01T00:00:00Z',
+      fresh: 'milkTakenOut',
+    })
+    expect((await db.syncMeta.get('freshTables'))?.value).toEqual(['milkTakenOut'])
+
+    api.get.mockResolvedValueOnce({
+      data: {
+        syncedAt: '2026-01-02T00:00:00Z',
+        milkTakenOut: [{ id: 't1', recording_date: '2025-12-30', session: 'morning' }],
+      },
+    })
+    await pullChanges()
+    const params = api.get.mock.calls.at(-1)[1].params
+    expect(params.full).toBeUndefined()
+    expect(params.fresh).toBe('milkTakenOut')
+    expect(await db.milkTakenOut.get('t1')).toBeTruthy()
+    expect(await db.syncMeta.get('freshTables')).toBeUndefined()
+
+    api.get.mockResolvedValueOnce({ data: { syncedAt: '2026-01-03T00:00:00Z' } })
+    await pullChanges()
+    expect(api.get.mock.calls.at(-1)[1].params.fresh).toBeUndefined()
+  })
+})

@@ -371,7 +371,7 @@ describe('GET /api/reports/milk-production', () => {
     const cow = rows.find((r) => r[0] === 'MP001')
     const total = rows.find((r) => r[0] === 'TOTAL')
     const value = (row, title) => row[header.indexOf(title)]
-    expect(value(cow, 'Total Litres')).toBe('50.00')
+    expect(value(cow, 'Usable Litres')).toBe('50.00')
     expect(value(cow, 'Morning Avg')).toBe('14.50')
     expect(value(cow, 'Late Morning Avg')).toBe('9.00')
     expect(value(cow, 'Afternoon Avg')).toBe('12.00')

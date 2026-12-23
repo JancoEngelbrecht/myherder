@@ -309,6 +309,28 @@ describe('GET /api/analytics/breeding-overview', () => {
     expect(res.body.repro_status.bred_awaiting_check).toBeGreaterThanOrEqual(1)
   })
 
+  it('a service followed by a calving is not waiting for a check; calves are not counted', async () => {
+    const get = async () =>
+      (
+        await request(app)
+          .get('/api/analytics/breeding-overview')
+          .set('Authorization', adminToken())
+      ).body.repro_status
+    const before = await get()
+    const cow = await createAnimal({ life_phase_override: 'cow' })
+    await createBreedingEvent(cow, { event_type: 'ai_insemination', event_date: '2021-03-01' })
+    await createBreedingEvent(cow, { event_type: 'calving', event_date: '2021-12-10' })
+    const calf = await createAnimal({ dob: new Date().toISOString().slice(0, 10) })
+    const heifer = await createAnimal({ life_phase_override: 'heifer' })
+    const after = await get()
+    await db('breeding_events').whereIn('animal_id', [cow, calf, heifer]).del()
+    await db('animals').whereIn('id', [cow, calf, heifer]).del()
+
+    expect(after.bred_awaiting_check).toBe(before.bred_awaiting_check)
+    expect(after.not_pregnant).toBe(before.not_pregnant + 1) // calved, not served since
+    expect(after.heifer_not_bred).toBe(before.heifer_not_bred + 1) // the heifer, not the calf
+  })
+
   it('categorises heifer_not_bred correctly', async () => {
     // Create a female cow with zero breeding events
     await createAnimal({ sex: 'female', status: 'active' })
@@ -426,6 +448,19 @@ describe('GET /api/analytics/calving-interval', () => {
     expect(res.body.cow_count).toBeGreaterThanOrEqual(1)
   })
 
+  it('counts from the calving before the period', async () => {
+    const animalId = await createAnimal()
+    await createBreedingEvent(animalId, { event_type: 'calving', event_date: '2016-02-01' })
+    await createBreedingEvent(animalId, { event_type: 'calving', event_date: '2017-02-15' })
+
+    const res = await request(app)
+      .get('/api/analytics/calving-interval?from=2017-01-01&to=2017-12-31')
+      .set('Authorization', adminToken())
+
+    const found = res.body.intervals.find((r) => r.cow_id === animalId)
+    expect(found).toMatchObject({ interval_days: 380, calving_count: 2 })
+  })
+
   it('excludes cows with only 1 calving from intervals', async () => {
     const animalId = await createAnimal()
     await createBreedingEvent(animalId, { event_type: 'calving', event_date: '2024-06-01' })
@@ -529,6 +564,26 @@ describe('GET /api/analytics/days-open', () => {
     const found = res.body.records.find((r) => r.cow_id === animalId)
     expect(found).toBeDefined()
     expect(found.days_open).toBe(90)
+  })
+
+  it('finds the check after the period, but never one after the next calving', async () => {
+    const late = await createAnimal()
+    await createBreedingEvent(late, { event_type: 'calving', event_date: '2015-12-01' })
+    await createBreedingEvent(late, { event_type: 'preg_check_positive', event_date: '2016-03-01' })
+    const skipped = await createAnimal()
+    await createBreedingEvent(skipped, { event_type: 'calving', event_date: '2015-11-01' })
+    await createBreedingEvent(skipped, { event_type: 'calving', event_date: '2016-10-01' })
+    await createBreedingEvent(skipped, {
+      event_type: 'preg_check_positive',
+      event_date: '2016-12-20',
+    })
+
+    const res = await request(app)
+      .get('/api/analytics/days-open?from=2015-10-01&to=2015-12-31')
+      .set('Authorization', adminToken())
+
+    expect(res.body.records.find((r) => r.cow_id === late)?.days_open).toBe(91)
+    expect(res.body.records.find((r) => r.cow_id === skipped)).toBeUndefined()
   })
 
   it('returns empty records for date range with no data', async () => {

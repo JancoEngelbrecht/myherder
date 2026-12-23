@@ -114,4 +114,29 @@ describe('MilkRecordCard', () => {
     await btn.trigger('click')
     expect(wrapper.emitted('delete')[0]).toEqual([rec])
   })
+
+  // ─── Calf milk (Phase 29) ──────────────────────────────────────────────────
+
+  it('calf milk has its own badge, not Discarded, and no reason line', () => {
+    const wrapper = createWrapper(
+      makeRecord({ milk_discarded: true, milk_use: 'calf', discard_reason: null })
+    )
+    expect(wrapper.find('.calf-badge').text()).toBe('milkHistory.calfLabel')
+    expect(wrapper.find('.discarded-badge').exists()).toBe(false)
+    expect(wrapper.classes()).toContain('card-calf')
+    expect(wrapper.classes()).not.toContain('card-discarded')
+  })
+
+  it('withdrawal milk keeps the Discarded badge and its reason', () => {
+    const wrapper = createWrapper(
+      makeRecord({
+        milk_discarded: true,
+        milk_use: 'withdrawal',
+        discard_reason: 'Until 2026-12-20',
+      })
+    )
+    expect(wrapper.find('.discarded-badge').exists()).toBe(true)
+    expect(wrapper.find('.calf-badge').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Until 2026-12-20')
+  })
 })

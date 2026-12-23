@@ -121,6 +121,38 @@ describe('GET /api/analytics/daily-kpis', () => {
     expect(typeof res.body.breeding_actions_due).toBe('number')
   })
 
+  it('breeding_actions_due is what the Breeding page lists, not every old expected date', async () => {
+    const kpi = async () =>
+      (await request(app).get('/api/analytics/daily-kpis').set('Authorization', adminToken())).body
+        .breeding_actions_due
+    const upcomingTotal = async () => {
+      const res = await request(app)
+        .get('/api/breeding-events/upcoming')
+        .set('Authorization', adminToken())
+      return Object.values(res.body).reduce((sum: number, list: any) => sum + list.length, 0)
+    }
+    const before = await kpi()
+    // An old service whose heat date passed long ago: not an action any more
+    // (an overdue calving would stay listed until it is dealt with)
+    const id = await createAnimal({ life_phase_override: 'cow' })
+    await db('breeding_events').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: id,
+      event_type: 'ai_insemination',
+      event_date: '2020-01-10T08:00:00.000Z',
+      expected_next_heat: '2020-01-31',
+      recorded_by: ADMIN_ID,
+    })
+    const after = await kpi()
+    const listed = await upcomingTotal()
+    await db('breeding_events').where({ animal_id: id }).del()
+    await db('animals').where({ id }).del()
+
+    expect(after).toBe(before)
+    expect(after).toBe(listed)
+  })
+
   it('cows_expected counts only animals in milk (calved, not dry)', async () => {
     const get = async () =>
       (await request(app).get('/api/analytics/daily-kpis').set('Authorization', adminToken())).body
@@ -227,7 +259,21 @@ describe('GET /api/analytics/herd-summary', () => {
     expect(after.milking_count - before.milking_count).toBe(4)
     expect(after.heifer_count - before.heifer_count).toBe(3)
     expect(after.dry_count - before.dry_count).toBe(1)
-    expect(after.females - before.females).toBe(10)
+    expect(after.females - before.females).toBe(9) // the sold heifer has left the farm
+  })
+
+  it('outside AI bulls are not part of the herd', async () => {
+    const get = async () =>
+      (await request(app).get('/api/analytics/herd-summary').set('Authorization', adminToken()))
+        .body
+    const before = await get()
+    const id = await createAnimal({ sex: 'male', is_external: true, purpose: 'ai_semen_donor' })
+    const after = await get()
+    await db('animals').where({ id }).del()
+
+    expect(after.total).toBe(before.total)
+    expect(after.males).toBe(before.males)
+    expect(after.by_status).toEqual(before.by_status)
   })
 
   it('excludes sold/dead from heifer count', async () => {

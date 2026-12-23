@@ -18,10 +18,12 @@ const {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
   PREGNANCY_END_EVENTS,
+  BIRTH_EVENT_TYPES,
   DISMISSABLE_ALERTS,
   createSchema: baseCreateSchema,
   updateSchema,
 } = require('../../helpers/breedingSchemas')
+const { farmClock } = require('../../helpers/farmTime')
 const Joi = require('joi')
 import type { WriteContext } from './context'
 
@@ -98,6 +100,34 @@ async function assertValidSire(ctx: WriteContext, sireId: string | null | undefi
 }
 
 const FINAL_STATUSES = ['sold', 'dead']
+const BIRTH_TYPES: readonly string[] = BIRTH_EVENT_TYPES
+const isBirth = (type: unknown) => BIRTH_TYPES.includes(type as string)
+
+/** A stored DATE as YYYY-MM-DD (MySQL may give a Date), null when empty. */
+const dayOf = (v: unknown) =>
+  v == null || v === ''
+    ? null
+    : v instanceof Date
+      ? v.toISOString().slice(0, 10)
+      : String(v).slice(0, 10)
+
+/** Farm-local day of the animal's latest calving or lambing (Phase 29), null without one. */
+async function latestBirthDay(ctx: WriteContext, animalId: string): Promise<string | null> {
+  const rows = await ctx
+    .trx(table)
+    .where('farm_id', ctx.farmId)
+    .where('animal_id', animalId)
+    .whereIn('event_type', BIRTH_TYPES)
+    .select('event_date')
+  let latest: string | null = null
+  for (const r of rows) {
+    const ms = toMs(r.event_date)
+    if (Number.isNaN(ms)) continue
+    const day = farmClock(new Date(ms)).date
+    if (!latest || day > latest) latest = day
+  }
+  return latest
+}
 
 /**
  * Is there a status-changing event for this animal dated after this one? Compared
@@ -132,33 +162,46 @@ async function hasLaterStatusEvent(ctx: WriteContext, eventId: string, animalId:
  *   later does not undo it; an admin can change it in the animal form.
  * - Alert mutes: a calving, lambing, negative preg check or abortion ends the
  *   animal's mutes (a new cycle; PREGNANCY_END_EVENTS), whatever the date.
- * Any change is audited on the animal.
+ * - Last calving date (Phase 29, `refreshCalving`): the farm day of the latest
+ *   calving/lambing, recomputed when a birth event is added, moved, retyped or
+ *   deleted; written only when it changed (a backfilled older calving changes nothing).
+ * `eventType` is null when only the calving date is recomputed (delete, date edit).
+ * Any change is one update of the animal, audited on the animal.
  */
 async function applyStatusTransition(
   ctx: WriteContext,
   eventId: string,
   animalId: string,
-  eventType: string,
-  now: string
+  eventType: string | null,
+  now: string,
+  refreshCalving = false
 ) {
   // A new cycle starts: alert mutes of the old one end, whatever the event's date
-  if (PREGNANCY_END_EVENTS.includes(eventType)) await clearMutesForAnimal(ctx, animalId)
-  const status = STATUS_TRANSITIONS[eventType]
-  const heiferEvent = HEIFER_EVENTS.includes(eventType)
-  if (!status && !heiferEvent) return
+  if (eventType && PREGNANCY_END_EVENTS.includes(eventType)) {
+    await clearMutesForAnimal(ctx, animalId)
+  }
+  const status = eventType ? STATUS_TRANSITIONS[eventType] : undefined
+  const heiferEvent = !!eventType && HEIFER_EVENTS.includes(eventType)
+  if (!status && !heiferEvent && !refreshCalving) return
   const animal = await ctx
     .trx('animals as a')
     .leftJoin('species as sp', 'a.species_id', 'sp.id')
     .where('a.id', animalId)
     .where('a.farm_id', ctx.farmId)
-    .select('a.status', 'a.life_phase_override', 'a.sex', 'sp.code as species_code')
+    .select(
+      'a.status',
+      'a.life_phase_override',
+      'a.sex',
+      'a.last_calving_date',
+      'sp.code as species_code'
+    )
     .first()
   if (!animal) return
   // Cattle, or no species recorded (the app treats that as cattle)
   const cattleFemale =
     animal.sex === 'female' && (!animal.species_code || animal.species_code === 'cattle')
 
-  const changes: Record<string, string> = {}
+  const changes: Record<string, string | null> = {}
   if (
     status &&
     status !== animal.status &&
@@ -173,6 +216,10 @@ async function applyStatusTransition(
     // Only from Auto: never turns a cow (or a phase set by hand) back into a heifer
     changes.life_phase_override = 'heifer'
   }
+  if (refreshCalving) {
+    const day = await latestBirthDay(ctx, animalId)
+    if (day !== dayOf(animal.last_calving_date)) changes.last_calving_date = day
+  }
   if (!Object.keys(changes).length) return
 
   await ctx
@@ -180,7 +227,11 @@ async function applyStatusTransition(
     .where({ id: animalId })
     .where('farm_id', ctx.farmId)
     .update({ ...changes, updated_at: now })
-  const before = { status: animal.status, life_phase_override: animal.life_phase_override }
+  const before: Record<string, unknown> = {
+    status: animal.status,
+    life_phase_override: animal.life_phase_override,
+  }
+  if ('last_calving_date' in changes) before.last_calving_date = dayOf(animal.last_calving_date)
   await audit(ctx, 'update', 'animal', animalId, {
     oldValues: before,
     newValues: { ...before, ...changes, _breeding_event: { id: eventId, event_type: eventType } },
@@ -261,7 +312,14 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     updated_at: now,
   }
   await ctx.trx(table).insert(row)
-  await applyStatusTransition(ctx, row.id, value.animal_id, value.event_type, now)
+  await applyStatusTransition(
+    ctx,
+    row.id,
+    value.animal_id,
+    value.event_type,
+    now,
+    isBirth(value.event_type)
+  )
   await audit(ctx, 'create', AUDIT_TYPE, row.id, {
     newValues: { ...row, ...noTzMarker(input.event_date) },
   })
@@ -348,8 +406,19 @@ export async function update(
   }
 
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
-  if (changes.event_type) {
-    await applyStatusTransition(ctx, id, existing.animal_id, changes.event_type, now)
+  // A birth event moved, or an event became or stopped being one: the last calving follows
+  const refreshCalving =
+    ('event_type' in changes || 'event_date' in changes) &&
+    (isBirth(existing.event_type) || isBirth(changes.event_type))
+  if (changes.event_type || refreshCalving) {
+    await applyStatusTransition(
+      ctx,
+      id,
+      existing.animal_id,
+      changes.event_type || null,
+      now,
+      refreshCalving
+    )
   }
   const updated = { ...existing, ...updates }
   await audit(
@@ -611,6 +680,9 @@ export async function remove(ctx: WriteContext, id: string) {
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
   await recordTombstone(ctx, entityType, id)
   await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
+  if (isBirth(existing.event_type)) {
+    await applyStatusTransition(ctx, id, existing.animal_id, null, new Date().toISOString(), true)
+  }
 }
 
 module.exports = {

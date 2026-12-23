@@ -126,7 +126,7 @@ async function pullData(
   full: boolean,
   farmId: string,
   user: SyncUser,
-  options: { windowed?: boolean } = {}
+  options: { windowed?: boolean; fresh?: string[] } = {}
 ): Promise<Record<string, unknown>> {
   // A phone that has been away longer than tombstones are kept must start over
   const syncedAt = new Date(Date.now() - PULL_OVERLAP_MS).toISOString()
@@ -151,10 +151,15 @@ async function pullData(
     windows[entityType] = { column: svc.pullWindow.column, from }
   }
 
+  // A table the phone only just got is sent whole (inside its window): the older app
+  // dropped its rows and moved its pull time on. The rest stays incremental.
+  const fresh = new Set(options.fresh ?? [])
+
   const results = await Promise.all(
     entries.map(async ([entityType, svc]) => {
+      const sinceOnly = incremental && !fresh.has(entityType)
       let query = db(svc.table).where('farm_id', farmId)
-      if (incremental) query = query.where('updated_at', '>', since)
+      if (sinceOnly) query = query.where('updated_at', '>', since)
       else if (svc.softDelete) query = query.whereNull('deleted_at')
       const window = windows[entityType]
       if (window) query = query.where(window.column, '>=', window.from)
@@ -163,7 +168,7 @@ async function pullData(
         .map((r) => decodeJson(r, svc.jsonColumns))
 
       let deleted = []
-      if (incremental && svc.softDelete) {
+      if (sinceOnly && svc.softDelete) {
         const gone = await db(svc.table)
           .where('farm_id', farmId)
           .whereNotNull('deleted_at')
@@ -185,6 +190,22 @@ async function pullData(
   // Every medicine of a treatment (the row itself names only the first), as GET /treatments does
   if (result.treatments) {
     result.treatments = await enrichWithMedications(result.treatments, farmId)
+  }
+  // Milk taken out lists who added each entry, as GET /milk-taken-out does
+  if (Array.isArray(result.milkTakenOut) && result.milkTakenOut.length) {
+    const rows = result.milkTakenOut as Array<Record<string, any>>
+    const ids = [...new Set(rows.map((r) => r.recorded_by).filter(Boolean))]
+    const names = new Map<string, string>()
+    for (let i = 0; i < ids.length; i += 500) {
+      const users = await db('users')
+        .whereIn('id', ids.slice(i, i + 500))
+        .select('id', 'full_name')
+      for (const u of users) names.set(u.id, u.full_name)
+    }
+    result.milkTakenOut = rows.map((r) => ({
+      ...r,
+      recorded_by_name: names.get(r.recorded_by) ?? null,
+    }))
   }
   // The milk screen's withdrawal warning without signal: the whole (short) list on every
   // pull, also for milkers who may not see treatments

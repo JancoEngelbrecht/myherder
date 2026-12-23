@@ -24,10 +24,18 @@ interface TableColumn {
   width?: number
 }
 
+/**
+ * A table row. `_kind: 'section'` is a heading across the table (`_label`);
+ * `_kind: 'subtotal'` is a bold row closing a section. Other rows are plain data.
+ */
+type TableRow = Record<string, unknown> & { _kind?: 'section' | 'subtotal'; _label?: string }
+
 interface PdfTableOptions {
   columns: TableColumn[]
-  rows: Record<string, unknown>[]
+  rows: TableRow[]
   summaryRow?: Record<string, unknown>
+  /** Several summary lines (after the table), in place of `summaryRow`. */
+  summaryRows?: Record<string, unknown>[]
 }
 
 interface ExcelReportOptions {
@@ -37,8 +45,18 @@ interface ExcelReportOptions {
   dateRange: DateRange
   generatedBy: string
   columns: TableColumn[]
-  rows: Record<string, unknown>[]
+  rows: TableRow[]
   summaryRow?: Record<string, unknown>
+  summaryRows?: Record<string, unknown>[]
+}
+
+/** The summary lines of a report: `summaryRows`, else the one `summaryRow`. */
+function summaryLines(
+  summaryRow?: Record<string, unknown>,
+  summaryRows?: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  if (summaryRows?.length) return summaryRows
+  return summaryRow ? [summaryRow] : []
 }
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -134,7 +152,7 @@ const NO_RECORDS_TEXT = 'No records in this period.'
 
 function drawPdfTable(
   doc: typeof PDFDocument.prototype,
-  { columns, rows, summaryRow }: PdfTableOptions
+  { columns, rows, summaryRow, summaryRows }: PdfTableOptions
 ): void {
   const pageWidth = doc.page.width - PAGE_MARGIN * 2
   const totalWeight = columns.reduce((sum, c) => sum + (c.width || 1), 0)
@@ -196,11 +214,22 @@ function drawPdfTable(
   )
   y += headerHeight
 
-  // Data rows
+  // Data rows (with section headings and subtotals)
   for (const row of rows) {
+    if (row._kind === 'section') {
+      y = checkPageBreak(y, rowHeight * 2 + 4)
+      y += 4
+      doc.font(FONT_BOLD).fontSize(headerFontSize).fillColor(BRAND_GREEN)
+      doc.text(String(row._label ?? ''), PAGE_MARGIN + 3, y + (rowHeight - headerFontSize) / 2, {
+        width: pageWidth - 6,
+        lineBreak: false,
+      })
+      y += rowHeight
+      continue
+    }
     y = checkPageBreak(y, rowHeight)
     const cells = columns.map((c) => row[c.key])
-    drawRow(y, cells, false, false)
+    drawRow(y, cells, false, row._kind === 'subtotal')
     y += rowHeight
   }
 
@@ -217,13 +246,18 @@ function drawPdfTable(
       lineBreak: false,
     })
     y += rowHeight
-  } else if (summaryRow) {
-    // Summary row
-    y = checkPageBreak(y, rowHeight + 4)
-    y += 4
-    const cells = columns.map((c) => summaryRow[c.key] ?? '')
-    drawRow(y, cells, false, true)
-    y += rowHeight
+  } else {
+    // Summary row(s)
+    const lines = summaryLines(summaryRow, summaryRows)
+    if (lines.length) {
+      y = checkPageBreak(y, rowHeight * lines.length + 4)
+      y += 4
+    }
+    for (const line of lines) {
+      const cells = columns.map((c) => line[c.key] ?? '')
+      drawRow(y, cells, false, true)
+      y += rowHeight
+    }
   }
 
   doc.y = y + 10
@@ -240,6 +274,7 @@ async function createExcelReport({
   columns,
   rows,
   summaryRow,
+  summaryRows,
 }: ExcelReportOptions): Promise<Buffer | ArrayBuffer> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'MyHerder'
@@ -282,9 +317,21 @@ async function createExcelReport({
   // Freeze header
   ws.views = [{ state: 'frozen', ySplit: 6 }]
 
-  // Data rows
+  // Data rows (with section headings and subtotals)
   for (const row of rows) {
-    ws.addRow(columns.map((c) => row[c.key] ?? ''))
+    if (row._kind === 'section') {
+      const heading = ws.addRow([row._label ?? ''])
+      heading.font = { bold: true, color: { argb: 'FF2D6A4F' } }
+      ws.mergeCells(heading.number, 1, heading.number, columns.length)
+      continue
+    }
+    const added = ws.addRow(columns.map((c) => row[c.key] ?? ''))
+    if (row._kind === 'subtotal') {
+      added.eachCell((cell) => {
+        cell.font = { bold: true }
+        cell.border = { top: { style: 'thin', color: { argb: 'FF333333' } } }
+      })
+    }
   }
 
   if (rows.length === 0) {
@@ -292,13 +339,15 @@ async function createExcelReport({
     const emptyRow = ws.addRow([NO_RECORDS_TEXT])
     emptyRow.font = { italic: true, color: { argb: 'FF666666' } }
     ws.mergeCells(emptyRow.number, 1, emptyRow.number, columns.length)
-  } else if (summaryRow) {
-    // Summary row
-    const sRow = ws.addRow(columns.map((c) => summaryRow[c.key] ?? ''))
-    sRow.eachCell((cell) => {
-      cell.font = { bold: true }
-      cell.border = { top: { style: 'medium', color: { argb: 'FF333333' } } }
-    })
+  } else {
+    // Summary row(s)
+    for (const line of summaryLines(summaryRow, summaryRows)) {
+      const sRow = ws.addRow(columns.map((c) => line[c.key] ?? ''))
+      sRow.eachCell((cell) => {
+        cell.font = { bold: true }
+        cell.border = { top: { style: 'medium', color: { argb: 'FF333333' } } }
+      })
+    }
   }
 
   // Auto column widths
@@ -307,6 +356,7 @@ async function createExcelReport({
     const headerLen = String(columns[i].header).length
     let maxLen = headerLen
     for (const row of rows) {
+      if (row._kind === 'section') continue
       const val = String(row[columns[i].key] ?? '')
       if (val.length > maxLen) maxLen = val.length
     }

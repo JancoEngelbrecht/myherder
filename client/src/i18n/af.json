@@ -341,9 +341,8 @@
     "title": "Analise",
     "herdStatus": "Trop Status",
     "topProducers": "Top Produseerders",
-    "avgDaily": "Gem. daagliks (L)",
-    "discardedLitres": "Weggegooi (L)",
-    "discardedTotal": "Totaal weggegooi",
+    "avgDaily": "Gem. melk gegee / dag (L)",
+    "discardedTotal": "Totaal nie verkoop nie",
     "pregnantCount": "Dragtig",
     "notPregnantCount": "Nie Dragtig",
     "pregnancyRate": "Dragtigheidskoers",
@@ -361,7 +360,7 @@
     },
     "landing": {
       "todaySnapshot": "Vandag se Oorsig",
-      "litresToday": "Liter Vandag",
+      "litresToday": "Bruikbare Liter Vandag",
       "cowsMilked": "{animals} Gemelk",
       "activeIssues": "Aktiewe Kwessies",
       "breedingDue": "Teel Aksies",
@@ -383,13 +382,16 @@
     },
     "financial": {
       "title": "Finansieel",
-      "litresPerCow": "Liter per {animal} per Dag",
+      "litresPerCow": "Melk gegee per {animal} per Dag",
       "revenue": "Inkomste per Maand",
-      "revenueSubtitle": "Gebaseer op R{price}/liter",
+      "revenueSubtitle": "Bruikbare melk teen R{price}/liter",
       "treatmentCostPerCow": "Behandelingskos per {animal}",
-      "wastedMilkValue": "Vermorsde Melk Waarde",
       "bottomProducers": "Laagste Produseerders",
-      "noMilkPrice": "Stel melkprys in Instellings om inkomste te sien"
+      "noMilkPrice": "Stel melkprys in Instellings om inkomste te sien",
+      "milkNotSold": "Melk Nie Verkoop Nie",
+      "notSoldWithdrawal": "Medisyne-onttrekking",
+      "notSoldCalf": "Kalfie",
+      "notSoldTakenOut": "Uitgehaal"
     },
     "fertility": {
       "title": "Vrugbaarheid",
@@ -664,7 +666,8 @@
       "breedingEvents": "Teelgebeurtenisse",
       "breedTypes": "Rastipes",
       "issueTypes": "Probleemtipes",
-      "animals": "Diere"
+      "animals": "Diere",
+      "milkTakenOut": "Melk Uitgehaal"
     },
     "pendingSwitchWarning": "Jy het {count} ongestoorde verandering(e) wat nog nie gesinkroniseer het nie. As jy nou van plaas wissel, sal hierdie veranderinge verlore gaan.",
     "switchAnyway": "Wissel in elk geval",
@@ -776,7 +779,6 @@
     "recordRemoved": "✓ Verwyder",
     "syncError": "⚠ Fout",
     "withdrawalBanner": "⚠ MELK WEGGEGOOI — Onttrekking tot {date}",
-    "summary": "{recorded} van {total} opgeteken • {litres} L • {discarded} weggegooi",
     "noActiveCows": "Geen aktiewe koeie om op te teken",
     "notInMilkMatches": "Nie in die melklys nie:",
     "notInMilkReason": {
@@ -798,14 +800,48 @@
     "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
     "sampleNumber": "Monsternr.",
     "sampleDuplicate": "Selfde monsternr. as 'n ander koei",
-    "sampleNeedsLitres": "Vul liters in om te stoor"
+    "sampleNeedsLitres": "Vul liters in om te stoor",
+    "calfBanner": "Gekalf {date}, dag {day} van {days}: melk is vir die kalfie",
+    "calfChoice": "Waarheen gaan hierdie melk?",
+    "useCalf": "Kalfie",
+    "useUse": "Gebruik",
+    "summaryRecorded": "{recorded} van {total} opgeteken",
+    "summaryGiven": "Gegee {litres} L",
+    "summaryWithdrawal": "Onttrekking {litres} L",
+    "summaryCalf": "Kalfie {litres} L",
+    "summaryTakenOut": "Uitgehaal {litres} L",
+    "summaryUsable": "Bruikbaar {litres} L"
+  },
+  "milkTakenOut": {
+    "title": "Melk uitgehaal",
+    "bar": "Melk uitgehaal: {litres} L ({count})",
+    "barNone": "Melk uitgehaal: geen",
+    "add": "Voeg uitgehaalde melk by",
+    "litres": "Liter",
+    "reason": "Rede",
+    "reasons": {
+      "calves": "Groter kalwers",
+      "household": "Huisgebruik",
+      "spoiled": "Gemors of bederf",
+      "other": "Ander"
+    },
+    "note": "Nota",
+    "noteOptional": "Nota (opsioneel)",
+    "noteRequired": "Sê waarvoor die melk gebruik is.",
+    "litresInvalid": "Tik liter meer as 0.",
+    "hint": "Net melk wat uit die bruikbare melk gehaal is. Moenie kalfiemelk of medisyne-onttrekkingsmelk weer byvoeg nie.",
+    "by": "deur {name}",
+    "deleteConfirm": "Verwyder {litres} L uitgehaal ({reason})?",
+    "moreThanUsable": "Meer melk uitgehaal as die bruikbare melk tot dusver. Dit word steeds gestoor: ander toestelle se melkings is dalk nog nie gesinkroniseer nie.",
+    "forSession": "Vir {date}, {session}",
+    "empty": "Niks uitgehaal in hierdie sessie nie."
   },
   "milkHistory": {
     "unknownAnimal": "Onbekende koei",
     "title": "Melk Rekords",
     "filterSession": "Sessie",
     "summaryCount": "{count} rekords",
-    "summaryLitres": "{litres} L",
+    "summaryLitres": "{litres} L gegee",
     "noRecords": "Geen melkrekords gevind",
     "discardedLabel": "Weggegooi",
     "recordedBy": "Opgeteken deur: {name}",
@@ -826,7 +862,8 @@
     "filterRecordedBy": "Opgeteken deur",
     "filterAllRecorders": "Alle opnemers",
     "filterAllSessions": "Alle sessies",
-    "offlinePartial": "Sonder internet het hierdie toestel net melkrekords vanaf {from}. Koppel om ouer rekords te sien."
+    "offlinePartial": "Sonder internet het hierdie toestel net melkrekords vanaf {from}. Koppel om ouer rekords te sien.",
+    "calfLabel": "Kalfie"
   },
   "breeding": {
     "title": "Teel & Reproduksie",
@@ -1198,7 +1235,8 @@
       "treatment": "Behandeling",
       "milk_record": "Melkrekord",
       "breeding_event": "Teelgeleentheid",
-      "medication": "Medikasie"
+      "medication": "Medikasie",
+      "milk_taken_out": "Melk Uitgehaal"
     },
     "showDetails": "Besonderhede",
     "hideDetails": "Versteek",
@@ -1275,8 +1313,8 @@
         "desc": "Volledige naspeurbaarheid van alle behandelings, medikasie, koste en veeartsenbesoeke"
       },
       "discardedMilk": {
-        "name": "Weggegooi Melk",
-        "desc": "Verantwoordingslog van alle weggegooi melk met redes"
+        "name": "Weggegooide en Gebruikte Melk",
+        "desc": "Melk nie verkoop nie: medisyne-onttrekking, kalfiemelk en uitgehaalde melk, elk met 'n subtotaal"
       },
       "medicationUsage": {
         "name": "Medikasiegebruik",
@@ -1284,7 +1322,7 @@
       },
       "milkProduction": {
         "name": "Melkproduksie",
-        "desc": "Per-koei produksie-opsomming met daaglikse en sessie-gemiddeldes"
+        "desc": "Bruikbare melk per koei, met daaglikse en sessie-gemiddeldes; uitgehaalde melk en die bruikbare totaal aan die einde"
       },
       "milkSamples": {
         "name": "Melkmonsters",
@@ -1429,12 +1467,15 @@
           "Tik 'Stoor'. As die koei op medikasie-onttrekking is, waarsku die app jou sodat jy weet die melk is dalk nie veilig om te verkoop nie.",
           "Herhaal vir elke koei. Jy kan 'n opsomming van die sessietotale bo-aan die bladsy sien."
         ],
-        "next": "Die rekord word na die bediener gestoor (of in die ry geplaas as jy vanlyn is). Jy kan dit later in Melkgeskiedenis sien. Die kontroleskerm wys vandag se totale liter.",
+        "next": "Die rekord word na die bediener gestoor (of op die toestel gehou sonder sein). Jy kan dit later in Melkgeskiedenis sien. Die kontroleskerm wys vandag se bruikbare liter.",
         "tips": [
           "Jy kan net een inskrywing per koei per sessie per dag aanteken — duplikate word geblokkeer.",
           "As jy vanlyn is, stoor rekords plaaslik en sinkroniseer wanneer jy weer aanlyn is.",
           "Die onttrekkingswaarskuwing kom van behandelings — as 'n koei met medikasie behandel is, weet die stelsel die onttrekkingsperiode.",
-          "Jy kan 'n rekord wat jy gemaak het wysig, maar slegs admins kan rekords uitvee."
+          "Jy kan 'n rekord wat jy gemaak het wysig, maar slegs admins kan rekords uitvee.",
+          "Vir 5 dae ná kalwing (die kalfdag is dag 1) sê 'n koei se kaart haar melk is vir die kalfie. Kies Kalfie of Gebruik: Kalfie is gekies totdat jy Gebruik druk, en die koei se volgende melkings begin op wat jy laaste gekies het. Jy kan dit later verander, net soos die liter.",
+          "Kalfiemelk en onttrekkingsmelk tel nie as bruikbare melk nie. Die voetskrif wys albei: melk gegee (elke liter) en bruikbare melk.",
+          "Melk wat uit die bruikbare melk gehaal is (vir groter kalwers, die huis, gemors of bederf, of ander) gaan in die 'Melk uitgehaal'-strook bo-aan, per sessie: tik daarop om by te voeg, te verander of te verwyder. Voeg net melk by wat uit die bruikbare melk gehaal is, nie kalfie- of onttrekkingsmelk weer nie. Dit tel nie meer by die bruikbare melk nie en wys op die Weggegooide en Gebruikte Melk-verslag."
         ]
       },
       "logging-health-issue": {
@@ -1781,7 +1822,8 @@
         "tips": [
           "Gebruik die 'Weggegooi'-filter om slegs melk te sien wat as weggegooi gemerk is (bv. weens onttrekking).",
           "Die bladsynommering wys 20 rekords per bladsy — gebruik die bladsybeheerknoppies onderaan om te navigeer.",
-          "Vir gedetailleerde analise van melkproduksietendense, besoek die Analise-afdeling."
+          "Vir gedetailleerde analise van melkproduksietendense, besoek die Analise-afdeling.",
+          "Kalfiemelk het sy eie Kalfie-etiket. Die 'Weggegooi'-filter vind kalfiemelk en onttrekkingsmelk."
         ]
       },
       "working-without-signal": {

@@ -1,5 +1,8 @@
 <template>
-  <div class="milk-record-card" :class="{ 'card-discarded': record.milk_discarded }">
+  <div
+    class="milk-record-card"
+    :class="{ 'card-discarded': record.milk_discarded && !isCalf, 'card-calf': isCalf }"
+  >
     <div class="card-top">
       <div class="cow-info">
         <span class="mono tag-number">{{ record.tag_number }}</span>
@@ -7,7 +10,9 @@
       </div>
       <div class="litres-info">
         <span class="mono litres">{{ Number(record.litres).toFixed(1) }} L</span>
-        <span v-if="record.milk_discarded" class="discarded-badge">{{
+        <!-- Calf milk (Phase 29) is not discarded milk: its own badge and colour -->
+        <span v-if="isCalf" class="calf-badge">{{ t('milkHistory.calfLabel') }}</span>
+        <span v-else-if="record.milk_discarded" class="discarded-badge">{{
           t('milkHistory.discardedLabel')
         }}</span>
         <button
@@ -32,7 +37,7 @@
     <div v-if="record.recorded_by_name" class="card-meta">
       {{ t('milkHistory.recordedBy', { name: record.recorded_by_name }) }}
     </div>
-    <div v-if="record.milk_discarded && record.discard_reason" class="discard-reason">
+    <div v-if="record.milk_discarded && !isCalf && record.discard_reason" class="discard-reason">
       {{ record.discard_reason }}
     </div>
   </div>
@@ -52,6 +57,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['delete'])
+
+const isCalf = computed(() => props.record.milk_use === 'calf')
 
 const sessionLabel = computed(() => {
   const key = `milkHistory.${props.record.session}`
@@ -168,6 +175,23 @@ const formattedDate = computed(() => {
 .sample-line .mono {
   color: var(--text);
   font-weight: 600;
+}
+
+.card-calf {
+  border-color: var(--info);
+  border-width: 2px;
+  background: var(--info-light);
+}
+
+.calf-badge {
+  font-size: 0.72rem;
+  color: var(--info);
+  background: var(--surface);
+  border: 1px solid var(--info);
+  border-radius: 6px;
+  padding: 0.1rem 0.4rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .discard-reason {

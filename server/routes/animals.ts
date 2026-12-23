@@ -62,7 +62,7 @@ const animalQuerySchema = Joi.object({
 
 // ── Routes ──────────────────────────────────────────────────────
 
-// ── Last calving date subquery (plain string) ───
+// ── Last calving date subquery (plain string): the date filters below ───
 const LAST_CALVING_SQL = `(
     SELECT MAX(be.event_date)
     FROM breeding_events be
@@ -82,8 +82,8 @@ router.get('/', authorize('can_manage_animals'), async (req, res, next) => {
       .select(
         'c.*',
         'bt.name as breed_type_name',
-        'bt.code as breed_type_code',
-        db.raw(`${LAST_CALVING_SQL} as last_calving_date`)
+        'bt.code as breed_type_code'
+        // last_calving_date comes with c.*: a column since Phase 29 (breeding write service)
       )
       .whereNull('c.deleted_at')
 

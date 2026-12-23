@@ -6,6 +6,44 @@
       <span>{{ t('milkRecording.withdrawalBanner', { date: formattedWithdrawalDate }) }}</span>
     </div>
 
+    <!-- Calved recently (Phase 29): the app advises, the worker chooses. Withdrawal wins:
+         that milk can never be used, so its banner shows alone. -->
+    <div v-else-if="calfDay" class="calf-banner" data-calf-banner>
+      <p class="calf-text">
+        {{
+          t('milkRecording.calfBanner', {
+            date: formattedCalvedOn,
+            day: calfDay,
+            days: CALF_MILK_DAYS,
+          })
+        }}
+      </p>
+      <div class="calf-choice" role="group" :aria-label="t('milkRecording.calfChoice')">
+        <button
+          type="button"
+          class="chip calf-chip"
+          :class="{ active: milkUse === 'calf' }"
+          :aria-pressed="milkUse === 'calf'"
+          :disabled="readonly"
+          data-use="calf"
+          @click="chooseUse('calf')"
+        >
+          {{ t('milkRecording.useCalf') }}
+        </button>
+        <button
+          type="button"
+          class="chip calf-chip"
+          :class="{ active: milkUse === 'used' }"
+          :aria-pressed="milkUse === 'used'"
+          :disabled="readonly"
+          data-use="used"
+          @click="chooseUse('used')"
+        >
+          {{ t('milkRecording.useUse') }}
+        </button>
+      </div>
+    </div>
+
     <div class="card-body">
       <!-- Cow info -->
       <div class="cow-info">
@@ -72,6 +110,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
 import { formatDate } from '../../utils/format'
+import { CALF_MILK_DAYS } from '../../utils/calfMilk'
 
 const { t } = useI18n()
 
@@ -85,9 +124,21 @@ const props = defineProps({
   readonly: { type: Boolean, default: false },
   // Another cow in this session has the same sample number
   duplicateSample: { type: Boolean, default: false },
+  // Calf milk (Phase 29): day 1..5 after calving of the session's date, else null
+  calfDay: { type: Number, default: null },
+  calvedOn: { type: String, default: null },
+  // What the buttons show: the record's choice once saved, else the draft, else the advice
+  milkUse: { type: String as () => 'calf' | 'used' | null, default: null },
 })
 
-const emit = defineEmits(['update', 'update-sample'])
+const emit = defineEmits(['update', 'update-sample', 'update-use'])
+
+function chooseUse(use: 'calf' | 'used') {
+  if (props.readonly || use === props.milkUse) return
+  emit('update-use', use)
+}
+
+const formattedCalvedOn = computed(() => (props.calvedOn ? formatDate(props.calvedOn) : ''))
 
 const inputRef = ref(null)
 const focused = ref(false)
@@ -153,6 +204,7 @@ onMounted(() => {
 
 const cardClass = computed(() => ({
   'card-withdrawal': props.onWithdrawal,
+  'card-calf': !props.onWithdrawal && !!props.calfDay,
 }))
 
 const formattedWithdrawalDate = computed(() => {
@@ -221,6 +273,51 @@ function handleInput(event) {
   align-items: center;
   gap: 0.4rem;
   animation: pulse-bg 1.5s ease-in-out infinite;
+}
+
+.card-calf {
+  border-color: var(--info);
+}
+
+/* Calf milk: its own colour, not the red withdrawal one (advice, not a block) */
+.calf-banner {
+  background: var(--info-light);
+  color: var(--text);
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.calf-text {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.calf-choice {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* At least 44 px: pressed with wet or gloved hands */
+.calf-chip {
+  min-height: 44px;
+  min-width: 5rem;
+  justify-content: center;
+}
+
+.calf-chip.active {
+  background: var(--info);
+  border-color: var(--info);
+  box-shadow: none;
+}
+
+.calf-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 @keyframes pulse-bg {
