@@ -569,7 +569,10 @@ describe('MilkRecordingView', () => {
       await wrapper.find('.session-notice .btn-primary').trigger('click')
       const badge = () => wrapper.find('.derived-session-badge').text()
       expect(badge()).toContain('milkRecording.morning')
-      const dialog = wrapper.findComponent({ name: 'ConfirmDialog' })
+      // The session question (the milk taken out list has its own delete dialog)
+      const dialog = wrapper
+        .findAllComponents({ name: 'ConfirmDialog' })
+        .find((d: any) => d.props('message') === 'milkRecording.sessionLose')!
       expect(dialog.props('show')).toBe(true)
       dialog.vm.$emit('confirm')
       await flushPromises()

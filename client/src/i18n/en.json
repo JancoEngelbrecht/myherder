@@ -390,7 +390,8 @@
       "noMilkPrice": "Set milk price in Settings to see revenue",
       "milkNotSold": "Milk Not Sold",
       "notSoldWithdrawal": "Medicine withdrawal",
-      "notSoldCalf": "Calf"
+      "notSoldCalf": "Calf",
+      "notSoldTakenOut": "Taken out"
     },
     "fertility": {
       "title": "Fertility",
@@ -665,7 +666,8 @@
       "breedingEvents": "Breeding Events",
       "breedTypes": "Breed Types",
       "issueTypes": "Issue Types",
-      "animals": "Animals"
+      "animals": "Animals",
+      "milkTakenOut": "Milk Taken Out"
     },
     "pendingSwitchWarning": "You have {count} unsaved change(s) that haven't synced yet. Switching farms now will lose these changes.",
     "switchAnyway": "Switch Anyway",
@@ -807,7 +809,32 @@
     "summaryGiven": "Given {litres} L",
     "summaryWithdrawal": "Withdrawal {litres} L",
     "summaryCalf": "Calf {litres} L",
+    "summaryTakenOut": "Taken out {litres} L",
     "summaryUsable": "Usable {litres} L"
+  },
+  "milkTakenOut": {
+    "title": "Milk taken out",
+    "bar": "Milk taken out: {litres} L ({count})",
+    "barNone": "Milk taken out: none",
+    "add": "Add milk taken out",
+    "litres": "Litres",
+    "reason": "Reason",
+    "reasons": {
+      "calves": "Bigger calves",
+      "household": "Household use",
+      "spoiled": "Spilled or spoiled",
+      "other": "Other"
+    },
+    "note": "Note",
+    "noteOptional": "Note (optional)",
+    "noteRequired": "Say what the milk was used for.",
+    "litresInvalid": "Enter litres more than 0.",
+    "hint": "Only milk taken from the usable milk. Don't add calf or medicine withdrawal milk again.",
+    "by": "by {name}",
+    "deleteConfirm": "Delete {litres} L taken out ({reason})?",
+    "moreThanUsable": "More milk taken out than the usable milk so far. It is still saved: other devices' milkings may not have synced yet.",
+    "forSession": "For {date}, {session}",
+    "empty": "Nothing taken out in this session."
   },
   "milkHistory": {
     "unknownAnimal": "Unknown cow",
@@ -1208,7 +1235,8 @@
       "treatment": "Treatment",
       "milk_record": "Milk Record",
       "breeding_event": "Breeding Event",
-      "medication": "Medication"
+      "medication": "Medication",
+      "milk_taken_out": "Milk Taken Out"
     },
     "showDetails": "Details",
     "hideDetails": "Hide",

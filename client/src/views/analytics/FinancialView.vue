@@ -67,15 +67,15 @@
           <div v-else class="empty-state-mini">{{ t('analytics.noData') }}</div>
         </section>
 
-        <!-- Milk not sold (Phase 29): medicine withdrawal and calf milk, stacked -->
+        <!-- Milk not sold (Phase 29): medicine withdrawal, calf milk and milk taken out, stacked -->
         <section v-if="flags.milkRecording" class="analytics-card">
           <h2 class="analytics-title">{{ t('analytics.financial.milkNotSold') }}</h2>
           <div v-if="wastedLoading" class="center-spinner"><div class="spinner" /></div>
           <template v-else-if="wastedMilk.months && wastedMilk.months.length > 0">
             <p class="chart-subtitle mono">
-              {{ t('analytics.discardedTotal') }}: {{ wastedMilk.total_discarded }} L
+              {{ t('analytics.discardedTotal') }}: {{ notSoldTotal }} L
               <template v-if="milkPrice > 0">
-                (R{{ Math.round(wastedMilk.total_discarded * milkPrice) }})</template
+                (R{{ Math.round(notSoldTotal * milkPrice) }})</template
               >
             </p>
             <div class="chart-wrap">
@@ -231,6 +231,16 @@ const costPerCowChart = computed(() => ({
   ],
 }))
 
+// Withdrawal and calf milk (discarded milkings) plus milk taken out (part B)
+const notSoldTotal = computed(
+  () =>
+    Math.round(
+      ((Number(wastedMilk.value.total_discarded) || 0) +
+        (Number((wastedMilk.value as any).total_taken_out) || 0)) *
+        100
+    ) / 100
+)
+
 // In rand when a milk price is set, else in litres; one colour per kind
 const wastedChart = computed(() => {
   const months = wastedMilk.value.months || []
@@ -250,6 +260,12 @@ const wastedChart = computed(() => {
         label: `${t('analytics.financial.notSoldCalf')} (${unit})`,
         data: months.map((m) => value(m.calf_litres ?? 0)),
         backgroundColor: chartColors.info,
+        borderRadius: 4,
+      },
+      {
+        label: `${t('analytics.financial.notSoldTakenOut')} (${unit})`,
+        data: months.map((m) => value(m.taken_out_litres ?? 0)),
+        backgroundColor: chartColors.warning,
         borderRadius: 4,
       },
     ],

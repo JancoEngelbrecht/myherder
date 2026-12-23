@@ -58,7 +58,7 @@ const animalsVersion = ref(0)
 const milkVersion = ref(0)
 /** A push stored a milk record or treatment answer; the sync raises milkVersion once when it ends. */
 let milkPushed = false
-const MILK_SCREEN_TABLES = new Set(['milkRecords', 'treatments'])
+const MILK_SCREEN_TABLES = new Set(['milkRecords', 'treatments', 'milkTakenOut'])
 const failedItems = ref([])
 /** Offline changes the server kept its own version for (someone else edited the record). */
 const conflicts = ref([])
@@ -673,6 +673,7 @@ const PULL_TABLES = [
   'treatments',
   'healthIssues',
   'milkRecords',
+  'milkTakenOut',
   'breedingEvents',
   'breedTypes',
   'issueTypes',

@@ -301,10 +301,56 @@ describe('MilkRecordingView calf milk', () => {
       given: 17,
       withdrawal: 3,
       calf: 4,
+      takenOut: 0,
+      usableBeforeTakenOut: 10,
       usable: 10,
     })
     expect(wrapper.find('[data-summary-litres]').text()).toBe(
       'milkRecording.summaryGiven • milkRecording.summaryWithdrawal • milkRecording.summaryCalf • milkRecording.summaryUsable'
+    )
+  })
+
+  it('milk taken out of the session leaves the usable total (part B), not clamped', async () => {
+    await useHerd([cow('c1')])
+    session = [
+      {
+        id: 'r1',
+        animal_id: 'c1',
+        session: 'morning',
+        recording_date: TODAY,
+        litres: 6,
+        milk_use: null,
+        milk_discarded: false,
+      },
+    ]
+    api.get.mockImplementation((url: string, config: any) => {
+      if (url === '/milk-taken-out') {
+        const p = config?.params ?? {}
+        return Promise.resolve({
+          data: [
+            {
+              id: 't1',
+              recording_date: p.date,
+              session: p.session,
+              litres: '8.50',
+              reason: 'calves',
+              recorded_by: 'u2',
+              created_at: '2026-12-23T05:00:00Z',
+              updated_at: '2026-12-23T05:00:00Z',
+            },
+          ],
+        })
+      }
+      if (url === '/milk-records/withdrawals') return Promise.resolve({ data: [] })
+      if (url === '/animals') return Promise.resolve({ data: herd, headers: {} })
+      if (url === '/milk-records') return Promise.resolve({ data: session })
+      return Promise.resolve({ data: [] })
+    })
+    await mountView()
+    await vi.waitFor(() => expect(wrapper.vm.summary.takenOut).toBe(8.5))
+    expect(wrapper.vm.summary).toMatchObject({ given: 6, usableBeforeTakenOut: 6, usable: -2.5 })
+    expect(wrapper.find('[data-summary-litres]').text()).toBe(
+      'milkRecording.summaryGiven • milkRecording.summaryTakenOut • milkRecording.summaryUsable'
     )
   })
 })

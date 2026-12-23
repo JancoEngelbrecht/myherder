@@ -92,6 +92,15 @@
       {{ resolveError(animalsStore.error, t) }}
     </div>
 
+    <!-- Milk taken out of this session's usable milk (Phase 29 part B) -->
+    <MilkTakenOut
+      v-if="!milkStore.loading"
+      :date="selectedDate"
+      :session="selectedSession"
+      :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
+      :usable="summary.usableBeforeTakenOut"
+    />
+
     <!-- Loading (the session, or the whole herd: never list cows from a partial herd) -->
     <div v-if="milkStore.loading || herdLoading || !withdrawalReady" class="empty-state">
       <span class="spinner" />
@@ -170,6 +179,8 @@ import { useI18n } from 'vue-i18n'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import MilkEntryCard from '../components/molecules/MilkEntryCard.vue'
+import MilkTakenOut from '../components/organisms/MilkTakenOut.vue'
+import { useMilkTakenOutStore } from '../stores/milkTakenOut'
 import SearchInput from '../components/atoms/SearchInput.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
@@ -194,6 +205,7 @@ const toast = useToast()
 
 const animalsStore = useAnimalsStore()
 const milkStore = useMilkRecordsStore()
+const takenOutStore = useMilkTakenOutStore()
 
 const searchQuery = ref('')
 
@@ -475,12 +487,16 @@ const summary = computed(() => {
       else if (r.milk_use === 'calf') calf += litres
     }
   }
+  // Milk taken out of the session (part B): not per cow, never clamped at 0
+  const takenOut = takenOutStore.rows.reduce((s, r) => s + (Number(r.litres) || 0), 0)
   return {
     recorded,
     given: round2(given),
     withdrawal: round2(withdrawal),
     calf: round2(calf),
-    usable: round2(given - withdrawal - calf),
+    takenOut: round2(takenOut),
+    usableBeforeTakenOut: round2(given - withdrawal - calf),
+    usable: round2(given - withdrawal - calf - takenOut),
   }
 })
 
@@ -490,6 +506,7 @@ const summaryLitres = computed(() => {
   const parts = [t('milkRecording.summaryGiven', { litres: s.given })]
   if (s.withdrawal) parts.push(t('milkRecording.summaryWithdrawal', { litres: s.withdrawal }))
   if (s.calf) parts.push(t('milkRecording.summaryCalf', { litres: s.calf }))
+  if (s.takenOut) parts.push(t('milkRecording.summaryTakenOut', { litres: s.takenOut }))
   parts.push(t('milkRecording.summaryUsable', { litres: s.usable }))
   return parts.join(' • ')
 })
@@ -605,6 +622,7 @@ async function loadRecords(opts: { force?: boolean } = {}) {
   await Promise.all([
     loadWithdrawals(opts),
     milkStore.fetchSession(selectedDate.value, selectedSession.value, opts),
+    takenOutStore.load(selectedDate.value, selectedSession.value, opts),
   ])
 }
 
@@ -636,6 +654,7 @@ watch(animalsVersion, () => animalsStore.fetchAll())
 // treatment pushed meanwhile is no longer "queued" but may be missing from an older answer
 watch(milkVersion, () => {
   void milkStore.refreshFromPhone()
+  void takenOutStore.refreshFromPhone()
   void loadWithdrawals()
   void loadCalfHistory()
 })

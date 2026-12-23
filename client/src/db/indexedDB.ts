@@ -16,6 +16,8 @@ const CURRENT_SCHEMA = {
   breedTypes: 'id, code, name, is_active, sort_order',
   issueTypes: 'id, code, is_active, sort_order',
   breedingAlertMutes: 'id, animal_id, event_type, updated_at',
+  // Milk taken out of a session's usable milk (Phase 29 part B)
+  milkTakenOut: 'id, recording_date, session, updated_at',
   syncQueue: '++autoId, id, entityType, action, createdAt, attempts, [entityType+id]',
   // Offline changes the server did not apply because someone else edited the record
   syncConflicts: '++autoId, entityType, entityId, at',
@@ -24,9 +26,13 @@ const CURRENT_SCHEMA = {
   species: 'id, code, is_active',
 }
 
-// Schema as of v14 (before breedingAlertMutes): older versions must not declare the new table,
-// so the v15 upgrade sees it as new.
-const { breedingAlertMutes: _mutes, ...SCHEMA_V14 } = CURRENT_SCHEMA
+// Schema as of v15 (before milkTakenOut): older versions must not declare the new table,
+// so the v16 upgrade sees it as new.
+const { milkTakenOut: _takenOut, ...SCHEMA_V15 } = CURRENT_SCHEMA
+void _takenOut
+
+// Schema as of v14 (before breedingAlertMutes), same reason.
+const { breedingAlertMutes: _mutes, ...SCHEMA_V14 } = SCHEMA_V15
 void _mutes
 
 // Schema as of v13 (before treatments.batch_id). Dexie only creates an index on upgrade
@@ -67,6 +73,13 @@ function createDb(dbName: string): AppDb {
   // one, so mutes other phones made before this phone upgraded are not missed.
   instance
     .version(15)
+    .stores(SCHEMA_V15)
+    .upgrade((tx) => tx.table('syncMeta').delete('lastPullTimestamp'))
+  // v16: milkTakenOut table. The server already sent these rows to the older app, which
+  // dropped them and moved its pull time on: the next pull is a full one, so none is missed.
+  // The queue and every unsent milking stay as they are.
+  instance
+    .version(16)
     .stores(CURRENT_SCHEMA)
     .upgrade((tx) => tx.table('syncMeta').delete('lastPullTimestamp'))
   return instance

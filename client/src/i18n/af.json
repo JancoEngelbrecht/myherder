@@ -390,7 +390,8 @@
       "noMilkPrice": "Stel melkprys in Instellings om inkomste te sien",
       "milkNotSold": "Melk Nie Verkoop Nie",
       "notSoldWithdrawal": "Medisyne-onttrekking",
-      "notSoldCalf": "Kalfie"
+      "notSoldCalf": "Kalfie",
+      "notSoldTakenOut": "Uitgehaal"
     },
     "fertility": {
       "title": "Vrugbaarheid",
@@ -665,7 +666,8 @@
       "breedingEvents": "Teelgebeurtenisse",
       "breedTypes": "Rastipes",
       "issueTypes": "Probleemtipes",
-      "animals": "Diere"
+      "animals": "Diere",
+      "milkTakenOut": "Melk Uitgehaal"
     },
     "pendingSwitchWarning": "Jy het {count} ongestoorde verandering(e) wat nog nie gesinkroniseer het nie. As jy nou van plaas wissel, sal hierdie veranderinge verlore gaan.",
     "switchAnyway": "Wissel in elk geval",
@@ -807,7 +809,32 @@
     "summaryGiven": "Gegee {litres} L",
     "summaryWithdrawal": "Onttrekking {litres} L",
     "summaryCalf": "Kalfie {litres} L",
+    "summaryTakenOut": "Uitgehaal {litres} L",
     "summaryUsable": "Bruikbaar {litres} L"
+  },
+  "milkTakenOut": {
+    "title": "Melk uitgehaal",
+    "bar": "Melk uitgehaal: {litres} L ({count})",
+    "barNone": "Melk uitgehaal: geen",
+    "add": "Voeg uitgehaalde melk by",
+    "litres": "Liter",
+    "reason": "Rede",
+    "reasons": {
+      "calves": "Groter kalwers",
+      "household": "Huisgebruik",
+      "spoiled": "Gemors of bederf",
+      "other": "Ander"
+    },
+    "note": "Nota",
+    "noteOptional": "Nota (opsioneel)",
+    "noteRequired": "Sê waarvoor die melk gebruik is.",
+    "litresInvalid": "Tik liter meer as 0.",
+    "hint": "Net melk wat uit die bruikbare melk gehaal is. Moenie kalfiemelk of medisyne-onttrekkingsmelk weer byvoeg nie.",
+    "by": "deur {name}",
+    "deleteConfirm": "Verwyder {litres} L uitgehaal ({reason})?",
+    "moreThanUsable": "Meer melk uitgehaal as die bruikbare melk tot dusver. Dit word steeds gestoor: ander toestelle se melkings is dalk nog nie gesinkroniseer nie.",
+    "forSession": "Vir {date}, {session}",
+    "empty": "Niks uitgehaal in hierdie sessie nie."
   },
   "milkHistory": {
     "unknownAnimal": "Onbekende koei",
@@ -1208,7 +1235,8 @@
       "treatment": "Behandeling",
       "milk_record": "Melkrekord",
       "breeding_event": "Teelgeleentheid",
-      "medication": "Medikasie"
+      "medication": "Medikasie",
+      "milk_taken_out": "Melk Uitgehaal"
     },
     "showDetails": "Besonderhede",
     "hideDetails": "Versteek",
