@@ -12,6 +12,7 @@ const flushPromises = async () => {
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRoute: () => ({ query: {} }),
   RouterLink: { template: '<a><slot /></a>', props: ['to'] },
 }))
 

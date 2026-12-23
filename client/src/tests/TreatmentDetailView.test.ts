@@ -5,9 +5,10 @@ import TreatmentDetailView from '../views/TreatmentDetailView.vue'
 
 // Router mock
 let mockRouteParams = {}
+let mockRouteQuery: Record<string, string> = {}
 const mockRouter = { push: vi.fn(), back: vi.fn() }
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: mockRouteParams }),
+  useRoute: () => ({ params: mockRouteParams, query: mockRouteQuery }),
   useRouter: () => mockRouter,
 }))
 
@@ -161,6 +162,7 @@ describe('TreatmentDetailView', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     mockRouteParams = { id: 'tx-1' }
+    mockRouteQuery = {}
     setActivePinia(createPinia())
 
     const { useTreatmentsStore } = await import('../stores/treatments')
@@ -266,6 +268,73 @@ describe('TreatmentDetailView', () => {
       await flushPromises()
       expect(treatmentsStore.removeBatch).toHaveBeenCalledWith('batch-1')
       expect(mockRouter.back).toHaveBeenCalled()
+    })
+  })
+
+  // ── Phase 28: edit buttons + milk discarded notice ──
+  describe('edit', () => {
+    const links = (w: any, test: string) => w.findAll(`[data-test="${test}"]`)
+
+    it('an admin can edit; a batch row offers this animal and the whole group', async () => {
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_TREATMENT)
+      let wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(links(wrapper, 'edit-one')).toHaveLength(1)
+      expect(links(wrapper, 'edit-group')).toHaveLength(0)
+
+      treatmentsStore.fetchOne = vi
+        .fn()
+        .mockResolvedValue({ ...MOCK_TREATMENT, batch_id: 'b-1', batch_size: 3 })
+      wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(links(wrapper, 'edit-one')[0].text()).toContain('treatments.editThis')
+      expect(links(wrapper, 'edit-group')[0].attributes('to')).toBe('/treatments/tx-1/edit?group=1')
+    })
+
+    it('a worker edits only what they gave; the group only when every row is theirs', async () => {
+      authStore.user = { id: 'user-2', role: 'worker', permissions: ['can_log_treatments'] }
+      treatmentsStore.fetchOne = vi
+        .fn()
+        .mockResolvedValue({ ...MOCK_TREATMENT, administered_by: 'someone-else' })
+      let wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(links(wrapper, 'edit-one')).toHaveLength(0)
+
+      const mine = { ...MOCK_TREATMENT, administered_by: 'user-2', batch_id: 'b-1', batch_size: 2 }
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(mine)
+      vi.spyOn(treatmentsStore, 'rowsOfBatch').mockResolvedValue([
+        { id: 'tx-1', administered_by: 'user-2' },
+        { id: 'tx-2', administered_by: 'other' },
+      ])
+      wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(links(wrapper, 'edit-one')).toHaveLength(1)
+      expect(links(wrapper, 'edit-group')).toHaveLength(0)
+
+      vi.spyOn(treatmentsStore, 'rowsOfBatch').mockResolvedValue([
+        { id: 'tx-1', administered_by: 'user-2' },
+        { id: 'tx-2', administered_by: 'user-2' },
+      ])
+      wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(links(wrapper, 'edit-group')).toHaveLength(1)
+    })
+
+    it('after an edit that discarded milk it says how much, with a link to that milk', async () => {
+      mockRouteQuery = { discarded: '3' }
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_TREATMENT)
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      const notice = wrapper.find('[data-test="milk-discarded"]')
+      expect(notice.text()).toContain('treatments.milkDiscarded')
+      expect(notice.find('a').attributes('to')).toBe('/milk/history?animal_id=cow-1')
+    })
+
+    it('no notice without discarded milk', async () => {
+      treatmentsStore.fetchOne = vi.fn().mockResolvedValue(MOCK_TREATMENT)
+      const wrapper = mount(TreatmentDetailView, { global: { stubs } })
+      await flushPromises()
+      expect(wrapper.find('[data-test="milk-discarded"]').exists()).toBe(false)
     })
   })
 })

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 const jwt = require('jsonwebtoken')
 const { jwtSecret } = require('../../config/env')
 const { ADMIN_ID, WORKER_ID, DEFAULT_FARM_ID } = require('./setup')
@@ -57,12 +58,41 @@ function superAdminToken() {
   return `Bearer ${jwt.sign(payload, jwtSecret, { expiresIn: '1h' })}`
 }
 
-// Generate a Bearer token for a worker with specific permissions only
-function workerTokenWith(permissions = []) {
+/**
+ * The user id of the test worker that has exactly these permissions. The server
+ * reads permissions from the user row on every request (Phase 27), so each
+ * permission set gets its own worker row; use this id to make that worker the owner.
+ */
+function workerIdFor(permissions: string[] = []): string {
+  const hex = createHash('sha256')
+    .update([...permissions].sort().join(','))
+    .digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+// Bearer token for a worker with specific permissions only (its row is created on first use)
+async function workerTokenWith(permissions: string[] = []): Promise<string> {
+  const db = require('../../config/database')
+  const id = workerIdFor(permissions)
+  const username = `test_worker_${id.slice(0, 8)}`
+  await db('users')
+    .insert({
+      id,
+      farm_id: DEFAULT_FARM_ID,
+      username,
+      full_name: 'Test Worker',
+      role: 'worker',
+      permissions: JSON.stringify(permissions),
+      language: 'en',
+      is_active: true,
+      failed_attempts: 0,
+    })
+    .onConflict('id')
+    .ignore()
   const payload = {
-    id: WORKER_ID,
+    id,
     farm_id: DEFAULT_FARM_ID,
-    username: 'test_worker',
+    username,
     full_name: 'Test Worker',
     role: 'worker',
     permissions,
@@ -72,4 +102,11 @@ function workerTokenWith(permissions = []) {
   return `Bearer ${jwt.sign(payload, jwtSecret, { expiresIn: '1h' })}`
 }
 
-module.exports = { adminToken, workerToken, workerTokenWith, superAdminToken, SUPER_ADMIN_ID }
+module.exports = {
+  adminToken,
+  workerToken,
+  workerTokenWith,
+  workerIdFor,
+  superAdminToken,
+  SUPER_ADMIN_ID,
+}

@@ -45,7 +45,7 @@ describe('GET /api/breeding-alerts/settings', () => {
 
   it('a worker with can_log_breeding can read, one without cannot', async () => {
     expect((await get(workerToken())).status).toBe(200)
-    expect((await get(workerTokenWith(['can_record_milk']))).status).toBe(403)
+    expect((await get(await workerTokenWith(['can_record_milk']))).status).toBe(403)
   })
 })
 

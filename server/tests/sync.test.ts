@@ -444,7 +444,7 @@ describe('POST /api/sync/push — permission checks', () => {
     const id = randomUUID()
     const res = await request(app)
       .post('/api/sync/push')
-      .set('Authorization', workerTokenWith(['can_log_treatments']))
+      .set('Authorization', await workerTokenWith(['can_log_treatments']))
       .send({
         deviceId: randomUUID(),
         changes: [
@@ -995,7 +995,7 @@ describe('POST /api/sync/push — ownership enforcement', () => {
 
 describe('GET /api/sync/pull permission filtering', () => {
   it('returns only permitted entities for worker with can_record_milk only', async () => {
-    const token = workerTokenWith(['can_record_milk'])
+    const token = await workerTokenWith(['can_record_milk'])
     const res = await request(app).get('/api/sync/pull?full=1').set('Authorization', token)
 
     expect(res.status).toBe(200)
@@ -1027,7 +1027,7 @@ describe('GET /api/sync/pull permission filtering', () => {
   })
 
   it('returns only reference data for worker with no permissions', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/sync/pull?full=1').set('Authorization', token)
 
     expect(res.status).toBe(200)

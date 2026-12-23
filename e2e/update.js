@@ -142,10 +142,10 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     const oldKeepsBoth = (await known(a)).join() === both
     if (oldKeepsBoth) console.log('  the earlier version already keeps every medicine')
     else check('before: without its second medicine', true)
-    check(
-      'before: the earlier version never says the device is ready',
-      (await messages(a.page)).length === 0
-    )
+    // Live versions from 26.4 on say it themselves (once per worker per farm)
+    if ((await messages(a.page)).length) {
+      console.log('  the earlier version already says the device is ready')
+    } else check('before: the earlier version never says the device is ready', true)
 
     for (const [name, phone, list, cow] of [
       ['A', a, milkA, cowA],
@@ -161,7 +161,26 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
       await phone.page.goto(`${base}/milk`)
       await phone.page.locator('.milk-entry-card').first().waitFor({ timeout: 30_000 })
       for (const [tag, litres] of list) await saveMilk(cardOf(phone.page, tag), litres)
-      phone.unsent = list.length + (cow ? 1 : 0)
+      // Phase 25: B also dismisses an overdue alert on the earlier version (whichever way it does)
+      if (name === 'B') {
+        await phone.page.goto(`${base}/breed/notifications`)
+        await phone.page
+          .locator('.attention-row .btn-sm-dismiss')
+          .first()
+          .click({ timeout: 30_000 })
+        await phone.page.locator('.dialog-actions button').first().click()
+        await waitUntil(
+          async () =>
+            (await phoneRows(phone.page, 'syncQueue')).some(
+              (e) => e.entityType === 'breedingEvents'
+            ),
+          10_000
+        )
+        phone.dismissedId = (await phoneRows(phone.page, 'syncQueue')).find(
+          (e) => e.entityType === 'breedingEvents'
+        )?.id
+      }
+      phone.unsent = list.length + (cow ? 1 : 0) + (phone.dismissedId ? 1 : 0)
       const queue = await idb(phone.page, 'syncQueue')
       check(
         `${name}: ${phone.unsent} changes unsent on the phone`,
@@ -215,6 +234,18 @@ async function updateTest({ browser, base, db, seed, dist, waitForApp }) {
     b.link.restore()
     check('B: everything is sent when the signal returns', await drained(b.page, 240_000))
     await verify(db, 'B', milkB, cowB, when)
+    // Before Phase 25 the earlier version dismissed the whole event (dismissed_at);
+    // from Phase 25 (live since cd478d3d) it dismisses one alert (dismissed_alerts)
+    const [dismissed] = await db.rows(
+      'select dismissed_at, dismissed_alerts from breeding_events where id = ?',
+      [b.dismissedId ?? '']
+    )
+    const alerts = String(dismissed?.dismissed_alerts ?? '')
+    check(
+      'B: the alert dismissed on the earlier version is dismissed in MariaDB',
+      !!dismissed?.dismissed_at || (alerts !== '' && alerts !== '[]' && alerts !== 'null'),
+      b.dismissedId ?? 'no dismiss queued'
+    )
 
     for (const [name, phone] of [
       ['A', a],

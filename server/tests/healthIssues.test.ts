@@ -583,13 +583,13 @@ describe('GET /api/health-issues query validation', () => {
 
 describe('GET /api/health-issues permission enforcement', () => {
   it('returns 403 for worker without can_log_issues', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/health-issues').set('Authorization', token)
     expect(res.status).toBe(403)
   })
 
   it('returns 403 for GET /:id/comments without can_log_issues', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app)
       .get('/api/health-issues/fake-id/comments')
       .set('Authorization', token)

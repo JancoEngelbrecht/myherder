@@ -211,10 +211,13 @@ describe('useBreedingEventsStore', () => {
       { id: 'b', tag_number: 'B', status: 'active', sex: 'female' },
     ]
 
-    it('a heat due on the farm date is today; the day before is overdue', () => {
+    it('a heat due on the farm date is day 1; the day before is day 2 (phase 25)', () => {
       const result = deriveUpcoming(events, animals, NIGHT)
-      expect(result.heats.map((h) => h.id)).toEqual(['h16'])
-      expect(result.needsAttention.map((h) => h.id)).toEqual(['h15'])
+      expect(result.heats.map((h) => [h.id, h.heat_day])).toEqual([
+        ['h15', 2],
+        ['h16', 1],
+      ])
+      expect(result.needsAttention).toEqual([])
     })
 
     it('heifers ready: the window starts from the farm date', () => {
@@ -619,13 +622,11 @@ describe('useBreedingEventsStore', () => {
 
       const store = useBreedingEventsStore()
       store.events = [EVENT_FIXTURE]
-      const result = await store.dismissEvent('ev-1', 'Already handled')
+      const result = await store.dismissEvent('ev-1', 'heat', 'Already handled')
 
       expect(api.patch).toHaveBeenCalledWith(
         '/breeding-events/ev-1/dismiss',
-        {
-          reason: 'Already handled',
-        },
+        { reason: 'Already handled', alert_type: 'heat' },
         WRITE_CONFIG
       )
       expect(result.dismissed_at).toBeDefined()

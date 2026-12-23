@@ -1,6 +1,7 @@
 // ── Breed types: the only write path (REST + sync) ───────────────
 const Joi = require('joi')
 const { codedReferenceService } = require('./codedReference')
+const { recalcOpenCycles, timingsChanged } = require('./breedingEvents')
 import type { WriteContext } from './context'
 
 export const schema = Joi.object({
@@ -29,6 +30,17 @@ module.exports = codedReferenceService({
     if (value.species_id) return
     const farmSpecies = await ctx.trx('farm_species').where('farm_id', ctx.farmId).first()
     if (farmSpecies) value.species_id = farmSpecies.species_id
+  },
+  // Phase 25: changed heat cycle, preg check, gestation or dry-off days move the
+  // dates of this breed's open cycles (same transaction)
+  async afterUpdate(ctx: WriteContext, before: Record<string, any>, after: Record<string, any>) {
+    if (!timingsChanged(before, after)) return
+    const { changed, animals } = await recalcOpenCycles(ctx, {
+      breedTypeId: after.id,
+      oldTimings: before,
+      newTimings: after,
+    })
+    return { recalculated_events: changed, recalculated_animals: animals }
   },
   async inUseMessage(ctx: WriteContext, existing: Record<string, any>) {
     const usage = await ctx

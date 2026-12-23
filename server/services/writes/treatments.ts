@@ -2,11 +2,18 @@
 import { randomUUID } from 'crypto'
 const Joi = require('joi')
 const { DomainError, validate } = require('./context')
-const { assertAllowed } = require('./policy')
-const { findAnimal, findInFarm, findExistingForCreate } = require('./lookups')
+const { assertAllowed, assertOwnerOrAdmin, hasPermission } = require('./policy')
+const {
+  findAnimal,
+  findInFarm,
+  findExistingForCreate,
+  assertNotStale,
+  changedFields,
+} = require('./lookups')
 const { recordTombstone } = require('./tombstones')
 const { audit } = require('./audit')
 const { calcWithdrawalDates } = require('../withdrawalService')
+const { discardForWithdrawal } = require('./milkRecords')
 const { computeLifePhase, NON_MILKING_PHASES } = require('../../helpers/lifePhase')
 import type { WriteContext } from './context'
 
@@ -68,6 +75,28 @@ export const batchSchema = Joi.object({
   vet_name: Joi.string().max(100).allow('', null),
   notes: Joi.string().max(2000).allow('', null),
 })
+
+/** Fields an edit may change (Phase 28). The animal and the batch stay locked. */
+export const editSchema = Joi.object({
+  health_issue_id: Joi.string().uuid().allow(null),
+  medications: medicationsSchema.optional(),
+  cost: Joi.number().precision(2).min(0).allow(null),
+  treatment_date: Joi.string().isoDate(),
+  is_vet_visit: Joi.boolean().truthy(1).falsy(0),
+  vet_name: Joi.string().max(100).allow('', null),
+  notes: Joi.string().max(2000).allow('', null),
+})
+
+/** Whole-group edit: no issue link (each animal has its own), total cost re-split. */
+export const batchEditSchema = Joi.object({
+  medications: medicationsSchema.optional(),
+  total_cost: Joi.number().precision(2).min(0).allow(null),
+  treatment_date: Joi.string().isoDate(),
+  is_vet_visit: Joi.boolean().truthy(1).falsy(0),
+  vet_name: Joi.string().max(100).allow('', null),
+  notes: Joi.string().max(2000).allow('', null),
+})
+const EDIT_KEYS = new Set(Object.keys(editSchema.describe().keys))
 
 /** Breed types and species looked up once per id (a batch asks for the same few). */
 type LookupCache = { breeds: Map<string, any>; species: Map<string, string | null> }
@@ -180,6 +209,28 @@ function withdrawalEnds(
     milk: (maxMilk as Date | null)?.toISOString() ?? null,
     meat: (maxMeat as Date | null)?.toISOString() ?? null,
   }
+}
+
+/**
+ * The withdrawal ends of one treatment (edit + medicine-change recalc). A treatment
+ * given with a milk withdrawal keeps one, whatever the animal's life phase is now
+ * (a cow dried off since must not lose her milk safety window).
+ */
+async function treatmentEnds(
+  ctx: WriteContext,
+  options: {
+    treatmentDate: string
+    medIds: string[]
+    medMap: Map<string, any>
+    animal: Record<string, any>
+    oldMilk: string | null
+    cache?: LookupCache
+  }
+) {
+  const skipMilk =
+    !options.oldMilk && (await skipsMilkWithdrawal(ctx, options.animal, options.cache))
+  const meds = options.medIds.map((id) => ({ medication_id: id }))
+  return withdrawalEnds(options.treatmentDate, meds, options.medMap, skipMilk)
 }
 
 interface TreatmentFields {
@@ -374,9 +425,260 @@ export async function createBatch(ctx: WriteContext, input: Record<string, unkno
   return { created: true, batchId: value.batch_id, count: rows.length }
 }
 
-export async function update(): Promise<never> {
-  // Treatments are immutable (delete + re-record). No REST route edits them either.
-  throw new DomainError(400, 'Treatments cannot be edited')
+// ── Edit (Phase 28) ──
+
+type MedicineLine = { medication_id: string; dosage: string | null }
+
+export interface DiscardedMilk {
+  id: string
+  animal_id: string
+  recording_date: string
+  session: string
+  litres: number
+}
+
+const lockedError = () =>
+  new DomainError(400, 'The animal or group of a treatment cannot be changed', {
+    code: 'ANIMAL_LOCKED',
+    body: { code: 'ANIMAL_LOCKED' },
+  })
+
+/** Medicines + doses as given: the junction rows, else the row's own (old rows). */
+async function medicineLines(ctx: WriteContext, row: Record<string, any>): Promise<MedicineLine[]> {
+  const rows = await ctx
+    .trx('treatment_medications')
+    .where('treatment_id', row.id)
+    .select('medication_id', 'dosage')
+  const lines = rows.length ? rows : row.medication_id ? [row] : []
+  return lines.map((r: any) => ({ medication_id: r.medication_id, dosage: r.dosage || null }))
+}
+
+/** Same medicines with the same doses, whatever the order. */
+function sameMedicines(a: MedicineLine[], b: MedicineLine[]) {
+  const key = (list: MedicineLine[]) =>
+    JSON.stringify(
+      list
+        .map((m) => [m.medication_id, m.dosage || null])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0])))
+    )
+  return key(a) === key(b)
+}
+
+/**
+ * Edit one treatment (admin or whoever gave it). New medicines or a new date/time
+ * recompute the withdrawal ends; milk recorded in the new milk window is marked
+ * discarded (never un-discarded). Returns the row and the milk it discarded.
+ */
+export async function edit(
+  ctx: WriteContext,
+  id: string,
+  patch: Record<string, unknown>,
+  options: { baseUpdatedAt?: string | null } = {}
+): Promise<{ row: Record<string, any>; discardedMilk: DiscardedMilk[] }> {
+  assertAllowed(ctx, { permission: PERMISSION })
+  const existing = await findInFarm(ctx, table, id, 'Treatment not found')
+  assertNotStale(existing, options.baseUpdatedAt)
+  assertOwnerOrAdmin(ctx, existing, 'administered_by')
+
+  const incoming: Record<string, any> = { ...patch }
+  if (incoming.animal_id !== undefined && incoming.animal_id !== existing.animal_id) {
+    throw lockedError()
+  }
+  if (
+    incoming.batch_id !== undefined &&
+    (incoming.batch_id ?? null) !== (existing.batch_id ?? null)
+  ) {
+    throw lockedError()
+  }
+
+  // Only what really changed: a device may send its whole cached record
+  const currentMeds = await medicineLines(ctx, existing)
+  const { medications, treatment_date, ...rest } = incoming
+  const candidate: Record<string, any> = changedFields(existing, rest)
+  for (const key of Object.keys(candidate)) {
+    if (!EDIT_KEYS.has(key)) delete candidate[key]
+  }
+  if (medications !== undefined) {
+    const lines = Array.isArray(medications)
+      ? medications.map((m: any) => ({
+          medication_id: m?.medication_id,
+          dosage: m?.dosage || null,
+        }))
+      : null
+    if (!lines || !sameMedicines(lines, currentMeds)) candidate.medications = medications
+  }
+  if (treatment_date !== undefined) {
+    const valid = typeof treatment_date === 'string' && !Number.isNaN(Date.parse(treatment_date))
+    if (!valid || !sameMoment(toIso(existing.treatment_date), toIso(treatment_date))) {
+      candidate.treatment_date = treatment_date
+    }
+  }
+  const value = validate(editSchema, candidate, { partial: true }) as Record<string, any>
+  if (!Object.keys(value).length) return { row: existing, discardedMilk: [] }
+
+  if ('health_issue_id' in value && !hasPermission(ctx.user, 'can_log_issues')) {
+    throw new DomainError(403, 'Insufficient permissions')
+  }
+  if (value.health_issue_id) {
+    const issue = await findInFarm(
+      ctx,
+      'health_issues',
+      value.health_issue_id,
+      'Health issue not found'
+    )
+    if (issue.animal_id !== existing.animal_id) {
+      throw new DomainError(400, 'The health issue belongs to another animal')
+    }
+  }
+
+  const now = new Date().toISOString()
+  const updates: Record<string, any> = { updated_at: now }
+  for (const key of ['health_issue_id', 'cost', 'treatment_date', 'is_vet_visit'] as const) {
+    if (key in value) updates[key] = value[key] ?? null
+  }
+  for (const key of ['vet_name', 'notes'] as const) {
+    if (key in value) updates[key] = value[key] || null
+  }
+
+  const meds: MedicineLine[] = value.medications
+    ? value.medications.map((m: any) => ({
+        medication_id: m.medication_id,
+        dosage: m.dosage || null,
+      }))
+    : currentMeds
+  let recomputed = false
+  if (value.medications || value.treatment_date) {
+    const medIds: string[] = [...new Set(meds.map((m) => m.medication_id))]
+    const medRows = await ctx.trx('medications').where('farm_id', ctx.farmId).whereIn('id', medIds)
+    const medMap = new Map<string, any>(medRows.map((m: any) => [m.id, m]))
+    const already = new Set(currentMeds.map((m) => m.medication_id))
+    for (const medId of medIds) {
+      const med = medMap.get(medId)
+      // A medicine deactivated since stays allowed on this treatment; new ones must be active
+      if (!med || (!med.is_active && !already.has(medId))) {
+        throw new DomainError(404, `Medication not found or inactive: ${medId}`)
+      }
+    }
+    const animal = await ctx
+      .trx('animals')
+      .where({ id: existing.animal_id })
+      .where('farm_id', ctx.farmId)
+      .first()
+    const ends = await treatmentEnds(ctx, {
+      treatmentDate: (value.treatment_date ?? toIso(existing.treatment_date)) as string,
+      medIds: meds.map((m) => m.medication_id),
+      medMap,
+      animal: animal ?? { sex: 'male' },
+      oldMilk: toIso(existing.withdrawal_end_milk),
+    })
+    updates.withdrawal_end_milk = ends.milk
+    updates.withdrawal_end_meat = ends.meat
+    recomputed = true
+  }
+  if (value.medications) {
+    updates.medication_id = meds[0].medication_id
+    updates.dosage = meds[0].dosage
+  }
+
+  await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
+  if (value.medications) {
+    await ctx.trx('treatment_medications').where({ treatment_id: id }).delete()
+    for (const m of meds) {
+      await ctx.trx('treatment_medications').insert({
+        id: randomUUID(),
+        treatment_id: id,
+        medication_id: m.medication_id,
+        dosage: m.dosage,
+      })
+    }
+  }
+
+  const changedKeys = Object.keys(updates).filter((k) => k !== 'updated_at')
+  const before: Record<string, unknown> = Object.fromEntries(
+    changedKeys.map((k) => [
+      k,
+      existing[k] instanceof Date ? existing[k].toISOString() : existing[k],
+    ])
+  )
+  const after: Record<string, unknown> = Object.fromEntries(changedKeys.map((k) => [k, updates[k]]))
+  if (value.medications) {
+    before.medications = currentMeds
+    after.medications = meds
+  }
+  await audit(ctx, 'update', AUDIT_TYPE, id, { oldValues: before, newValues: after })
+
+  const discardedMilk: DiscardedMilk[] = []
+  // Only when the milk window moved: a dose-only change leaves the milk as it is
+  const milkMoved =
+    recomputed &&
+    (!sameMoment(toIso(existing.withdrawal_end_milk), updates.withdrawal_end_milk) ||
+      'treatment_date' in updates)
+  if (milkMoved && updates.withdrawal_end_milk) {
+    const rows = await discardForWithdrawal(ctx, {
+      animalId: existing.animal_id,
+      fromDate: (updates.treatment_date ?? toIso(existing.treatment_date)) as string,
+      milkEnd: updates.withdrawal_end_milk,
+      source: `treatment:${id}`,
+    })
+    for (const r of rows) {
+      discardedMilk.push({
+        id: r.id,
+        animal_id: existing.animal_id,
+        recording_date: String(r.recording_date).slice(0, 10),
+        session: r.session,
+        litres: Number(r.litres),
+      })
+    }
+  }
+  return { row: { ...existing, ...updates }, discardedMilk }
+}
+
+/** Write-service update (sync push): the edited row. REST uses edit() for the discarded milk too. */
+export async function update(
+  ctx: WriteContext,
+  id: string,
+  patch: Record<string, unknown>,
+  options: { baseUpdatedAt?: string | null } = {}
+) {
+  return (await edit(ctx, id, patch, options)).row
+}
+
+/**
+ * Edit a whole "treat a group" batch: the same change on every row, the total cost
+ * split again (remainder on the first row by created_at, id). All or nothing.
+ */
+export async function updateBatch(
+  ctx: WriteContext,
+  batchId: string,
+  patch: Record<string, unknown>
+): Promise<{ batchId: string; count: number; discardedMilk: DiscardedMilk[] }> {
+  assertAllowed(ctx, { permission: PERMISSION })
+  if (patch.animal_id !== undefined || patch.batch_id !== undefined) throw lockedError()
+  if (patch.health_issue_id !== undefined) {
+    throw new DomainError(400, 'A group edit cannot link a health issue')
+  }
+  if (patch.cost !== undefined) throw new DomainError(400, 'A group edit takes total_cost')
+  const value = validate(batchEditSchema, patch, { partial: true }) as Record<string, any>
+
+  const rows = await ctx
+    .trx(table)
+    .where({ batch_id: batchId, farm_id: ctx.farmId })
+    .orderBy('created_at')
+    .orderBy('id')
+  if (!rows.length) throw new DomainError(404, 'Treatment batch not found')
+  for (const row of rows) assertOwnerOrAdmin(ctx, row, 'administered_by')
+
+  const { total_cost, ...shared } = value
+  const costs = 'total_cost' in value ? splitCost(total_cost, rows.length) : null
+  const discardedMilk: DiscardedMilk[] = []
+  for (const [i, row] of rows.entries()) {
+    const result = await edit(ctx, row.id, costs ? { ...shared, cost: costs[i] } : shared)
+    discardedMilk.push(...result.discardedMilk)
+  }
+  await audit(ctx, 'update', 'treatment_batch', batchId, {
+    newValues: { ...value, batch_id: batchId, count: rows.length },
+  })
+  return { batchId, count: rows.length, discardedMilk }
 }
 
 export async function remove(ctx: WriteContext, id: string) {
@@ -419,6 +721,182 @@ export async function removeBatch(ctx: WriteContext, batchId: string) {
   return { count: ids.length }
 }
 
+// ── Withdrawal follow-through (Phase 27; Phase 28's edit reuses medicinesOf) ──
+
+const toIso = (v: unknown): string | null =>
+  v == null || v === ''
+    ? null
+    : v instanceof Date
+      ? v.toISOString()
+      : new Date(String(v)).toISOString()
+
+/** Same moment to the second: MySQL DATETIME drops milliseconds. */
+const sameMoment = (a: string | null, b: string | null) =>
+  a === b || (!!a && !!b && Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000))
+
+/** Medicine ids per treatment: the junction rows, else the row's own medication_id (old rows). */
+export async function medicinesOf(
+  ctx: WriteContext,
+  treatments: Array<{ id: string; medication_id?: string | null }>
+): Promise<Map<string, string[]>> {
+  const byTreatment = new Map<string, string[]>()
+  const ids = treatments.map((t) => t.id)
+  for (let i = 0; i < ids.length; i += 200) {
+    const rows = await ctx
+      .trx('treatment_medications')
+      .whereIn('treatment_id', ids.slice(i, i + 200))
+      .select('treatment_id', 'medication_id')
+    for (const row of rows) {
+      const list = byTreatment.get(row.treatment_id) ?? []
+      list.push(row.medication_id)
+      byTreatment.set(row.treatment_id, list)
+    }
+  }
+  for (const t of treatments) {
+    if (!byTreatment.has(t.id) && t.medication_id) byTreatment.set(t.id, [t.medication_id])
+  }
+  return byTreatment
+}
+
+export interface WithdrawalRecalc {
+  treatments: number
+  animals: Array<{
+    id: string
+    tag_number: string
+    treatment_id: string
+    old_end_milk: string | null
+    new_end_milk: string | null
+    old_end_meat: string | null
+    new_end_meat: string | null
+  }>
+  discarded_milk: Array<{
+    id: string
+    animal_id: string
+    tag_number: string
+    recording_date: string
+    session: string
+    litres: number
+  }>
+}
+
+/**
+ * A medicine's withdrawal time changed: running withdrawals that use it get new end
+ * dates (both directions), worked out from all of the treatment's medicines at their
+ * current values. Finished withdrawals stay as given. Milk recorded in the days a
+ * longer withdrawal adds is marked discarded. Same transaction as the medicine edit.
+ */
+export async function recalcWithdrawals(
+  ctx: WriteContext,
+  medicationId: string
+): Promise<WithdrawalRecalc> {
+  const result: WithdrawalRecalc = { treatments: 0, animals: [], discarded_milk: [] }
+  const med = await ctx
+    .trx('medications')
+    .where({ id: medicationId })
+    .where('farm_id', ctx.farmId)
+    .first()
+  if (!med) return result
+
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const hours = (h: number, d: number) => (Number(h) || 0) + (Number(d) || 0) * 24
+  const maxHours = Math.max(
+    hours(med.withdrawal_milk_hours, med.withdrawal_milk_days),
+    hours(med.withdrawal_meat_hours, med.withdrawal_meat_days)
+  )
+  // Older treatments can't reach the future under the new time
+  const since = new Date(now.getTime() - maxHours * 3600_000).toISOString()
+
+  const candidates = await ctx
+    .trx('treatments as t')
+    .join('animals as a', 'a.id', 't.animal_id')
+    .where('t.farm_id', ctx.farmId)
+    .whereNull('a.deleted_at')
+    .where(function (this: any) {
+      this.where('t.medication_id', medicationId).orWhereExists(function (this: any) {
+        this.select(1)
+          .from('treatment_medications as tm')
+          .whereRaw('tm.treatment_id = t.id')
+          .where('tm.medication_id', medicationId)
+      })
+    })
+    .where(function (this: any) {
+      this.where('t.withdrawal_end_milk', '>', nowIso)
+        .orWhere('t.withdrawal_end_meat', '>', nowIso)
+        .orWhere('t.treatment_date', '>', since)
+    })
+    .select('t.*')
+    .orderBy('t.treatment_date')
+    .orderBy('t.id')
+  if (!candidates.length) return result
+
+  const medsByTreatment = await medicinesOf(ctx, candidates)
+  const allMedIds = [...new Set([...medsByTreatment.values()].flat())]
+  // By id, inactive ones included: a deactivated medicine still on a treatment counts
+  const medRows = await ctx.trx('medications').where('farm_id', ctx.farmId).whereIn('id', allMedIds)
+  const medMap = new Map<string, any>(medRows.map((m: any) => [m.id, m]))
+  const animalIds = [...new Set(candidates.map((t: any) => t.animal_id))]
+  const animalRows = await ctx.trx('animals').where('farm_id', ctx.farmId).whereIn('id', animalIds)
+  const animals = new Map<string, any>(animalRows.map((a: any) => [a.id, a]))
+  const cache = newCache()
+  const isFuture = (end: string | null) => !!end && end > nowIso
+
+  for (const t of candidates) {
+    const animal = animals.get(t.animal_id)
+    const medIds = (medsByTreatment.get(t.id) ?? []).filter((id) => medMap.has(id))
+    if (!animal || !medIds.length) continue
+    const treatmentDate = toIso(t.treatment_date) as string
+    const oldMilk = toIso(t.withdrawal_end_milk)
+    const oldMeat = toIso(t.withdrawal_end_meat)
+    const ends = await treatmentEnds(ctx, { treatmentDate, medIds, medMap, animal, oldMilk, cache })
+    // A finished withdrawal stays as it was given (per milk / meat)
+    const newMilk = isFuture(oldMilk) || isFuture(ends.milk) ? ends.milk : oldMilk
+    const newMeat = isFuture(oldMeat) || isFuture(ends.meat) ? ends.meat : oldMeat
+    if (sameMoment(oldMilk, newMilk) && sameMoment(oldMeat, newMeat)) continue
+
+    const updates = {
+      withdrawal_end_milk: newMilk,
+      withdrawal_end_meat: newMeat,
+      updated_at: nowIso,
+    }
+    await ctx.trx(table).where({ id: t.id }).where('farm_id', ctx.farmId).update(updates)
+    await audit(ctx, 'update', AUDIT_TYPE, t.id, {
+      oldValues: { withdrawal_end_milk: oldMilk, withdrawal_end_meat: oldMeat },
+      newValues: { ...updates, _medication_change: medicationId },
+    })
+    result.treatments++
+    result.animals.push({
+      id: animal.id,
+      tag_number: animal.tag_number,
+      treatment_id: t.id,
+      old_end_milk: oldMilk,
+      new_end_milk: newMilk,
+      old_end_meat: oldMeat,
+      new_end_meat: newMeat,
+    })
+
+    if (newMilk && (!oldMilk || Date.parse(newMilk) > Date.parse(oldMilk))) {
+      const discarded = await discardForWithdrawal(ctx, {
+        animalId: animal.id,
+        fromDate: oldMilk ?? treatmentDate,
+        milkEnd: newMilk,
+        source: medicationId,
+      })
+      for (const row of discarded) {
+        result.discarded_milk.push({
+          id: row.id,
+          animal_id: animal.id,
+          tag_number: animal.tag_number,
+          recording_date: String(row.recording_date).slice(0, 10),
+          session: row.session,
+          litres: Number(row.litres),
+        })
+      }
+    }
+  }
+  return result
+}
+
 module.exports = {
   entityType,
   table,
@@ -430,7 +908,13 @@ module.exports = {
   create,
   createBatch,
   splitCost,
+  editSchema,
+  batchEditSchema,
+  edit,
   update,
+  updateBatch,
   remove,
   removeBatch,
+  medicinesOf,
+  recalcWithdrawals,
 }

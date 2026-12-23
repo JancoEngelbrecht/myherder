@@ -516,7 +516,14 @@
     "deactivate": "Deaktiveer",
     "deactivateConfirm": "Deaktiveer {name}? Dit sal nie meer in die behandelingsvorm verskyn nie.",
     "deleteConfirm": "Verwyder {name} permanent? Dit kan nie ongedaan gemaak word nie. Verwydering word geblokkeer as die medikasie behandelingsrekords het.",
-    "empty": "Geen medikasie nog bygevoeg nie"
+    "empty": "Geen medikasie nog bygevoeg nie",
+    "withdrawalHint": "As jy 'n onttrekkingstyd verander, verander dit ook vir diere wat nou op hierdie medisyne is. Melk van die ekstra dae word as weggegooi gemerk.",
+    "recalcTitle": "Onttrekking opgedateer vir {count} dier | Onttrekking opgedateer vir {count} diere",
+    "recalcEnd": "Melk tot {date}",
+    "recalcEndNone": "Geen melkonttrekking",
+    "recalcMilk": "Melk as weggegooi gemerk ({n})",
+    "recalcQueued": "Diere op hierdie medisyne word opgedateer wanneer dit sinkroniseer.",
+    "recalcClose": "OK"
   },
   "treatments": {
     "modeLabel": "Hoeveel diere",
@@ -549,7 +556,15 @@
     "noWithdrawal": "Geen onttrekkingstydperk vir gekose medikasies",
     "milkClear": "Melk vry",
     "meatClear": "Vleis vry",
-    "addNewMedication": "Nuwe medikasie…"
+    "addNewMedication": "Nuwe medikasie…",
+    "edit": "Wysig",
+    "editThis": "Wysig hierdie dier",
+    "editGroup": "Wysig hele groep",
+    "editTitle": "Wysig behandeling",
+    "editGroupTitle": "Wysig groepbehandeling",
+    "groupAnimals": "{n} dier | {n} diere",
+    "milkDiscarded": "1 melkrekord in die langer onttrekking is nou as weggegooi gemerk. | {n} melkrekords in die langer onttrekking is nou as weggegooi gemerk.",
+    "milkDiscardedLink": "Sien melk"
   },
   "withdrawal": {
     "title": "Onttrekkingswaarskuwings",
@@ -721,7 +736,14 @@
       "front_right": "Voor Regs",
       "rear_left": "Agter Links",
       "rear_right": "Agter Regs"
-    }
+    },
+    "edit": "Wysig",
+    "editTitle": "Wysig gesondheidsprobleem",
+    "linkedTreatments": "Behandelings",
+    "noLinkedTreatments": "Nog geen behandelings vir hierdie probleem nie.",
+    "deleteWithTreatments": "Skrap hierdie probleem en sy behandeling? Dit kan nie ontdoen word nie. | Skrap hierdie probleem en sy {n} behandelings? Dit kan nie ontdoen word nie.",
+    "withdrawalDone": "Klaar",
+    "withdrawalUntil": "Melkonttrekking tot {date}"
   },
   "issueTypes": {
     "title": "Gesondheidsprobleem Tipes",
@@ -821,7 +843,13 @@
     "needsAttention": "Benodig Aandag",
     "dismiss": "Verwerp",
     "dismissReason": "Rede (opsioneel)",
-    "dismissConfirm": "Verwerp hierdie waarskuwing? Dit sal nie weer verskyn nie.",
+    "dismissAlertConfirm": "Versteek die {alert}-waarskuwing vir {tag}? Haar ander waarskuwings bly.",
+    "alertName": {
+      "heat": "hits",
+      "preg_check": "dragtigheidstoets",
+      "calving": "kalf",
+      "dry_off": "droogmaak"
+    },
     "dismissAll": "Verwerp Almal",
     "dismissAllConfirm": "Verwerp al {count} agterstallige waarskuwings? Hulle sal nie weer verskyn nie.",
     "dismissed": "Verwerp",
@@ -852,7 +880,10 @@
       "overdueCalving": "Agterstallige Kalf",
       "overdueDryOff": "Agterstallige Droogmaak",
       "heiferReady": "Gereed vir teling",
-      "heiferReadyIn": "Teelouderdom oor {days}d"
+      "heiferReadyIn": "Teelouderdom oor {days}d",
+      "heatToday": "Hits vandag",
+      "heatDay2": "Hits: dag 2",
+      "calvingDaysLate": "Kalf {days} dae laat"
     },
     "dates": {
       "nextHeat": "Volgende Hits",
@@ -1040,7 +1071,8 @@
     "notFound": "Rekord nie gevind nie",
     "server": "Bedienerfout — probeer asseblief weer",
     "generic": "Iets het verkeerd geloop",
-    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie toestel gehou word. Koppel aan die internet om dit te sien of op te teken."
+    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie toestel gehou word. Koppel aan die internet om dit te sien of op te teken.",
+    "animalLocked": "Die dier kan nie verander word nie. Skrap die rekord en teken dit weer aan."
   },
   "featureFlags": {
     "sectionTitle": "Modules",
@@ -1087,7 +1119,10 @@
     "sortOrder": "Sorteer Volgorde",
     "deleteConfirm": "Verwyder hierdie rastipe? Dit kan nie ongedaan gemaak word nie.",
     "deleteBlocked": "Kan nie verwyder nie: hierdie ras is aan {count} koei(e) toegewys.",
-    "timingDefaults": "Tydsberekening & Fase Verstek"
+    "timingDefaults": "Tydsberekening & Fase Verstek",
+    "timingsHint": "As jy hierdie dae verander, skuif die datums van koeie in ’n oop siklus ook (gedek, nog nie gekalf nie). Klaar siklusse bly soos hulle is.",
+    "recalculated": "Datums opgedateer vir {n} koeie.",
+    "recalcQueued": "Die koeie se datums word opgedateer wanneer dit sinkroniseer."
   },
   "users": {
     "title": "Gebruikerbestuur",

@@ -10,12 +10,12 @@ Two locales: `en.json` and `af.json` in `client/src/i18n/`. Locale persisted to 
 
 All frontend components live under `client/src/components/` in atomic tiers:
 
-| Tier          | Path                    | Contents                                                                                                                                                                               |
-| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                                                                             |
-| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ChipMultiSelect** (one row of toggle chips), **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog |
-| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard, **AnimalGroupPicker** (group chips + tick list, `v-model` = animal ids; logic in `composables/useAnimalGroupFilter.ts`)                              |
-| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                                                                      |
+| Tier          | Path                    | Contents                                                                                                                                                                                                                                                                                  |
+| ------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **atoms**     | `components/atoms/`     | SyncIndicator — purely visual, no children                                                                                                                                                                                                                                                |
+| **molecules** | `components/molecules/` | TeatSelector, AnimalSearchDropdown, **ChipMultiSelect** (one row of toggle chips), **ConfirmDialog**, **DateInput**, **DateTimeInput**, MedicationFormFields, MedicationQuickAddDialog, **TreatmentFormFields** (medicines, date, withdrawal preview, cost, vet, notes: log, group, edit) |
+| **organisms** | `components/organisms/` | AppHeader, BottomNav, AnimalCard, **AnimalGroupPicker** (group chips + tick list, `v-model` = animal ids; logic in `composables/useAnimalGroupFilter.ts`)                                                                                                                                 |
+| **views**     | `src/views/`            | Full pages — never import from `components/` root                                                                                                                                                                                                                                         |
 
 **Rules:**
 

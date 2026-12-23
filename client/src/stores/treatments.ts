@@ -3,7 +3,12 @@ import { defineStore } from 'pinia'
 import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
-import { queueDeletes, writeThrough, writeThroughCreateBatch } from '../services/offlineWrite'
+import {
+  queueDeletes,
+  writeThrough,
+  writeThroughBatch,
+  writeThroughCreateBatch,
+} from '../services/offlineWrite'
 import {
   WRITE_TIMEOUT_MS,
   connection,
@@ -199,36 +204,174 @@ export const useTreatmentsStore = defineStore('treatments', () => {
   }
 
   /**
+   * Withdrawal ends worked out on the device, with the server's rules (treatmentEnds()
+   * in server/services/writes/treatments.ts): no milk withdrawal for males or
+   * non-milking phases, except that a treatment already given with one keeps one.
+   */
+  async function localWithdrawalEnds(
+    animalId: string,
+    treatmentDate: string,
+    medIds: string[],
+    oldMilk: string | null = null
+  ) {
+    const meds = (await db.medications.bulkGet(medIds)).filter(Boolean)
+    const animal = await db.animals.get(animalId)
+    const breedType = animal?.breed_type_id ? await db.breedTypes.get(animal.breed_type_id) : null
+    const skipMilk =
+      !oldMilk &&
+      (!animal ||
+        animal.sex === 'male' ||
+        NON_MILKING_PHASES.has(
+          computeLifePhase(animal, breedType, useSpeciesStore().lifePhasesFor(animal))
+        ))
+    const { milk, meat } = maxWithdrawalDates(treatmentDate, meds, { skipMilk })
+    return {
+      meds,
+      animal,
+      milk: milk?.toISOString() ?? null,
+      meat: meat?.toISOString() ?? null,
+    }
+  }
+
+  /** Medicine ids of a payload or row: medications[], else the single medication_id (older rows). */
+  function medIdsOf(row: any): string[] {
+    return row.medications?.length
+      ? row.medications.map((m: any) => m.medication_id)
+      : [row.medication_id].filter(Boolean)
+  }
+
+  /**
    * Local stand-in for a treatment saved offline: same withdrawal rules as the
    * server so offline screens (withdrawal list, milk discard) are right before sync.
    */
   async function buildLocalTreatment(payload: any) {
     const now = new Date().toISOString()
-    // Multi-med payloads send medications[]; older single-med ones medication_id
-    const medIds: string[] = payload.medications?.length
-      ? payload.medications.map((m: any) => m.medication_id)
-      : [payload.medication_id].filter(Boolean)
-    const meds = (await db.medications.bulkGet(medIds)).filter(Boolean)
-    const animal = await db.animals.get(payload.animal_id)
-    const breedType = animal?.breed_type_id ? await db.breedTypes.get(animal.breed_type_id) : null
-    const skipMilk =
-      !animal ||
-      animal.sex === 'male' ||
-      NON_MILKING_PHASES.has(
-        computeLifePhase(animal, breedType, useSpeciesStore().lifePhasesFor(animal))
-      )
-    const { milk, meat } = maxWithdrawalDates(payload.treatment_date, meds, { skipMilk })
+    const medIds = medIdsOf(payload)
+    const { meds, animal, milk, meat } = await localWithdrawalEnds(
+      payload.animal_id,
+      payload.treatment_date,
+      medIds
+    )
     return {
       ...payload,
       medication_id: medIds[0],
       medication_name: meds.map((m: any) => m.name).join(', '),
       tag_number: animal?.tag_number,
       animal_name: animal?.name,
-      withdrawal_end_milk: milk?.toISOString() ?? null,
-      withdrawal_end_meat: meat?.toISOString() ?? null,
+      withdrawal_end_milk: milk,
+      withdrawal_end_meat: meat,
       created_at: now,
       updated_at: now,
     }
+  }
+
+  /** The device's copy after an edit saved without signal: new ends when medicines or date changed. */
+  async function applyLocalEdit(existing: any, patch: any) {
+    const merged = { ...existing, ...patch }
+    if (!patch.medications && !patch.treatment_date) return merged
+    const medIds = medIdsOf(merged)
+    const { meds, milk, meat } = await localWithdrawalEnds(
+      existing.animal_id,
+      merged.treatment_date,
+      medIds,
+      existing.withdrawal_end_milk ?? null
+    )
+    if (patch.medications) {
+      merged.medication_id = medIds[0]
+      merged.dosage = patch.medications[0]?.dosage ?? null
+      merged.medication_name = meds.map((m: any) => m.name).join(', ')
+    }
+    merged.withdrawal_end_milk = milk
+    merged.withdrawal_end_meat = meat
+    return merged
+  }
+
+  /** Store the edited rows and put them on screen with names filled in. */
+  async function showEdited(rows: any[]) {
+    if (!rows.length) return
+    await db.treatments.bulkPut(rows)
+    for (const row of await fillTreatments(rows)) upsert(row)
+  }
+
+  /**
+   * Edit one treatment (Phase 28): only the changed fields are sent. Online the answer
+   * says which milk the longer withdrawal marked discarded; offline the edit is queued
+   * and the device's withdrawal ends follow at once (the server discards on sync).
+   */
+  async function update(id: string, patch: Record<string, unknown>) {
+    changes.touch(id)
+    const existing = await db.treatments.get(id)
+    const data = JSON.parse(JSON.stringify(patch))
+    const { result, queued } = await writeThrough({
+      entityType: 'treatments',
+      action: 'update',
+      id,
+      data,
+      baseUpdatedAt: existing?.updated_at ?? null,
+      request: async (config) => (await api.patch(`/treatments/${id}`, data, config)).data,
+    })
+    // Again after the save: a read that started while it was out may miss it too
+    changes.touch(id)
+    let row: any = null
+    let discardedMilk: any[] = []
+    if (!queued) {
+      const { discarded_milk, ...rest } = result
+      row = rest
+      discardedMilk = discarded_milk ?? []
+    } else {
+      const base = existing ?? getById(id)
+      if (base) row = await applyLocalEdit(JSON.parse(JSON.stringify(base)), data)
+    }
+    if (row) await showEdited([row])
+    return { treatment: row, discardedMilk, queued }
+  }
+
+  /** The rows of a batch the device knows, in the server's order (created_at, id). */
+  async function rowsOfBatch(batchId: string): Promise<any[]> {
+    const stored: any[] = await db.treatments.where('batch_id').equals(batchId).toArray()
+    const byId = new Map(stored.map((r) => [r.id, r]))
+    for (const t of treatments.value) {
+      if (t.batch_id === batchId && !byId.has(t.id)) byId.set(t.id, JSON.parse(JSON.stringify(t)))
+    }
+    return [...byId.values()].sort(
+      (a, b) =>
+        String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) ||
+        String(a.id).localeCompare(String(b.id))
+    )
+  }
+
+  /**
+   * Edit a whole group (Phase 28): one request online. Offline (or when a row has
+   * unsent changes) every row is queued as its own update with its share of the cost;
+   * rows are sorted like the server's (created_at, id) so the extra cent lands on the
+   * same row.
+   */
+  async function updateBatch(batchId: string, patch: Record<string, any>) {
+    const rows = await rowsOfBatch(batchId)
+    // None of the group on this device: nothing to queue, nothing to split
+    if (!rows.length) throw new Error('Treatment group not on this device')
+    const { total_cost, ...shared } = JSON.parse(JSON.stringify(patch))
+    const costs = 'total_cost' in patch ? splitCost(total_cost, rows.length) : null
+    const perRow = rows.map((r, i) => ({
+      id: r.id,
+      data: costs ? { ...shared, cost: costs[i] } : shared,
+      baseUpdatedAt: r.updated_at ?? null,
+    }))
+    for (const r of rows) changes.touch(r.id)
+    const { result, queued } = await writeThroughBatch<any>({
+      entityType: 'treatments',
+      changes: perRow,
+      request: async (config) =>
+        (await api.patch(`/treatments/batch/${batchId}`, patch, config)).data,
+    })
+    for (const r of rows) changes.touch(r.id)
+    if (!queued) {
+      await showEdited(result.treatments ?? [])
+      return { count: result.count, discardedMilk: result.discarded_milk ?? [], queued }
+    }
+    const edited = await Promise.all(perRow.map((c, i) => applyLocalEdit(rows[i], c.data)))
+    await showEdited(edited)
+    return { count: rows.length, discardedMilk: [], queued }
   }
 
   async function create(data: any) {
@@ -475,6 +618,29 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     }
   }
 
+  /**
+   * The issue was deleted (Phase 28): the server deletes its treatments too, so the phone
+   * drops them. Ones still in the queue are taken out of it (a queued create + delete
+   * drops both), else their create would fail on the server: "Health issue not found".
+   */
+  async function dropForIssue(issueId: string, animalId?: string) {
+    const stored: any[] = animalId
+      ? await db.treatments.where('animal_id').equals(animalId).toArray()
+      : await db.treatments.toArray()
+    const ids = new Set(stored.filter((t) => t.health_issue_id === issueId).map((t) => t.id))
+    for (const t of treatments.value) if (t.health_issue_id === issueId) ids.add(t.id)
+    if (!ids.size) return
+    for (const id of ids) changes.remove(id)
+    treatments.value = treatments.value.filter((t) => !ids.has(t.id))
+    const queued = (await queuedChanges('treatments')).ids
+    await queueDeletes(
+      'treatments',
+      [...ids].filter((id) => queued.has(id)),
+      { serverHandled: true }
+    )
+    await db.treatments.bulkDelete([...ids])
+  }
+
   function getCowTreatments(cowId: string): any[] {
     return treatments.value.filter((t) => t.animal_id === cowId)
   }
@@ -497,6 +663,10 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     fetchWithdrawal,
     fetchOne,
     remove,
+    dropForIssue,
+    update,
+    updateBatch,
+    rowsOfBatch,
     create,
     createBatch,
     removeBatch,

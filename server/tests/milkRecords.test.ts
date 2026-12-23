@@ -3,7 +3,7 @@ const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
 const { ADMIN_ID, WORKER_ID, DEFAULT_FARM_ID, seedUsers } = require('./helpers/setup')
-const { adminToken, workerTokenWith } = require('./helpers/tokens')
+const { adminToken, workerTokenWith, workerIdFor } = require('./helpers/tokens')
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -370,19 +370,19 @@ describe('GET /api/milk-records/recorders', () => {
 
 describe('GET /api/milk-records permission enforcement', () => {
   it('returns 403 for worker without can_record_milk', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/milk-records').set('Authorization', token)
     expect(res.status).toBe(403)
   })
 
   it('returns 403 for GET /recorders without can_record_milk', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/milk-records/recorders').set('Authorization', token)
     expect(res.status).toBe(403)
   })
 
   it('returns 403 for GET /summary without can_record_milk', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app)
       .get('/api/milk-records/summary?date=2025-01-01')
       .set('Authorization', token)
@@ -514,8 +514,12 @@ describe('DELETE /api/milk-records/:id — owner or admin', () => {
 
   it('lets a worker delete their own record and records a tombstone', async () => {
     const animalId = await createAnimal()
-    const id = await createRecord(animalId, { recorded_by: WORKER_ID, litres: 0 })
-    const res = await del(id, workerTokenWith(['can_record_milk']))
+    const token = await workerTokenWith(['can_record_milk'])
+    const id = await createRecord(animalId, {
+      recorded_by: workerIdFor(['can_record_milk']),
+      litres: 0,
+    })
+    const res = await del(id, token)
     expect(res.status).toBe(200)
     expect(await db('milk_records').where({ id }).first()).toBeUndefined()
     const tomb = await db('sync_tombstones')
@@ -527,15 +531,16 @@ describe('DELETE /api/milk-records/:id — owner or admin', () => {
   it("refuses a worker deleting someone else's record", async () => {
     const animalId = await createAnimal()
     const id = await createRecord(animalId, { recorded_by: ADMIN_ID })
-    const res = await del(id, workerTokenWith(['can_record_milk']))
+    const res = await del(id, await workerTokenWith(['can_record_milk']))
     expect(res.status).toBe(403)
     expect(await db('milk_records').where({ id }).first()).toBeTruthy()
   })
 
   it('refuses a worker without can_record_milk, even on their own record', async () => {
     const animalId = await createAnimal()
-    const id = await createRecord(animalId, { recorded_by: WORKER_ID })
-    const res = await del(id, workerTokenWith([]))
+    const token = await workerTokenWith([])
+    const id = await createRecord(animalId, { recorded_by: workerIdFor([]) })
+    const res = await del(id, token)
     expect(res.status).toBe(403)
     expect(await db('milk_records').where({ id }).first()).toBeTruthy()
   })
@@ -555,10 +560,10 @@ describe('DELETE /api/milk-records/:id — owner or admin', () => {
 })
 
 describe("PUT /api/milk-records/:id — someone else's record", () => {
-  const put = (id, body) =>
+  const put = async (id, body) =>
     request(app)
       .put(`/api/milk-records/${id}`)
-      .set('Authorization', workerTokenWith(['can_record_milk']))
+      .set('Authorization', await workerTokenWith(['can_record_milk']))
       .send(body)
 
   it('lets any milk recorder set only the sample number', async () => {
@@ -592,7 +597,7 @@ describe("PUT /api/milk-records/:id — someone else's record", () => {
     const id = await createRecord(animalId, { recorded_by: ADMIN_ID })
     const res = await request(app)
       .put(`/api/milk-records/${id}`)
-      .set('Authorization', workerTokenWith([]))
+      .set('Authorization', await workerTokenWith([]))
       .send({ sample_number: 'Z1' })
     expect(res.status).toBe(403)
   })

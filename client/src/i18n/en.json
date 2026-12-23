@@ -516,7 +516,14 @@
     "deactivate": "Deactivate",
     "deactivateConfirm": "Deactivate {name}? It will no longer appear in the treatment form.",
     "deleteConfirm": "Permanently delete {name}? This cannot be undone. Deletion is blocked if the medication has treatment records.",
-    "empty": "No medications added yet"
+    "empty": "No medications added yet",
+    "withdrawalHint": "Changing a withdrawal time also changes it for animals that are on this medicine now. Milk from the extra days is marked as discarded.",
+    "recalcTitle": "Withdrawal updated for {count} animal | Withdrawal updated for {count} animals",
+    "recalcEnd": "Milk until {date}",
+    "recalcEndNone": "No milk withdrawal",
+    "recalcMilk": "Milk marked as discarded ({n})",
+    "recalcQueued": "Animals on this medicine will update when this syncs.",
+    "recalcClose": "OK"
   },
   "treatments": {
     "modeLabel": "How many animals",
@@ -549,7 +556,15 @@
     "noWithdrawal": "No withdrawal period for selected medications",
     "milkClear": "Milk clear",
     "meatClear": "Meat clear",
-    "addNewMedication": "New medication…"
+    "addNewMedication": "New medication…",
+    "edit": "Edit",
+    "editThis": "Edit this animal",
+    "editGroup": "Edit whole group",
+    "editTitle": "Edit treatment",
+    "editGroupTitle": "Edit group treatment",
+    "groupAnimals": "{n} animal | {n} animals",
+    "milkDiscarded": "1 milk record in the longer withdrawal is now marked discarded. | {n} milk records in the longer withdrawal are now marked discarded.",
+    "milkDiscardedLink": "View milk"
   },
   "withdrawal": {
     "title": "Withdrawal Alerts",
@@ -721,7 +736,14 @@
       "front_right": "Front Right",
       "rear_left": "Rear Left",
       "rear_right": "Rear Right"
-    }
+    },
+    "edit": "Edit",
+    "editTitle": "Edit health issue",
+    "linkedTreatments": "Treatments",
+    "noLinkedTreatments": "No treatments for this issue yet.",
+    "deleteWithTreatments": "Delete this issue and its treatment? This cannot be undone. | Delete this issue and its {n} treatments? This cannot be undone.",
+    "withdrawalDone": "Done",
+    "withdrawalUntil": "Milk withdrawal until {date}"
   },
   "issueTypes": {
     "title": "Health Issue Types",
@@ -821,7 +843,13 @@
     "needsAttention": "Needs Attention",
     "dismiss": "Dismiss",
     "dismissReason": "Reason (optional)",
-    "dismissConfirm": "Dismiss this alert? It will not appear again.",
+    "dismissAlertConfirm": "Hide the {alert} alert for {tag}? Her other alerts stay.",
+    "alertName": {
+      "heat": "heat",
+      "preg_check": "preg check",
+      "calving": "calving",
+      "dry_off": "dry-off"
+    },
     "dismissAll": "Dismiss All",
     "dismissAllConfirm": "Dismiss all {count} overdue alerts? They will not appear again.",
     "dismissed": "Dismissed",
@@ -852,7 +880,10 @@
       "overdueCalving": "Overdue Calving",
       "overdueDryOff": "Overdue Dry-Off",
       "heiferReady": "Ready to breed",
-      "heiferReadyIn": "Breeding age in {days}d"
+      "heiferReadyIn": "Breeding age in {days}d",
+      "heatToday": "Heat today",
+      "heatDay2": "Heat: day 2",
+      "calvingDaysLate": "Calving {days} days late"
     },
     "dates": {
       "nextHeat": "Next Heat",
@@ -1040,7 +1071,8 @@
     "notFound": "Record not found",
     "server": "Server error — please try again",
     "generic": "Something went wrong",
-    "milkOfflineTooOld": "This date is older than the history kept on this device. Connect to the internet to view or record it."
+    "milkOfflineTooOld": "This date is older than the history kept on this device. Connect to the internet to view or record it.",
+    "animalLocked": "The animal can't be changed. Delete the record and log it again."
   },
   "featureFlags": {
     "sectionTitle": "Modules",
@@ -1087,7 +1119,10 @@
     "sortOrder": "Sort Order",
     "deleteConfirm": "Delete this breed type? This cannot be undone.",
     "deleteBlocked": "Cannot delete: this breed is assigned to {count} cow(s).",
-    "timingDefaults": "Timing & Phase Defaults"
+    "timingDefaults": "Timing & Phase Defaults",
+    "timingsHint": "Changing these days also moves the dates of cows that are in an open cycle (served, not calved yet). Finished cycles stay as they are.",
+    "recalculated": "Updated dates for {n} cows.",
+    "recalcQueued": "Cows' dates will update when this syncs."
   },
   "users": {
     "title": "User Management",

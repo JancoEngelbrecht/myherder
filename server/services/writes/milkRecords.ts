@@ -212,6 +212,51 @@ export async function remove(ctx: WriteContext, id: string) {
   await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
 }
 
+/**
+ * A withdrawal got longer (Phase 27 medicine change; Phase 28 treatment edit): the
+ * animal's milk recorded from `fromDate` to the day of `milkEnd` (whole edge days:
+ * the safe side) that is not yet discarded is marked discarded. Never un-discards.
+ * A system action: no owner check. Returns the changed rows.
+ */
+export async function discardForWithdrawal(
+  ctx: WriteContext,
+  options: { animalId: string; fromDate: string; milkEnd: string; source: string }
+): Promise<Array<Record<string, any>>> {
+  const endDate = options.milkEnd.slice(0, 10)
+  const fromDate = options.fromDate.slice(0, 10)
+  if (fromDate > endDate) return []
+  const rows = await ctx
+    .trx(table)
+    .where('farm_id', ctx.farmId)
+    .where('animal_id', options.animalId)
+    .whereBetween('recording_date', [fromDate, endDate])
+    .where('milk_discarded', false)
+    .orderBy('recording_date')
+    .orderBy('id')
+  if (!rows.length) return []
+  const updates = {
+    milk_discarded: true,
+    discard_reason: `Medication withdrawal until ${endDate}`,
+    updated_at: new Date().toISOString(),
+  }
+  const ids = rows.map((row: any) => row.id)
+  for (let i = 0; i < ids.length; i += 200) {
+    await ctx
+      .trx(table)
+      .where('farm_id', ctx.farmId)
+      .whereIn('id', ids.slice(i, i + 200))
+      .update(updates)
+  }
+  const changed = rows.map((row: any) => ({ ...row, ...updates }))
+  for (let i = 0; i < rows.length; i++) {
+    await audit(ctx, 'update', AUDIT_TYPE, rows[i].id, {
+      oldValues: { milk_discarded: rows[i].milk_discarded, discard_reason: rows[i].discard_reason },
+      newValues: { ...updates, _withdrawal_change: options.source },
+    })
+  }
+  return changed
+}
+
 module.exports = {
   entityType,
   table,
@@ -226,4 +271,5 @@ module.exports = {
   create,
   update,
   remove,
+  discardForWithdrawal,
 }

@@ -170,9 +170,7 @@ describe('BreedingNotificationsView', () => {
     expect(wrapper.find('.attention-section').exists()).toBe(false)
     expect(wrapper.find('.alert-group').exists()).toBe(false)
     // Should have items
-    expect(
-      wrapper.findAll('.alert-row-inner').length + wrapper.findAll('.attention-row').length
-    ).toBeGreaterThan(0)
+    expect(wrapper.findAll('.alert-row').length).toBeGreaterThan(0)
   })
 
   it('shows overdue items first in category filter', async () => {
@@ -326,5 +324,123 @@ describe('BreedingNotificationsView', () => {
       expect(wrapper.text()).toContain('F001')
       expect(wrapper.text()).toContain('breeding.alert.heiferReady')
     })
+  })
+
+  // ── Phase 25: dismiss one alert ─────────────────────────────────────────────
+
+  async function confirmDismiss(wrapper) {
+    wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
+    await flushPromises()
+  }
+
+  it('a coming-up heat has Dismiss; confirming hides only the heat', async () => {
+    seedUpcoming(store, {
+      heats: [{ id: 'e1', animal_id: 'c1', tag_number: 'C001', expected_next_heat: tomorrow }],
+      pregChecks: [{ id: 'e1', animal_id: 'c1', tag_number: 'C001', expected_preg_check: in3Days }],
+    })
+    store.dismissEvent = vi.fn().mockResolvedValue({})
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    expect(wrapper.findAll('.btn-sm-dismiss')).toHaveLength(2)
+    await wrapper.findAll('.btn-sm-dismiss')[0].trigger('click')
+    expect(mockRouter.push).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'ConfirmDialog' }).props('message')).toContain(
+      'dismissAlertConfirm'
+    )
+    await confirmDismiss(wrapper)
+    expect(store.dismissEvent).toHaveBeenCalledWith('e1', 'heat')
+  })
+
+  it('heifers ready rows have no Dismiss', async () => {
+    seedUpcoming(store, {
+      heifersReady: [{ id: 'f1', animal_id: 'f1', tag_number: 'F001', ready_date: tomorrow }],
+    })
+    const wrapper = createWrapper()
+    await flushPromises()
+    expect(wrapper.findAll('.btn-sm-dismiss')).toHaveLength(0)
+  })
+
+  it('dry-off "Not yet" hides only the dry-off', async () => {
+    seedUpcoming(store, {
+      dryOffs: [{ id: 'd1', animal_id: 'c3', tag_number: 'C003', expected_dry_off: tomorrow }],
+    })
+    store.dismissEvent = vi.fn().mockResolvedValue({})
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.findAll('.dryoff-actions .btn-sm-action')[1].trigger('click')
+    await confirmDismiss(wrapper)
+    expect(store.dismissEvent).toHaveBeenCalledWith('d1', 'dry_off')
+  })
+
+  it('Dismiss all sends each row with its own alert type', async () => {
+    seedUpcoming(store, {
+      needsAttention: [
+        { id: 'n1', animal_id: 'c1', tag_number: 'C001', alert_type: 'heat' },
+        { id: 'n2', animal_id: 'c2', tag_number: 'C002', alert_type: 'preg_check' },
+      ],
+    })
+    store.dismissBatch = vi.fn().mockResolvedValue(undefined)
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.find('.attention-header .btn-sm-dismiss').trigger('click')
+    wrapper.findAllComponents({ name: 'ConfirmDialog' })[1].vm.$emit('confirm')
+    await flushPromises()
+    expect(store.dismissBatch).toHaveBeenCalledWith([
+      { id: 'n1', alert_type: 'heat' },
+      { id: 'n2', alert_type: 'preg_check' },
+    ])
+  })
+
+  it('labels heat day 1 and day 2, and how late a calving is', async () => {
+    seedUpcoming(store, {
+      heats: [
+        {
+          id: 'h2',
+          animal_id: 'c2',
+          tag_number: 'C002',
+          expected_next_heat: tomorrow,
+          heat_day: 2,
+        },
+        {
+          id: 'h1',
+          animal_id: 'c1',
+          tag_number: 'C001',
+          expected_next_heat: tomorrow,
+          heat_day: 1,
+        },
+      ],
+      needsAttention: [
+        { id: 'n3', animal_id: 'c3', tag_number: 'C003', alert_type: 'calving', days_late: 45 },
+      ],
+    })
+    const wrapper = createWrapper()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('breeding.alert.heatDay2')
+    expect(text).toContain('breeding.alert.heatToday')
+    expect(text).toContain('breeding.alert.calvingDaysLate')
+  })
+
+  it('a heat on day 2 counts under "This week" (review fix)', async () => {
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+    seedUpcoming(store, {
+      heats: [
+        {
+          id: 'h2',
+          animal_id: 'c2',
+          tag_number: 'C002',
+          expected_next_heat: yesterday,
+          heat_day: 2,
+        },
+      ],
+    })
+    const wrapper = createWrapper()
+    await flushPromises()
+    const week = wrapper
+      .findAll('.chip-time')
+      .find((c) => c.text().includes('breeding.filterThisWeek'))
+    await week!.trigger('click')
+    expect(wrapper.text()).toContain('C002')
   })
 })

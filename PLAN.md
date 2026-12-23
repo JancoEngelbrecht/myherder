@@ -1126,13 +1126,13 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 25: Dismiss Upcoming Breeding Alerts — PLANNED
+### Phase 25: Dismiss Upcoming Breeding Alerts — DEPLOYED 2026-12-22 (main cd478d3d; Ayrshire one-off applied on prod)
 
-**Goal:** Found on Angora (2026-12-17): a heat alert can only be dismissed once it is overdue, and dismissing hides every alert of that breeding event (heat, preg check, calving, dry-off), not just the one tapped. Make a dismissal per alert type (new `breeding_events.dismissed_alerts`, migration 046), then show Dismiss on coming-up heats, preg checks and calvings too.
+**Goal:** Found on Angora (2026-12-17): a heat alert can only be dismissed once it is overdue, and dismissing hides every alert of that breeding event (heat, preg check, calving, dry-off), not just the one tapped. Make a dismissal per alert type (new `breeding_events.dismissed_alerts`, migration 049), then show Dismiss on coming-up heats, preg checks and calvings too.
 
 > Sub-plan: [plans/dismiss-upcoming-alerts.md](plans/dismiss-upcoming-alerts.md)
 
-**Deliverable:** A farmer can dismiss any alert the moment it shows, and only that alert goes; the cow's other alerts still come, in the list and on the phones.
+**Deliverable:** A farmer can dismiss any alert the moment it shows, and only that alert goes; the cow's other alerts still come, in the list and on the phones. Also: a heat alert stays two days, a late calving stays until logged, and changing a breed's timing days moves the dates of open cycles.
 
 ---
 
@@ -1151,6 +1151,24 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning session. New session Late morning (09:00-11:59) for every farm; Afternoon starts at 12:00. Migration 046.
 
 > Sub-plan: [plans/late-morning-session.md](plans/late-morning-session.md)
+
+---
+
+### Phase 27: Settings Follow Through: Medicine Withdrawal Times and Worker Permissions — DEPLOYED 2026-12-22 (main 4dc6037f)
+
+**Goal:** From a check of every setting (2026-12-17): (A) changing a medicine's withdrawal time doesn't update cows already on withdrawal, so a longer time lets their milk count as clean too early: recalculate running withdrawals, discard milk recorded in the added days, and show the admin what changed; (B) a worker's permissions/role live in the login token and only change when it renews (up to 7 days): read them from the user row on each request and let the app renew its login quietly.
+
+> Sub-plan: [plans/settings-follow-through.md](plans/settings-follow-through.md)
+
+**Deliverable:** A medicine or worker setting change takes effect on existing records and sessions at once, and the admin sees what it changed.
+
+### Phase 28: Edit Health Issues and Treatments, Clear Delete Block — BUILT (deploy pending)
+
+**Goal:** Found by the user (2026-12-17): a health issue can only change status and a treatment can't be edited at all, so a mistake means delete and re-log. Deleting an issue with a linked treatment shows an English-only error that hides the whole issue. Add edit for both (offline too; a group treatment edited per animal or as a whole group; withdrawal recalculated and milk in the withdrawal discarded automatically), list the treatments given for an issue, and let deleting an issue delete its treatments too.
+
+> Sub-plan: [plans/edit-issues-treatments.md](plans/edit-issues-treatments.md)
+
+**Deliverable:** A farmer fixes a wrong issue or treatment from its detail screen, online or offline, and deleting an issue takes its treatments with it.
 
 ---
 

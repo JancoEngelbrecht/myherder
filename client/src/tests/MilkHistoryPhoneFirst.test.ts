@@ -13,6 +13,7 @@ import { useAuthStore } from '../stores/auth'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRoute: () => ({ query: {} }),
   RouterLink: { template: '<a><slot /></a>', props: ['to'] },
 }))
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), delete: vi.fn() } }))
@@ -25,11 +26,22 @@ const stubs = {
   AnimalSearchDropdown: { template: '<div />', props: ['modelValue'] },
 }
 
-// fake-indexeddb answers on real timers
+// fake-indexeddb answers on real timers, slowly on a busy CI machine: wait for the
+// state a test expects, never a fixed time (a 40 ms wait failed on GitHub 2026-12-22).
+// settle() stays only before checks that something did NOT happen.
 const settle = async () => {
   await new Promise((r) => setTimeout(r, 40))
   await flushVue()
 }
+/** Wait until `check` passes (it is retried after each Vue flush). */
+const until = (check: () => void) =>
+  vi.waitFor(
+    async () => {
+      await flushVue()
+      check()
+    },
+    { timeout: 5000, interval: 10 }
+  )
 function deferred<T>() {
   let resolve!: (v: T) => void
   let reject!: (e: unknown) => void
@@ -90,15 +102,16 @@ describe('phone first', () => {
       url === '/milk-records' ? request.promise : Promise.resolve({ data: [] })
     )
     const w = mountView()
-    await settle()
-
-    expect(cardIds(w)).toBe(20)
-    expect(totalOf(w)).toBe(45)
-    expect(w.find('.spinner').exists()).toBe(false)
+    await until(() => {
+      expect(cardIds(w)).toBe(20)
+      expect(totalOf(w)).toBe(45)
+      expect(w.find('.spinner').exists()).toBe(false)
+    })
 
     request.resolve(answer([serverRow('s1')], 1))
-    await settle()
-    expect(cardIds(w)).toBe(1)
+    await until(() => {
+      expect(cardIds(w)).toBe(1)
+    })
   })
 
   it("offline: pages through the phone's rows", async () => {
@@ -107,10 +120,10 @@ describe('phone first', () => {
     const w = mountView()
     await settle()
     ;(w.vm as any).onPageChange(3)
-    await settle()
-
-    expect(cardIds(w)).toBe(5)
-    expect(listCalls()).toHaveLength(0)
+    await until(() => {
+      expect(cardIds(w)).toBe(5)
+      expect(listCalls()).toHaveLength(0)
+    })
   })
 
   it('an empty phone that never finished downloading says so instead of "no records"', async () => {
@@ -118,17 +131,18 @@ describe('phone first', () => {
     connection.value = 'offline'
     api.get.mockRejectedValue(noAnswer())
     const w = mountView()
-    await settle()
-
-    expect(w.text()).toContain('common.notOnPhoneYet')
-    expect(w.text()).not.toContain('milkHistory.noRecords')
+    await until(() => {
+      expect(w.text()).toContain('common.notOnPhoneYet')
+      expect(w.text()).not.toContain('milkHistory.noRecords')
+    })
   })
 
   it('a finished download with nothing in the range says "no records"', async () => {
     connection.value = 'offline'
     const w = mountView()
-    await settle()
-    expect(w.text()).toContain('milkHistory.noRecords')
+    await until(() => {
+      expect(w.text()).toContain('milkHistory.noRecords')
+    })
   })
 })
 
@@ -158,9 +172,10 @@ describe('the window note', () => {
       url === '/milk-records' ? Promise.reject(noAnswer()) : Promise.resolve({ data: [] })
     )
     const w = mountView()
-    await settle()
-    expect(w.find('.offline-note').text()).toContain('milkHistory.offlinePartial')
-    expect(toastShow).not.toHaveBeenCalled()
+    await until(() => {
+      expect(w.find('.offline-note').text()).toContain('milkHistory.offlinePartial')
+      expect(toastShow).not.toHaveBeenCalled()
+    })
   })
 })
 
@@ -179,8 +194,9 @@ describe('what this phone did meanwhile', () => {
     })
     api.delete.mockResolvedValue({ data: {} })
     const w = mountView()
-    await settle()
-    expect(cardIds(w)).toBe(2)
+    await until(() => {
+      expect(cardIds(w)).toBe(2)
+    })
 
     await w.findAll('.delete-btn')[0].trigger('click')
     await w.find('.dialog .btn-danger').trigger('click')
@@ -195,8 +211,9 @@ describe('what this phone did meanwhile', () => {
         2
       )
     )
+    // Already 1 before the late answer: give it time to (wrongly) bring d1 back
     await settle()
-
+    await settle()
     expect(cardIds(w)).toBe(1)
     expect(w.text()).not.toContain('d1')
   })
@@ -206,15 +223,16 @@ describe('what this phone did meanwhile', () => {
     await seed(25)
     connection.value = 'offline'
     const w = mountView()
-    await settle()
-    expect(cardIds(w)).toBe(20)
+    await until(() => {
+      expect(cardIds(w)).toBe(20)
+    })
 
     await w.findAll('.delete-btn')[0].trigger('click')
     await w.find('.dialog .btn-danger').trigger('click')
-    await settle()
-
-    expect(cardIds(w)).toBe(20)
-    expect(totalOf(w)).toBe(24)
+    await until(() => {
+      expect(cardIds(w)).toBe(20)
+      expect(totalOf(w)).toBe(24)
+    })
   })
 })
 
@@ -227,16 +245,15 @@ describe('filters and pages changed quickly', () => {
       url === '/milk-records' ? queue.shift()!.promise : Promise.resolve({ data: [] })
     )
     const w = mountView()
-    await settle()
+    await until(() => expect(listCalls()).toHaveLength(1))
     ;(w.vm as any).sessionFilter = 'afternoon'
     ;(w.vm as any).resetAndFetch()
-    await settle()
+    await until(() => expect(listCalls()).toHaveLength(2))
 
     second.resolve(answer([serverRow('new')], 1))
-    await settle()
+    await until(() => expect(cardIds(w)).toBe(1))
     first.resolve(answer([serverRow('old1'), serverRow('old2')], 2))
     await settle()
-
     expect(cardIds(w)).toBe(1)
   })
 })
@@ -246,12 +263,12 @@ describe('permissions', () => {
     await seed(5)
     useAuthStore().user = { id: 'u2', role: 'worker', permissions: ['can_log_issues'] } as any
     const w = mountView()
-    await settle()
-
-    expect(api.get).not.toHaveBeenCalled()
-    expect(cardIds(w)).toBe(0)
-    expect(toastShow).not.toHaveBeenCalled()
-    expect(w.find('.offline-note').exists()).toBe(false)
+    await until(() => {
+      expect(api.get).not.toHaveBeenCalled()
+      expect(cardIds(w)).toBe(0)
+      expect(toastShow).not.toHaveBeenCalled()
+      expect(w.find('.offline-note').exists()).toBe(false)
+    })
   })
 })
 
@@ -264,17 +281,19 @@ describe('errors and the recorder dropdown', () => {
         : Promise.resolve({ data: [] })
     )
     mountView()
-    await settle()
-    expect(toastShow).toHaveBeenCalledWith(expect.any(String), 'error')
+    await until(() => {
+      expect(toastShow).toHaveBeenCalledWith(expect.any(String), 'error')
+    })
   })
 
   it('the recorder list is asked with 8 s while online and not at all offline', async () => {
     mountView()
-    await settle()
-    expect(api.get).toHaveBeenCalledWith(
-      '/milk-records/recorders',
-      expect.objectContaining({ timeout: 8000 })
-    )
+    await until(() => {
+      expect(api.get).toHaveBeenCalledWith(
+        '/milk-records/recorders',
+        expect.objectContaining({ timeout: 8000 })
+      )
+    })
 
     api.get.mockClear()
     connection.value = 'offline'

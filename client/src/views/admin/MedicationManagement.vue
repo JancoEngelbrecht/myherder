@@ -9,7 +9,7 @@
           {{ editing ? $t('medications.editTitle') : $t('medications.addTitle') }}
         </h3>
         <form @submit.prevent="save">
-          <MedicationFormFields v-model="form" />
+          <MedicationFormFields v-model="form" :show-follow-hint="!!editing" />
 
           <p v-if="formError" class="form-error">{{ formError }}</p>
 
@@ -23,6 +23,47 @@
           </div>
         </form>
       </div>
+
+      <!-- Phase 27: what a withdrawal change did to animals on this medicine -->
+      <section
+        v-if="recalc && !showForm"
+        class="card recalc-card"
+        role="status"
+        aria-labelledby="recalc-title"
+      >
+        <h3 id="recalc-title" class="recalc-title">
+          {{ $t('medications.recalcTitle', recalc.animals.length) }}
+        </h3>
+        <ul class="recalc-list">
+          <li v-for="item in recalc.animals" :key="item.treatment_id">
+            <span class="mono recalc-tag">{{ item.tag_number }}</span>
+            <span>
+              {{
+                item.new_end_milk
+                  ? $t('medications.recalcEnd', { date: formatDateTime(item.new_end_milk) })
+                  : $t('medications.recalcEndNone')
+              }}
+            </span>
+          </li>
+        </ul>
+        <template v-if="recalc.discarded_milk.length">
+          <h4 class="recalc-subtitle">
+            {{ $t('medications.recalcMilk', { n: recalc.discarded_milk.length }) }}
+          </h4>
+          <ul class="recalc-list">
+            <li v-for="row in recalc.discarded_milk" :key="row.id">
+              <span class="mono recalc-tag">{{ row.tag_number }}</span>
+              <span>
+                {{ formatDate(row.recording_date) }} · {{ $t(`milkHistory.${row.session}`) }} ·
+                <span class="mono">{{ row.litres }} L</span>
+              </span>
+            </li>
+          </ul>
+        </template>
+        <button type="button" class="btn-secondary btn-sm" @click="recalc = null">
+          {{ $t('medications.recalcClose') }}
+        </button>
+      </section>
 
       <!-- Search (hidden while form is open) -->
       <div v-if="!showForm" class="search-bar">
@@ -176,6 +217,7 @@ import PaginationBar from '../../components/atoms/PaginationBar.vue'
 import { useI18n } from 'vue-i18n'
 import { extractApiError, resolveError } from '../../utils/apiError'
 import { useToast } from '../../composables/useToast'
+import { formatDate, formatDateTime } from '../../utils/format'
 
 const { t } = useI18n()
 const { showToast } = useToast()
@@ -223,6 +265,15 @@ const deleteTarget = ref(null)
 const deleting = ref(false)
 
 const form = ref<MedicationForm>(emptyMedicationForm())
+/** The server's answer to a withdrawal change: animals moved, milk discarded. */
+const recalc = ref<any>(null)
+
+const WITHDRAWAL_FIELDS = [
+  'withdrawal_milk_hours',
+  'withdrawal_milk_days',
+  'withdrawal_meat_hours',
+  'withdrawal_meat_days',
+] as const
 
 onMounted(loadMedications)
 
@@ -262,7 +313,14 @@ async function save() {
   try {
     const payload = toMedicationPayload(form.value)
     if (editing.value) {
-      await store.update(editing.value.id, payload)
+      const before = editing.value
+      const withdrawalChanged = WITHDRAWAL_FIELDS.some(
+        (field) => Number(payload[field] ?? 0) !== Number(before[field] ?? 0)
+      )
+      const { queued, extras } = await store.updateWithInfo(before.id, payload)
+      const result = extras.withdrawal_recalc as any
+      recalc.value = result?.treatments > 0 ? result : null
+      if (queued && withdrawalChanged) showToast(t('medications.recalcQueued'), 'success')
     } else {
       await store.create(payload)
     }
@@ -309,6 +367,44 @@ async function doDelete() {
 </script>
 
 <style scoped>
+.recalc-card {
+  margin: 0 auto 16px;
+  max-width: 600px;
+  padding: 16px;
+  border-left: 4px solid var(--warning);
+}
+
+.recalc-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.recalc-subtitle {
+  margin: 12px 0 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.recalc-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.875rem;
+}
+
+.recalc-list li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recalc-tag {
+  font-weight: 600;
+}
+
 .med-content {
   padding-bottom: 100px;
 }

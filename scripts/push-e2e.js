@@ -276,12 +276,15 @@ async function seed(db, fakePort) {
   await heat(B, 'B1', '2026-12-16')
   await sendTimes(B, ['06:20'])
 
-  // Farm C: 00:30 (the midnight case): one heat due on the farm's date, one a day earlier
+  // Farm C: 00:30 (the midnight case): heats due on the farm's date, a day and two days
+  // earlier. A heat stays two days (Phase 25): 16 + 15 are heats, 14 is overdue. On the
+  // server's UTC date (still 15 Dec) 14 would be a heat on its second day instead.
   const C = await farm('CCC')
   const adminC = await user(C, 'adminC')
   await phone('c', C, adminC)
   await heat(C, 'C16', '2026-12-16')
   await heat(C, 'C15', '2026-12-15')
+  await heat(C, 'C14', '2026-12-14')
   await sendTimes(C, ['00:30'])
 
   // Farm D: breeding switched off
@@ -507,13 +510,13 @@ async function scenario() {
     const cHeat = c.find((r) => r.payload && r.payload.type === 'heat')
     const cOverdue = c.find((r) => r.payload && r.payload.type === 'overdue')
     check(
-      'heat alert uses the farm date (tag due 16 Dec)',
-      cHeat && cHeat.payload.body === 'C16',
+      'heat alert uses the farm date: due today and yesterday (day 2)',
+      cHeat && cHeat.payload.body === 'C15, C16',
       cHeat && cHeat.payload.body
     )
     check(
-      'the tag due the day before is overdue, not a heat',
-      cOverdue && cOverdue.payload.body === 'C15',
+      'the tag due two days before is overdue, not a heat',
+      cOverdue && cOverdue.payload.body === 'C14',
       cOverdue && cOverdue.payload.body
     )
     const midnightTtl = cHeat ? Number(cHeat.headers.ttl) : 0

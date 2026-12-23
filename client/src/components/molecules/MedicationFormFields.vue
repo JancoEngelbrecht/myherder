@@ -51,6 +51,8 @@ export function toMedicationPayload(form: MedicationForm) {
 defineProps({
   /** Prefix for element ids, so two forms can share a page. */
   idPrefix: { type: String, default: '' },
+  /** Editing a medicine: say that a withdrawal change reaches animals on it now. */
+  showFollowHint: { type: Boolean, default: false },
 })
 
 const form = defineModel<MedicationForm>({ required: true })
@@ -136,6 +138,10 @@ const form = defineModel<MedicationForm>({ required: true })
     </div>
   </div>
 
+  <p v-if="showFollowHint" class="withdrawal-follow-hint">
+    {{ $t('medications.withdrawalHint') }}
+  </p>
+
   <div class="form-row">
     <div class="form-group">
       <label :for="`${idPrefix}med-dosage`">{{ $t('medications.defaultDosage') }}</label>
@@ -171,6 +177,12 @@ const form = defineModel<MedicationForm>({ required: true })
 </template>
 
 <style scoped>
+.withdrawal-follow-hint {
+  margin: -4px 0 16px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

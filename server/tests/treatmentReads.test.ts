@@ -154,7 +154,7 @@ describe('milk withdrawals for milkers', () => {
     const end = at(48 * HOUR)
     await treatment(cow, [await medicine('Hidden Medicine')], { withdrawal_end_milk: end })
 
-    const res = await get('/api/milk-records/withdrawals', milker())
+    const res = await get('/api/milk-records/withdrawals', await milker())
     expect(res.status).toBe(200)
     expect(res.body).toEqual([{ animal_id: cow, withdrawal_end_milk: expect.anything() }])
     expect(new Date(res.body[0].withdrawal_end_milk).toISOString().slice(0, 19)).toBe(
@@ -162,16 +162,16 @@ describe('milk withdrawals for milkers', () => {
     )
 
     for (const query of ['full=1', `since=${at(-HOUR)}`]) {
-      const pull = await get(`/api/sync/pull?${query}`, milker())
+      const pull = await get(`/api/sync/pull?${query}`, await milker())
       expect(pull.body.milkWithdrawals).toEqual(res.body)
       expect(pull.body.treatments).toBeUndefined()
       expect(pull.text).not.toContain('SECRET NOTE')
     }
-    expect((await get('/api/treatments/withdrawal', milker())).status).toBe(403)
+    expect((await get('/api/treatments/withdrawal', await milker())).status).toBe(403)
   })
 
   it('without can_record_milk: refused, and the pull leaves the list out', async () => {
-    const token = workerTokenWith(['can_log_issues'])
+    const token = await workerTokenWith(['can_log_issues'])
     expect((await get('/api/milk-records/withdrawals', token)).status).toBe(403)
     expect((await get('/api/sync/pull?full=1', token)).body).not.toHaveProperty('milkWithdrawals')
   })
@@ -195,7 +195,7 @@ describe('milk withdrawals for milkers', () => {
       withdrawal_end_meat: at(90 * HOUR),
     })
 
-    const { body } = await get('/api/milk-records/withdrawals', milker())
+    const { body } = await get('/api/milk-records/withdrawals', await milker())
     expect(body.map((w) => w.animal_id)).toEqual([kept])
     const { withdrawal_end_milk } = await db('treatments').where('id', longest).first()
     expect(new Date(body[0].withdrawal_end_milk)).toEqual(new Date(withdrawal_end_milk))

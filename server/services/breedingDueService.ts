@@ -3,11 +3,18 @@
 // One query shared by GET /api/breeding-events/upcoming and the push sender
 // (cron/breedingAlerts), so the list on screen and the phone alert always agree.
 const { addDays } = require('../helpers/farmTime')
-const { ALERT_CLEARED_BY } = require('../helpers/breedingSchemas')
+const { ALERT_CLEARED_BY, HEAT_WINDOW_DAYS } = require('../helpers/breedingSchemas')
 const { computeLifePhase } = require('../helpers/lifePhase')
 const { decodeJson } = require('./writes/jsonColumns')
 
-const parseRow = (row) => decodeJson(row, ['heat_signs', 'calving_details'])
+const parseRow = (row) => decodeJson(row, ['heat_signs', 'calving_details', 'dismissed_alerts'])
+
+/** Whole days from `from` to `to` (both YYYY-MM-DD). */
+const daysBetween = (from, to) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
+// A DATE column is 'YYYY-MM-DD' (SQLite, prod dateStrings); a Date if a connection lacks that
+const day10 = (value) =>
+  value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? '').slice(0, 10)
 
 /** Alert types an admin can switch on, in display order. */
 const ALERT_TYPES = ['heat', 'preg_check', 'dry_off', 'calving', 'overdue', 'heifer_ready']
@@ -73,6 +80,19 @@ function whereNotReplaced(db, q, alertType) {
       )
     }
   })
+}
+
+// This alert of `be` is hidden when the whole event was dismissed (old dismissed_at)
+// or this alert type was (Phase 25, dismissed_alerts: JSON text such as ["heat"]).
+// LIKE on the quoted type works the same on SQLite and MySQL. Client: isAlertDismissed.
+function whereAlertNotDismissed(q, alertType) {
+  return q
+    .whereNull('be.dismissed_at')
+    .where((w) =>
+      w
+        .whereNull('be.dismissed_alerts')
+        .orWhere('be.dismissed_alerts', 'not like', `%"${alertType}"%`)
+    )
 }
 
 // Keep only the latest event per cow, soonest date first
@@ -160,15 +180,17 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
   const days = { ...DEFAULT_DAYS_AHEAD, ...daysAhead }
   const want = new Set(types)
   const yesterday = addDays(today, -1)
+  // A heat stays coming up on its expected day and the day after (Phase 25)
+  const heatFrom = addDays(today, -(HEAT_WINDOW_DAYS - 1))
 
-  // Upcoming items for one alert type: [today, today + days]
+  // Upcoming items for one alert type: [today, today + days]; heat from heatFrom
   const upcomingQuery = (dateCol, alertType, extra) => {
     const q = breedingQuery(db, farmId)
-      .whereNull('be.dismissed_at')
       .whereNotNull(`be.${dateCol}`)
-      .where(`be.${dateCol}`, '>=', today)
+      .where(`be.${dateCol}`, '>=', alertType === 'heat' ? heatFrom : today)
       .where(`be.${dateCol}`, '<=', addDays(today, days[alertType]))
       .orderBy(`be.${dateCol}`, 'asc')
+    whereAlertNotDismissed(q, alertType)
     whereNotReplaced(db, q, alertType)
     if (extra) extra(q)
     return q
@@ -176,13 +198,17 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
   // Dry-off only applies to pregnant cows that aren't already dry
   const dryOffFilter = (q) => q.where('c.status', 'pregnant')
 
+  // Overdue: [today - days.overdue, yesterday]; a heat only after its window. A late
+  // calving has no lookback: it stays until the calving (or abortion, negative check,
+  // new service) is logged or the animal is sold or dead.
   const overdueQuery = (dateCol, alertType, extra) => {
     const q = breedingQuery(db, farmId)
-      .whereNull('be.dismissed_at')
       .whereNotNull(`be.${dateCol}`)
-      .where(`be.${dateCol}`, '>=', addDays(today, -days.overdue))
-      .where(`be.${dateCol}`, '<=', yesterday)
+      .where(`be.${dateCol}`, '<=', alertType === 'heat' ? addDays(heatFrom, -1) : yesterday)
       .orderBy(`be.${dateCol}`, 'asc')
+    if (alertType === 'calving') q.whereNotIn('c.status', ['sold', 'dead'])
+    else q.where(`be.${dateCol}`, '>=', addDays(today, -days.overdue))
+    whereAlertNotDismissed(q, alertType)
     whereNotReplaced(db, q, alertType)
     if (extra) extra(q)
     return q
@@ -207,6 +233,7 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
       alert_type: alertType,
       alert_date: row[dateField],
       is_overdue: true,
+      days_late: daysBetween(day10(row[dateField]), today),
     }))
 
   const needsAttention = [
@@ -217,7 +244,11 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
   ].sort((a, b) => String(a.alert_date ?? '').localeCompare(String(b.alert_date ?? '')))
 
   return {
-    heats: latestPerCow(heats, 'expected_next_heat').map(parseRow),
+    // heat_day: 1 on the expected day, 2 the day after (before the window: none)
+    heats: latestPerCow(heats, 'expected_next_heat').map((row) => {
+      const late = daysBetween(day10(row.expected_next_heat), today)
+      return late >= 0 ? { ...parseRow(row), heat_day: late + 1 } : parseRow(row)
+    }),
     calvings: latestPerCow(calvings, 'expected_calving').map(parseRow),
     pregChecks: latestPerCow(pregChecks, 'expected_preg_check').map(parseRow),
     dryOffs: latestPerCow(dryOffs, 'expected_dry_off').map(parseRow),

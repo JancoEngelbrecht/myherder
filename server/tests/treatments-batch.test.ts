@@ -275,7 +275,7 @@ describe('POST /api/treatments/batch', () => {
   it('needs can_log_treatments', async () => {
     const medId = await createMedication()
     const body = batchBody([await createAnimal()], medId)
-    expect((await post(body, workerTokenWith(['can_record_milk']))).status).toBe(403)
+    expect((await post(body, await workerTokenWith(['can_record_milk']))).status).toBe(403)
     expect((await post(body, workerToken())).status).toBe(201)
   })
 })

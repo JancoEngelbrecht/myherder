@@ -5,6 +5,7 @@ const { validate } = require('./context')
 const { assertAllowed } = require('./policy')
 const { findInFarm, findExistingForCreate, assertNotStale, changedFields } = require('./lookups')
 const { audit } = require('./audit')
+const { recalcWithdrawals } = require('./treatments')
 import type { WriteContext } from './context'
 
 export const entityType = 'medications'
@@ -15,6 +16,12 @@ export const readPermission = 'can_log_treatments'
 
 const PERMISSION = 'can_manage_medications'
 const AUDIT_TYPE = 'medication'
+const WITHDRAWAL_FIELDS = [
+  'withdrawal_milk_hours',
+  'withdrawal_milk_days',
+  'withdrawal_meat_hours',
+  'withdrawal_meat_days',
+]
 
 export const schema = Joi.object({
   id: Joi.string().uuid(),
@@ -73,7 +80,11 @@ export async function update(
     oldValues: existing,
     newValues: updated,
   })
-  return updated
+  // Phase 27: a changed withdrawal time moves running withdrawals (same transaction)
+  if (!WITHDRAWAL_FIELDS.some((field) => field in changes)) return updated
+  const recalc = await recalcWithdrawals(ctx, id)
+  // The sync push stores the row on the device: only REST gets the extra field
+  return ctx.source === 'rest' ? { ...updated, withdrawal_recalc: recalc } : updated
 }
 
 /** Medications are never hard-deleted — treatments reference them. Delete = deactivate. */

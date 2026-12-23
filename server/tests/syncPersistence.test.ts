@@ -455,7 +455,7 @@ describe('sync: permission parity', () => {
   })
 
   it('allows medication writes for can_manage_medications (matches REST) and deactivates on delete', async () => {
-    const token = workerTokenWith(['can_manage_medications', 'can_log_treatments'])
+    const token = await workerTokenWith(['can_manage_medications', 'can_log_treatments'])
     const c = change('medications', 'create', {
       name: `Med ${randomUUID().slice(0, 6)}`,
       withdrawal_milk_hours: 0,

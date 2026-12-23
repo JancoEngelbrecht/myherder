@@ -141,6 +141,39 @@ router.post('/batch', authorize('can_log_treatments'), async (req, res, next) =>
   }
 })
 
+// PATCH /api/treatments/batch/:batchId — edit a whole group (Phase 28): same change on
+// every row, total_cost split again. Admin, or a worker whose rows they all are.
+router.patch('/batch/:batchId', authorize('can_log_treatments'), async (req, res, next) => {
+  try {
+    const { batchId, discardedMilk } = await withWrite(req, (ctx) =>
+      treatmentWrites.updateBatch(ctx, req.params.batchId, req.body)
+    )
+    const rows = await treatmentQuery(req.farmId).where('t.batch_id', batchId)
+    res.json({
+      batch_id: batchId,
+      count: rows.length,
+      treatments: await enrichWithMedications(rows, req.farmId),
+      discarded_milk: discardedMilk,
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// PATCH /api/treatments/:id — edit one treatment (admin or whoever gave it; Phase 28)
+router.patch('/:id', authorize('can_log_treatments'), async (req, res, next) => {
+  try {
+    const { discardedMilk } = await withWrite(req, (ctx) =>
+      treatmentWrites.edit(ctx, req.params.id, req.body)
+    )
+    const row = await treatmentQuery(req.farmId).where('t.id', req.params.id).first()
+    const [enriched] = await enrichWithMedications([row], req.farmId)
+    res.json({ ...enriched, discarded_milk: discardedMilk })
+  } catch (err) {
+    next(err)
+  }
+})
+
 // DELETE /api/treatments/batch/:batchId — undo a whole batch, admin only
 router.delete('/batch/:batchId', requireAdmin, async (req, res, next) => {
   try {

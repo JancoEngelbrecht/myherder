@@ -47,28 +47,19 @@
               {{ t('breeding.dismissAll') }}
             </button>
           </div>
-          <div
+          <BreedingAlertRow
             v-for="item in timeFilteredAttention"
             :key="`${item.id}-${item.alert_type}`"
-            class="attention-row card"
-            @click="goToRepro(item.animal_id)"
-          >
-            <div class="attention-top">
-              <span class="alert-cow mono">{{ item.tag_number }}</span>
-              <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
-              <AppIcon
-                v-if="item.muted"
-                name="bell-off"
-                :size="14"
-                class="muted-icon"
-                :title="t('breeding.muted')"
-              />
-              <span class="alert-badge overdue">{{ overdueLabel(item.alert_type) }}</span>
-            </div>
-            <button class="btn-secondary btn-sm-dismiss" @click.stop="openDismiss(item)">
-              {{ t('breeding.dismiss') }}
-            </button>
-          </div>
+            class="attention-row"
+            :tag="item.tag_number"
+            :name="item.animal_name"
+            :muted="item.muted"
+            :label="overdueLabel(item)"
+            badge-class="overdue"
+            dismissible
+            @open="goToRepro(item.animal_id)"
+            @dismiss="openDismiss(item, item.alert_type)"
+          />
         </section>
 
         <!-- Upcoming heats -->
@@ -77,24 +68,18 @@
             <h3 class="group-label">
               <AppIcon name="flame" :size="13" /> {{ t('breeding.upcoming.heats') }}
             </h3>
-            <div
+            <BreedingAlertRow
               v-for="ev in visibleHeats"
               :key="ev.id"
-              class="alert-row card"
-              @click="goToRepro(ev.animal_id)"
-            >
-              <span class="alert-cow mono">{{ ev.tag_number }}</span>
-              <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
-              <AppIcon
-                v-if="ev.muted"
-                name="bell-off"
-                :size="14"
-                class="muted-icon"
-                :title="t('breeding.muted')"
-              />
-              <span class="spacer" />
-              <span class="alert-badge heat">{{ alertLabel(ev.expected_next_heat) }}</span>
-            </div>
+              :tag="ev.tag_number"
+              :name="ev.animal_name"
+              :muted="ev.muted"
+              :label="heatLabel(ev)"
+              badge-class="heat"
+              dismissible
+              @open="goToRepro(ev.animal_id)"
+              @dismiss="openDismiss(ev, 'heat')"
+            />
             <button
               v-if="timeFilteredHeats.length > ALERT_PREVIEW"
               class="show-more-btn"
@@ -115,24 +100,18 @@
             <h3 class="group-label">
               <AppIcon name="baby" :size="13" /> {{ t('breeding.upcoming.calvings') }}
             </h3>
-            <div
+            <BreedingAlertRow
               v-for="ev in visibleCalvings"
               :key="ev.id"
-              class="alert-row card"
-              @click="goToRepro(ev.animal_id)"
-            >
-              <span class="alert-cow mono">{{ ev.tag_number }}</span>
-              <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
-              <AppIcon
-                v-if="ev.muted"
-                name="bell-off"
-                :size="14"
-                class="muted-icon"
-                :title="t('breeding.muted')"
-              />
-              <span class="spacer" />
-              <span class="alert-badge calving">{{ alertLabel(ev.expected_calving) }}</span>
-            </div>
+              :tag="ev.tag_number"
+              :name="ev.animal_name"
+              :muted="ev.muted"
+              :label="alertLabel(ev.expected_calving)"
+              badge-class="calving"
+              dismissible
+              @open="goToRepro(ev.animal_id)"
+              @dismiss="openDismiss(ev, 'calving')"
+            />
             <button
               v-if="timeFilteredCalvings.length > ALERT_PREVIEW"
               class="show-more-btn"
@@ -153,24 +132,18 @@
             <h3 class="group-label">
               <AppIcon name="stethoscope" :size="13" /> {{ t('breeding.upcoming.pregChecks') }}
             </h3>
-            <div
+            <BreedingAlertRow
               v-for="ev in visiblePregChecks"
               :key="ev.id"
-              class="alert-row card"
-              @click="goToRepro(ev.animal_id)"
-            >
-              <span class="alert-cow mono">{{ ev.tag_number }}</span>
-              <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
-              <AppIcon
-                v-if="ev.muted"
-                name="bell-off"
-                :size="14"
-                class="muted-icon"
-                :title="t('breeding.muted')"
-              />
-              <span class="spacer" />
-              <span class="alert-badge check">{{ alertLabel(ev.expected_preg_check) }}</span>
-            </div>
+              :tag="ev.tag_number"
+              :name="ev.animal_name"
+              :muted="ev.muted"
+              :label="alertLabel(ev.expected_preg_check)"
+              badge-class="check"
+              dismissible
+              @open="goToRepro(ev.animal_id)"
+              @dismiss="openDismiss(ev, 'preg_check')"
+            />
             <button
               v-if="timeFilteredPregChecks.length > ALERT_PREVIEW"
               class="show-more-btn"
@@ -185,31 +158,27 @@
           </div>
         </section>
 
-        <!-- Upcoming dry-offs -->
+        <!-- Upcoming dry-offs: Accept / Not yet (hides only the dry-off) -->
         <section v-if="timeFilteredDryOffs.length" class="section">
           <div class="alert-group">
             <h3 class="group-label">
               <AppIcon name="leaf" :size="13" /> {{ t('breeding.upcoming.dryOffs') }}
             </h3>
             <div v-for="ev in visibleDryOffs" :key="ev.id" class="card dryoff-card">
-              <div class="alert-row" @click="goToRepro(ev.animal_id)">
-                <span class="alert-cow mono">{{ ev.tag_number }}</span>
-                <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
-                <AppIcon
-                  v-if="ev.muted"
-                  name="bell-off"
-                  :size="14"
-                  class="muted-icon"
-                  :title="t('breeding.muted')"
-                />
-                <span class="spacer" />
-                <span class="alert-badge dryoff">{{ alertLabel(ev.expected_dry_off) }}</span>
-              </div>
+              <BreedingAlertRow
+                plain
+                :tag="ev.tag_number"
+                :name="ev.animal_name"
+                :muted="ev.muted"
+                :label="alertLabel(ev.expected_dry_off)"
+                badge-class="dryoff"
+                @open="goToRepro(ev.animal_id)"
+              />
               <div class="dryoff-actions">
                 <button class="btn-primary btn-sm-action" @click="acceptDryOff(ev)">
                   {{ t('breeding.dryOff.accept') }}
                 </button>
-                <button class="btn-secondary btn-sm-action" @click="openDismiss(ev)">
+                <button class="btn-secondary btn-sm-action" @click="openDismiss(ev, 'dry_off')">
                   {{ t('breeding.dryOff.reject') }}
                 </button>
               </div>
@@ -228,30 +197,22 @@
           </div>
         </section>
 
-        <!-- Heifers ready to breed -->
+        <!-- Heifers ready to breed (no event behind them: no Dismiss) -->
         <section v-if="timeFilteredHeifers.length" class="section">
           <div class="alert-group">
             <h3 class="group-label">
               <AppIcon name="sprout" :size="13" /> {{ t('breeding.upcoming.heifersReady') }}
             </h3>
-            <div
+            <BreedingAlertRow
               v-for="ev in visibleHeifers"
               :key="ev.id"
-              class="alert-row card"
-              @click="goToRepro(ev.animal_id)"
-            >
-              <span class="alert-cow mono">{{ ev.tag_number }}</span>
-              <span v-if="ev.animal_name" class="alert-name">{{ ev.animal_name }}</span>
-              <AppIcon
-                v-if="ev.muted"
-                name="bell-off"
-                :size="14"
-                class="muted-icon"
-                :title="t('breeding.muted')"
-              />
-              <span class="spacer" />
-              <span class="alert-badge heifer">{{ heiferLabel(ev.ready_date) }}</span>
-            </div>
+              :tag="ev.tag_number"
+              :name="ev.animal_name"
+              :muted="ev.muted"
+              :label="heiferLabel(ev.ready_date)"
+              badge-class="heifer"
+              @open="goToRepro(ev.animal_id)"
+            />
             <button
               v-if="timeFilteredHeifers.length > ALERT_PREVIEW"
               class="show-more-btn"
@@ -281,60 +242,41 @@
       <!-- Category filter — flat list -->
       <template v-else>
         <section v-if="filteredItems.length" class="section">
-          <div
-            v-for="item in filteredItems"
-            :key="item.id"
-            :class="item._isDryOff ? 'card dryoff-card' : 'alert-row card'"
-          >
+          <template v-for="item in filteredItems" :key="`${item.id}-${item._isOverdue}`">
             <!-- Dry-off card layout -->
-            <template v-if="item._isDryOff">
-              <div class="alert-row" @click="goToRepro(item.animal_id)">
-                <span class="alert-cow mono">{{ item.tag_number }}</span>
-                <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
-                <AppIcon
-                  v-if="item.muted"
-                  name="bell-off"
-                  :size="14"
-                  class="muted-icon"
-                  :title="t('breeding.muted')"
-                />
-                <span class="spacer" />
-                <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
-              </div>
+            <div v-if="item._isDryOff" class="card dryoff-card">
+              <BreedingAlertRow
+                plain
+                :tag="item.tag_number"
+                :name="item.animal_name"
+                :muted="item.muted"
+                :label="item._label"
+                :badge-class="item._badgeClass"
+                @open="goToRepro(item.animal_id)"
+              />
               <div class="dryoff-actions">
                 <button class="btn-primary btn-sm-action" @click="acceptDryOff(item)">
                   {{ t('breeding.dryOff.accept') }}
                 </button>
-                <button class="btn-secondary btn-sm-action" @click="openDismiss(item)">
+                <button class="btn-secondary btn-sm-action" @click="openDismiss(item, 'dry_off')">
                   {{ t('breeding.dryOff.reject') }}
                 </button>
               </div>
-            </template>
+            </div>
 
             <!-- Standard alert row -->
-            <template v-else>
-              <div class="alert-row-inner" @click="goToRepro(item.animal_id)">
-                <span class="alert-cow mono">{{ item.tag_number }}</span>
-                <span v-if="item.animal_name" class="alert-name">{{ item.animal_name }}</span>
-                <AppIcon
-                  v-if="item.muted"
-                  name="bell-off"
-                  :size="14"
-                  class="muted-icon"
-                  :title="t('breeding.muted')"
-                />
-                <span class="spacer" />
-                <span class="alert-badge" :class="item._badgeClass">{{ item._label }}</span>
-              </div>
-              <button
-                v-if="item._isOverdue"
-                class="btn-secondary btn-sm-dismiss"
-                @click.stop="openDismiss(item)"
-              >
-                {{ t('breeding.dismiss') }}
-              </button>
-            </template>
-          </div>
+            <BreedingAlertRow
+              v-else
+              :tag="item.tag_number"
+              :name="item.animal_name"
+              :muted="item.muted"
+              :label="item._label"
+              :badge-class="item._badgeClass"
+              :dismissible="item._alertType !== 'heifer_ready'"
+              @open="goToRepro(item.animal_id)"
+              @dismiss="openDismiss(item, item._alertType)"
+            />
+          </template>
         </section>
 
         <div v-else class="empty-state">
@@ -352,7 +294,7 @@
     <!-- Dismiss single dialog -->
     <ConfirmDialog
       :show="!!dismissTarget"
-      :message="t('breeding.dismissConfirm')"
+      :message="dismissMessage"
       :confirm-label="t('breeding.dismiss')"
       :cancel-label="t('common.cancel')"
       :loading="dismissing"
@@ -363,7 +305,7 @@
     <!-- Dismiss all dialog -->
     <ConfirmDialog
       :show="showDismissAll"
-      :message="t('breeding.dismissAllConfirm', { count: dismissAllIds.length })"
+      :message="t('breeding.dismissAllConfirm', { count: dismissAllItems.length })"
       :confirm-label="t('breeding.dismissAll')"
       :cancel-label="t('common.cancel')"
       :loading="dismissingAll"
@@ -380,6 +322,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/organisms/AppHeader.vue'
 import AppIcon from '../components/atoms/AppIcon.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
+import BreedingAlertRow from '../components/molecules/BreedingAlertRow.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { useToast } from '../composables/useToast'
 import { extractApiError, resolveError } from '../utils/apiError'
@@ -452,8 +395,11 @@ const timeFilteredAttention = computed(() =>
     isInTimeRange(i[attentionDateField[i.alert_type]])
   )
 )
+// A heat on its second day (heat_day 2, dated yesterday) is still due today
+const heatDate = (i) => (i.heat_day === 2 ? new Date().toISOString() : i.expected_next_heat)
+
 const timeFilteredHeats = computed(() =>
-  breedingStore.upcoming.heats.filter((i) => isInTimeRange(i.expected_next_heat))
+  breedingStore.upcoming.heats.filter((i) => isInTimeRange(heatDate(i)))
 )
 const timeFilteredCalvings = computed(() =>
   breedingStore.upcoming.calvings.filter((i) => isInTimeRange(i.expected_calving))
@@ -509,7 +455,7 @@ function countForTimeRange(range) {
   const att = u.needsAttention.filter((i) =>
     matchesTimeRange(i[attentionDateField[i.alert_type]], range)
   ).length
-  const h = u.heats.filter((i) => matchesTimeRange(i.expected_next_heat, range)).length
+  const h = u.heats.filter((i) => matchesTimeRange(heatDate(i), range)).length
   const c = u.calvings.filter((i) => matchesTimeRange(i.expected_calving, range)).length
   const p = u.pregChecks.filter((i) => matchesTimeRange(i.expected_preg_check, range)).length
   const d = u.dryOffs.filter((i) => matchesTimeRange(i.expected_dry_off, range)).length
@@ -591,19 +537,25 @@ const filteredItems = computed(() => {
     .map((i) => ({
       ...i,
       _isOverdue: true,
+      _alertType: i.alert_type,
       _badgeClass: 'overdue',
-      _label: overdueLabel(i.alert_type),
+      _label: overdueLabel(i),
       _isDryOff: cfg.isDryOff,
     }))
 
   const upcoming = breedingStore.upcoming[activeFilter.value]
-    .filter((i) => isInTimeRange(i[cfg.dateField]))
+    .filter((i) => isInTimeRange(cfg.alertType === 'heat' ? heatDate(i) : i[cfg.dateField]))
     .map((i) => ({
       ...i,
       _isOverdue: false,
+      _alertType: cfg.alertType,
       _badgeClass: cfg.badgeClass,
       _label:
-        cfg.alertType === 'heifer_ready' ? heiferLabel(i.ready_date) : alertLabel(i[cfg.dateField]),
+        cfg.alertType === 'heifer_ready'
+          ? heiferLabel(i.ready_date)
+          : cfg.alertType === 'heat'
+            ? heatLabel(i)
+            : alertLabel(i[cfg.dateField]),
       _isDryOff: cfg.isDryOff,
     }))
     .sort((a, b) => (a[cfg.dateField] || '').localeCompare(b[cfg.dateField] || ''))
@@ -619,8 +571,19 @@ const overdueLabels = {
   dry_off: 'breeding.alert.overdueDryOff',
 }
 
-function overdueLabel(alertType) {
-  return t(overdueLabels[alertType] || 'breeding.alert.overdue')
+// A late calving says how late she is: it stays until her calving is logged
+function overdueLabel(item) {
+  if (item.alert_type === 'calving' && item.days_late > 0) {
+    return t('breeding.alert.calvingDaysLate', { days: item.days_late })
+  }
+  return t(overdueLabels[item.alert_type] || 'breeding.alert.overdue')
+}
+
+// A heat shows on its expected day and the day after (heat_day 1, 2)
+function heatLabel(item) {
+  if (item.heat_day === 1) return t('breeding.alert.heatToday')
+  if (item.heat_day === 2) return t('breeding.alert.heatDay2')
+  return alertLabel(item.expected_next_heat)
 }
 
 function alertLabel(dateStr) {
@@ -648,24 +611,36 @@ function heiferLabel(dateStr) {
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
-const dismissTarget = ref(null)
+// The alert to hide: the event and which of its alerts (heat, preg_check, calving, dry_off)
+const dismissTarget = ref<{ item: any; alertType: string } | null>(null)
 const dismissing = ref(false)
 const showDismissAll = ref(false)
 const dismissingAll = ref(false)
-const dismissAllIds = ref([])
+const dismissAllItems = ref<Array<{ id: string; alert_type: string }>>([])
+
+const dismissMessage = computed(() =>
+  dismissTarget.value
+    ? t('breeding.dismissAlertConfirm', {
+        alert: t(`breeding.alertName.${dismissTarget.value.alertType}`),
+        tag: dismissTarget.value.item.tag_number,
+      })
+    : ''
+)
 
 function goToRepro(cowId) {
   router.push(`/animals/${cowId}/repro`)
 }
 
-function openDismiss(item) {
-  dismissTarget.value = item
+function openDismiss(item, alertType) {
+  dismissTarget.value = { item, alertType }
 }
 
 async function doDismiss() {
+  if (!dismissTarget.value) return
   dismissing.value = true
   try {
-    await breedingStore.dismissEvent(dismissTarget.value.id)
+    const { item, alertType } = dismissTarget.value
+    await breedingStore.dismissEvent(item.id, alertType)
   } catch (err) {
     if (!isOfflineError(err)) toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {
@@ -675,21 +650,24 @@ async function doDismiss() {
 }
 
 function openDismissAll() {
-  dismissAllIds.value = timeFilteredAttention.value.map((i) => i.id)
+  dismissAllItems.value = timeFilteredAttention.value.map((i) => ({
+    id: i.id,
+    alert_type: i.alert_type,
+  }))
   showDismissAll.value = true
 }
 
 async function doDismissAll() {
   dismissingAll.value = true
   try {
-    await breedingStore.dismissBatch(dismissAllIds.value)
+    await breedingStore.dismissBatch(dismissAllItems.value)
     await breedingStore.fetchUpcoming()
   } catch (err) {
     if (!isOfflineError(err)) toast.show(resolveError(extractApiError(err), t), 'error')
   } finally {
     dismissingAll.value = false
     showDismissAll.value = false
-    dismissAllIds.value = []
+    dismissAllItems.value = []
   }
 }
 
@@ -751,76 +729,6 @@ onMounted(() => {
   margin: 0;
 }
 
-.alert-row,
-.alert-row-inner {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.6rem;
-  padding: 0.65rem 0.85rem;
-  cursor: pointer;
-  transition: box-shadow 0.15s;
-}
-
-.alert-row:active,
-.alert-row-inner:active {
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-.alert-cow {
-  font-weight: 700;
-  font-size: 0.9rem;
-  color: var(--primary);
-}
-
-.muted-icon {
-  color: var(--text-secondary);
-  flex-shrink: 0;
-}
-
-.alert-name {
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-}
-
-.spacer {
-  flex: 1;
-}
-
-.alert-badge {
-  font-size: 0.75rem;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  padding: 0.2rem 0.6rem;
-  border-radius: 20px;
-}
-
-.alert-badge.heat {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
-}
-
-.alert-badge.calving {
-  background: color-mix(in srgb, #7b5ea7 12%, transparent);
-  color: #7b5ea7;
-}
-
-.alert-badge.check {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
-}
-
-.alert-badge.overdue {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-}
-
-.alert-badge.heifer,
-.alert-badge.dryoff {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
-}
-
 /* ── Attention section ── */
 .attention-section {
   background: color-mix(in srgb, var(--danger) 6%, transparent);
@@ -841,31 +749,13 @@ onMounted(() => {
 }
 
 .attention-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.65rem 0.85rem;
   background: var(--surface);
-  cursor: pointer;
-  transition: box-shadow 0.15s;
-}
-
-.attention-row:active {
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-.attention-top {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex: 1;
-  min-width: 0;
-  flex-wrap: wrap;
 }
 
 .btn-sm-dismiss {
   font-size: 0.72rem;
-  padding: 4px 10px;
+  padding: 4px 12px;
+  min-height: 44px;
   width: auto;
   flex-shrink: 0;
 }
@@ -874,11 +764,6 @@ onMounted(() => {
 .dryoff-card {
   padding: 0;
   overflow: hidden;
-}
-
-.dryoff-card .alert-row {
-  padding: 0.65rem 0.85rem;
-  cursor: pointer;
 }
 
 .dryoff-actions {

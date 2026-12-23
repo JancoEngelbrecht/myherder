@@ -1,11 +1,9 @@
 const { randomUUID } = require('crypto')
-const jwt = require('jsonwebtoken')
 const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
-const { WORKER_ID, DEFAULT_FARM_ID, seedUsers } = require('./helpers/setup')
-const { adminToken } = require('./helpers/tokens')
-const { jwtSecret } = require('../config/env')
+const { DEFAULT_FARM_ID, seedUsers } = require('./helpers/setup')
+const { adminToken, workerTokenWith } = require('./helpers/tokens')
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -16,22 +14,8 @@ afterAll(() => db.destroy())
 
 // ── Token helper ───────────────────────────────────────────────────────────
 
-/** Generate a Bearer token for the worker with specific permissions */
-function tokenWith(permissions) {
-  const payload = {
-    id: WORKER_ID,
-    farm_id: DEFAULT_FARM_ID,
-    username: 'test_worker',
-    full_name: 'Test Worker',
-    role: 'worker',
-    permissions,
-    language: 'en',
-    token_version: 0,
-  }
-  return `Bearer ${jwt.sign(payload, jwtSecret, { expiresIn: '1h' })}`
-}
-
-const noPerms = tokenWith([])
+// A worker whose user row has exactly these permissions (the server reads the row)
+const tokenWith = (permissions) => workerTokenWith(permissions)
 
 // ── Seed helpers ───────────────────────────────────────────────────────────
 
@@ -67,19 +51,22 @@ beforeAll(async () => {
 
 describe('can_record_milk permission', () => {
   it('returns 403 on POST /api/milk-records without permission', async () => {
-    const res = await request(app).post('/api/milk-records').set('Authorization', noPerms).send({
-      animal_id: animalId,
-      litres: 5,
-      session: 'morning',
-      recording_date: '2026-03-01',
-    })
+    const res = await request(app)
+      .post('/api/milk-records')
+      .set('Authorization', await tokenWith([]))
+      .send({
+        animal_id: animalId,
+        litres: 5,
+        session: 'morning',
+        recording_date: '2026-03-01',
+      })
     expect(res.status).toBe(403)
   })
 
   it('returns 201 on POST /api/milk-records with permission', async () => {
     const res = await request(app)
       .post('/api/milk-records')
-      .set('Authorization', tokenWith(['can_record_milk']))
+      .set('Authorization', await tokenWith(['can_record_milk']))
       .send({
         animal_id: animalId,
         litres: 5,
@@ -96,7 +83,7 @@ describe('can_log_issues permission', () => {
   it('returns 403 on POST /api/health-issues without permission', async () => {
     const res = await request(app)
       .post('/api/health-issues')
-      .set('Authorization', noPerms)
+      .set('Authorization', await tokenWith([]))
       .send({
         animal_id: animalId,
         issue_types: ['mastitis'],
@@ -108,7 +95,7 @@ describe('can_log_issues permission', () => {
   it('returns 201 on POST /api/health-issues with permission', async () => {
     const res = await request(app)
       .post('/api/health-issues')
-      .set('Authorization', tokenWith(['can_log_issues']))
+      .set('Authorization', await tokenWith(['can_log_issues']))
       .send({
         animal_id: animalId,
         issue_types: ['mastitis'],
@@ -124,7 +111,7 @@ describe('can_log_treatments permission', () => {
   it('returns 403 on POST /api/treatments without permission', async () => {
     const res = await request(app)
       .post('/api/treatments')
-      .set('Authorization', noPerms)
+      .set('Authorization', await tokenWith([]))
       .send({
         animal_id: animalId,
         medications: [{ medication_id: medicationId }],
@@ -136,7 +123,7 @@ describe('can_log_treatments permission', () => {
   it('returns 201 on POST /api/treatments with permission', async () => {
     const res = await request(app)
       .post('/api/treatments')
-      .set('Authorization', tokenWith(['can_log_treatments']))
+      .set('Authorization', await tokenWith(['can_log_treatments']))
       .send({
         animal_id: animalId,
         medications: [{ medication_id: medicationId }],
@@ -150,18 +137,21 @@ describe('can_log_treatments permission', () => {
 
 describe('can_log_breeding permission', () => {
   it('returns 403 on POST /api/breeding-events without permission', async () => {
-    const res = await request(app).post('/api/breeding-events').set('Authorization', noPerms).send({
-      animal_id: animalId,
-      event_type: 'heat_observed',
-      event_date: '2026-03-01T08:00:00.000Z',
-    })
+    const res = await request(app)
+      .post('/api/breeding-events')
+      .set('Authorization', await tokenWith([]))
+      .send({
+        animal_id: animalId,
+        event_type: 'heat_observed',
+        event_date: '2026-03-01T08:00:00.000Z',
+      })
     expect(res.status).toBe(403)
   })
 
   it('returns 201 on POST /api/breeding-events with permission', async () => {
     const res = await request(app)
       .post('/api/breeding-events')
-      .set('Authorization', tokenWith(['can_log_breeding']))
+      .set('Authorization', await tokenWith(['can_log_breeding']))
       .send({
         animal_id: animalId,
         event_type: 'heat_observed',
@@ -175,14 +165,16 @@ describe('can_log_breeding permission', () => {
 
 describe('can_view_analytics permission', () => {
   it('returns 403 on GET /api/analytics/herd-summary without permission', async () => {
-    const res = await request(app).get('/api/analytics/herd-summary').set('Authorization', noPerms)
+    const res = await request(app)
+      .get('/api/analytics/herd-summary')
+      .set('Authorization', await tokenWith([]))
     expect(res.status).toBe(403)
   })
 
   it('returns 200 on GET /api/analytics/herd-summary with permission', async () => {
     const res = await request(app)
       .get('/api/analytics/herd-summary')
-      .set('Authorization', tokenWith(['can_view_analytics']))
+      .set('Authorization', await tokenWith(['can_view_analytics']))
     expect(res.status).toBe(200)
   })
 })

@@ -61,6 +61,40 @@ export const PREGNANCY_END_EVENTS: readonly string[] = [
   'preg_check_negative',
 ]
 
+/**
+ * Alert types of an event that can be dismissed one by one (Phase 25,
+ * `dismissed_alerts`). Mirrors DISMISSABLE_ALERTS in server/helpers/breedingSchemas.ts.
+ */
+export const DISMISSABLE_ALERTS: readonly string[] = ['heat', 'preg_check', 'calving', 'dry_off']
+
+/**
+ * A heat alert stays "coming up" on the expected day and the day after (heat_day 1
+ * and 2), overdue from the second day after. Mirrors HEAT_WINDOW_DAYS in
+ * server/helpers/breedingSchemas.ts (clientParity test).
+ */
+export const HEAT_WINDOW_DAYS = 2
+
+/** The event's dismissed alert types (an array, also from an old row that holds JSON text). */
+export function dismissedAlerts(event: any): string[] {
+  let value = event?.dismissed_alerts
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      value = null
+    }
+  }
+  return Array.isArray(value) ? value : []
+}
+
+/**
+ * Is this alert of the event hidden? Yes when the whole event was dismissed (old
+ * `dismissed_at`) or this alert type was. Server: whereAlertNotDismissed.
+ */
+export function isAlertDismissed(event: any, alertType: string): boolean {
+  return !!event?.dismissed_at || dismissedAlerts(event).includes(alertType)
+}
+
 /** Instant of the animal's latest pregnancy-ending event (on or before `beforeMs`), or -Infinity. */
 export function lastPregnancyEndMs(events: any[], beforeMs = Infinity): number {
   let last = -Infinity

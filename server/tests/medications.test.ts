@@ -111,20 +111,7 @@ describe('POST /api/medications', () => {
   })
 
   it('returns 403 for a token without can_manage_medications', async () => {
-    const jwt = require('jsonwebtoken')
-    const { jwtSecret } = require('../config/env')
-    const { WORKER_ID, DEFAULT_FARM_ID } = require('./helpers/setup')
-    const noPermToken = `Bearer ${jwt.sign(
-      {
-        id: WORKER_ID,
-        farm_id: DEFAULT_FARM_ID,
-        role: 'worker',
-        permissions: [],
-        token_version: 0,
-      },
-      jwtSecret,
-      { expiresIn: '1h' }
-    )}`
+    const noPermToken = await workerTokenWith([])
 
     const res = await request(app)
       .post('/api/medications')
@@ -201,7 +188,7 @@ describe('GET /api/medications query validation', () => {
 
 describe('GET /api/medications permission enforcement', () => {
   it('returns 403 for worker without can_log_treatments', async () => {
-    const token = workerTokenWith([])
+    const token = await workerTokenWith([])
     const res = await request(app).get('/api/medications').set('Authorization', token)
     expect(res.status).toBe(403)
   })

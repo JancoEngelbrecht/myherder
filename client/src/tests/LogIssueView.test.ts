@@ -6,10 +6,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
 let mockRouteQuery = {}
+let mockRouteParams: Record<string, string> = {}
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
-    params: {},
+    get params() {
+      return mockRouteParams
+    },
     get query() {
       return mockRouteQuery
     },
@@ -160,6 +163,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
   mockRouteQuery = {}
+  mockRouteParams = {}
 })
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -296,5 +300,83 @@ describe('LogIssueView', () => {
     await flushPromises()
 
     expect((wrapper.vm as any).form.animal_id).toBe('new-animal-456')
+  })
+})
+
+// ── Edit mode (Phase 28) ─────────────────────────────────────────────────────
+
+describe('LogIssueView edit mode', () => {
+  const ISSUE = {
+    id: 'issue-9',
+    animal_id: 'cow-9',
+    tag_number: '009',
+    animal_name: 'Daisy',
+    issue_types: ['mastitis'],
+    severity: 'medium',
+    affected_teats: ['front_left'],
+    description: 'Swollen',
+    observed_at: '2026-11-01T06:00:00.000Z',
+    status: 'open',
+  }
+
+  async function editWrapper() {
+    mockRouteParams = { id: 'issue-9' }
+    const { useHealthIssuesStore } = await import('../stores/healthIssues')
+    const store = useHealthIssuesStore()
+    vi.spyOn(store, 'fetchOne').mockResolvedValue({ ...ISSUE })
+    const update = vi.spyOn(store, 'update').mockResolvedValue({ ...ISSUE })
+    const wrapper = createWrapper()
+    await flushPromises()
+    return { wrapper, update }
+  }
+
+  it('prefills the form and shows the animal read-only', async () => {
+    const { wrapper } = await editWrapper()
+    expect(wrapper.find('.cow-search-dropdown').exists()).toBe(false)
+    expect(wrapper.find('.cow-readonly').text()).toContain('009')
+    expect(wrapper.find('.issue-btn.selected').text()).toContain('Mastitis')
+    expect(wrapper.find('.severity-btn.selected').classes()).toContain('sev-medium')
+    expect((wrapper.find('#description').element as HTMLTextAreaElement).value).toBe('Swollen')
+    expect(wrapper.findComponent(stubs.TeatSelector).props('modelValue')).toEqual(['front_left'])
+  })
+
+  it('sends only the fields that changed, then goes back to the issue', async () => {
+    const { wrapper, update } = await editWrapper()
+    await wrapper.findAll('.severity-btn')[2].trigger('click')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('issue-9', { severity: 'high' })
+    expect(mockReplace).toHaveBeenCalledWith('/issues/issue-9')
+  })
+
+  it('nothing changed: no save, just back to the issue', async () => {
+    const { wrapper, update } = await editWrapper()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).not.toHaveBeenCalled()
+    expect(mockReplace).toHaveBeenCalledWith('/issues/issue-9')
+  })
+
+  it('saved teats stay on load, even when the issue type no longer asks for teats', async () => {
+    mockRouteParams = { id: 'issue-9' }
+    const { useHealthIssuesStore } = await import('../stores/healthIssues')
+    const store = useHealthIssuesStore()
+    vi.spyOn(store, 'fetchOne').mockResolvedValue({ ...ISSUE, issue_types: ['lameness'] })
+    const update = vi.spyOn(store, 'update').mockResolvedValue({ ...ISSUE })
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.find('#description').setValue('Changed')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('issue-9', { description: 'Changed' })
+  })
+
+  it('a locked-animal refusal shows its own message', async () => {
+    const { wrapper, update } = await editWrapper()
+    update.mockRejectedValue({ response: { data: { code: 'ANIMAL_LOCKED' } } })
+    await wrapper.findAll('.severity-btn')[0].trigger('click')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.form-error').text()).toContain('errors.animalLocked')
   })
 })

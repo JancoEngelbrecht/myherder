@@ -18,6 +18,7 @@ const {
   STATUS_TRANSITIONS,
   HEIFER_EVENTS,
   PREGNANCY_END_EVENTS,
+  DISMISSABLE_ALERTS,
   createSchema: baseCreateSchema,
   updateSchema,
 } = require('../../helpers/breedingSchemas')
@@ -27,28 +28,48 @@ import type { WriteContext } from './context'
 export const entityType = 'breedingEvents'
 export const table = 'breeding_events'
 export const softDelete = false
-export const jsonColumns = ['heat_signs', 'calving_details'] as const
+export const jsonColumns = ['heat_signs', 'calving_details', 'dismissed_alerts'] as const
 export const readPermission = 'can_log_breeding'
 
 const PERMISSION = 'can_log_breeding'
 const AUDIT_TYPE = 'breeding_event'
 const INSEMINATION_TYPES = ['ai_insemination', 'bull_service', 'ram_service']
 
+// Which alerts of an event were dismissed (Phase 25): a unique list of alert types
+const alertTypeSchema = Joi.string().valid(...DISMISSABLE_ALERTS)
+const dismissedAlertsSchema = Joi.array().items(alertTypeSchema).unique().max(4).allow(null)
+
 export const createSchema = baseCreateSchema.keys({
   id: Joi.string().uuid(),
   // An event logged and dismissed while offline arrives as one create
   dismissed_at: Joi.string().isoDate().allow(null),
   dismiss_reason: Joi.string().max(500).allow(null, ''),
+  dismissed_alerts: dismissedAlertsSchema,
 })
 
+// Without alert_type: the old whole-event dismiss (old app versions)
 const dismissSchema = Joi.object({
   reason: Joi.string().max(500).allow(null, '').optional(),
+  alert_type: alertTypeSchema.optional(),
 })
 
+// `ids` (old: whole events) or `items` (one alert of each event)
 export const dismissBatchSchema = Joi.object({
-  ids: Joi.array().items(Joi.string().uuid()).min(1).max(100).required(),
+  ids: Joi.array().items(Joi.string().uuid()).min(1).max(100),
+  items: Joi.array()
+    .items(
+      Joi.object({ id: Joi.string().uuid().required(), alert_type: alertTypeSchema.required() })
+    )
+    .min(1)
+    .max(100),
   reason: Joi.string().max(500).allow(null, '').optional(),
-})
+}).xor('ids', 'items')
+
+/** The stored list plus the incoming one, without repeats (a dismiss is never undone here). */
+function unionAlerts(stored: unknown, incoming: unknown): string[] {
+  const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : [])
+  return [...new Set([...list(stored), ...list(incoming)])]
+}
 
 /**
  * Old app versions sent the form's local time with no timezone ('2026-11-17T11:47'),
@@ -232,7 +253,9 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
     ...autoDates,
     dismissed_at: value.dismissed_at ? now : null,
     dismissed_by: value.dismissed_at ? ctx.user.id : null,
-    dismiss_reason: value.dismissed_at ? value.dismiss_reason || null : null,
+    dismiss_reason:
+      value.dismissed_at || value.dismissed_alerts?.length ? value.dismiss_reason || null : null,
+    dismissed_alerts: value.dismissed_alerts?.length ? encodeJson(value.dismissed_alerts) : null,
     recorded_by: ctx.user.id,
     created_at: now,
     updated_at: now,
@@ -248,6 +271,10 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
 /**
  * Diff-based update. Dismissing is open to anyone who can log breeding;
  * every other field change is admin-only (same as the REST routes).
+ * Dismissed alerts are added to the stored list, never removed. A patch that
+ * only dismisses is never refused as stale: a device that dismissed offline
+ * (or whose first try reached the server on a weak signal) must not lose it
+ * because the event changed meanwhile.
  */
 export async function update(
   ctx: WriteContext,
@@ -257,7 +284,6 @@ export async function update(
 ) {
   assertAllowed(ctx, { permission: PERMISSION })
   const existing = await findInFarm(ctx, table, id, 'Breeding event not found')
-  assertNotStale(existing, options.baseUpdatedAt)
 
   const decoded = decodeJson({ ...patch }, jsonColumns)
   const current = decodeJson({ ...existing }, jsonColumns)
@@ -265,8 +291,16 @@ export async function update(
   const value = validate(updateSchema, changedFields(current, decoded), { partial: true })
   const changes = changedFields(current, value)
   const wantsDismiss = !!decoded.dismissed_at && !existing.dismissed_at
+  const incomingAlerts = validate(Joi.object({ dismissed_alerts: dismissedAlertsSchema }), {
+    dismissed_alerts: decoded.dismissed_alerts ?? null,
+  }).dismissed_alerts
+  const storedAlerts = unionAlerts(current.dismissed_alerts, [])
+  const mergedAlerts = unionAlerts(storedAlerts, incomingAlerts)
+  const wantsAlertDismiss = mergedAlerts.length > storedAlerts.length
+  const dismissing = wantsDismiss || wantsAlertDismiss
 
-  if (!Object.keys(changes).length && !wantsDismiss) return parseRow({ ...existing })
+  if (Object.keys(changes).length) assertNotStale(existing, options.baseUpdatedAt)
+  if (!Object.keys(changes).length && !dismissing) return parseRow({ ...existing })
   if (Object.keys(changes).length && !isAdmin(ctx.user)) {
     throw new DomainError(403, 'Admin access required')
   }
@@ -305,10 +339,12 @@ export async function update(
     }
   }
 
-  if (wantsDismiss) {
-    updates.dismissed_at = now
+  if (dismissing) {
+    if (wantsDismiss) updates.dismissed_at = now
+    if (wantsAlertDismiss) updates.dismissed_alerts = encodeJson(mergedAlerts)
     updates.dismissed_by = ctx.user.id
-    updates.dismiss_reason = (decoded.dismiss_reason as string) || null
+    // A second dismiss without a reason keeps the first one's
+    updates.dismiss_reason = (decoded.dismiss_reason as string) || existing.dismiss_reason || null
   }
 
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
@@ -318,7 +354,7 @@ export async function update(
   const updated = { ...existing, ...updates }
   await audit(
     ctx,
-    wantsDismiss && !Object.keys(changes).length ? 'dismiss' : 'update',
+    dismissing && !Object.keys(changes).length ? 'dismiss' : 'update',
     AUDIT_TYPE,
     id,
     {
@@ -330,13 +366,50 @@ export async function update(
 }
 
 export async function dismiss(ctx: WriteContext, id: string, input: unknown) {
-  const { reason } = validate(dismissSchema, input || {})
+  const { reason, alert_type: alertType } = validate(dismissSchema, input || {})
+  if (alertType) return update(ctx, id, { dismissed_alerts: [alertType], dismiss_reason: reason })
   return update(ctx, id, { dismissed_at: new Date().toISOString(), dismiss_reason: reason })
+}
+
+/** One alert of each event; returns how many events changed. One audit entry. */
+async function dismissAlertsBatch(
+  ctx: WriteContext,
+  items: Array<{ id: string; alert_type: string }>,
+  reason: string | null | undefined
+) {
+  const now = new Date().toISOString()
+  const ids = [...new Set(items.map((i) => i.id))]
+  const rows = await ctx.trx(table).where('farm_id', ctx.farmId).whereIn('id', ids)
+  let dismissed = 0
+  for (const row of rows) {
+    const stored = unionAlerts(decodeJson({ ...row }, jsonColumns).dismissed_alerts, [])
+    const merged = unionAlerts(
+      stored,
+      items.filter((i) => i.id === row.id).map((i) => i.alert_type)
+    )
+    if (merged.length === stored.length) continue
+    await ctx
+      .trx(table)
+      .where({ id: row.id })
+      .where('farm_id', ctx.farmId)
+      .update({
+        dismissed_alerts: encodeJson(merged),
+        dismissed_by: ctx.user.id,
+        dismiss_reason: reason || row.dismiss_reason || null,
+        updated_at: now,
+      })
+    dismissed++
+  }
+  await audit(ctx, 'dismiss', AUDIT_TYPE, ids[0], {
+    newValues: { items, reason: reason || null, dismissed_count: dismissed },
+  })
+  return dismissed
 }
 
 export async function dismissBatch(ctx: WriteContext, input: unknown) {
   assertAllowed(ctx, { permission: PERMISSION })
-  const { ids, reason } = validate(dismissBatchSchema, input)
+  const { ids, items, reason } = validate(dismissBatchSchema, input)
+  if (items) return dismissAlertsBatch(ctx, items, reason)
   const now = new Date().toISOString()
   const dismissed = await ctx
     .trx(table)
@@ -353,6 +426,183 @@ export async function dismissBatch(ctx: WriteContext, input: unknown) {
     newValues: { ids, reason: reason || null, dismissed_count: dismissed },
   })
   return dismissed
+}
+
+// ── Breed timings changed: move the dates of open cycles (Phase 25) ──────────
+
+const TIMING_FIELDS = ['heat_cycle_days', 'preg_check_days', 'gestation_days', 'dry_off_days']
+const ALERT_OF_DATE: Record<string, string> = {
+  expected_next_heat: 'heat',
+  expected_preg_check: 'preg_check',
+  expected_calving: 'calving',
+  expected_dry_off: 'dry_off',
+}
+const DATE_FIELDS = Object.keys(ALERT_OF_DATE)
+const RECALC_TYPES = ['heat_observed', ...INSEMINATION_TYPES]
+
+const day10 = (value: unknown): string | null =>
+  value == null || value === ''
+    ? null
+    : value instanceof Date
+      ? value.toISOString().slice(0, 10)
+      : String(value).slice(0, 10)
+const toIso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value))
+
+// What calcDates uses when a breed leaves a timing empty
+const TIMING_DEFAULTS: Record<string, number> = {
+  heat_cycle_days: 21,
+  preg_check_days: 35,
+  gestation_days: 283,
+  dry_off_days: 60,
+}
+
+/** Did any of the four timings that are stored on events change (empty = the default)? */
+export function timingsChanged(before: Record<string, any>, after: Record<string, any>) {
+  const value = (row: Record<string, any>, f: string) =>
+    row?.[f] == null || row[f] === '' ? TIMING_DEFAULTS[f] : Number(row[f])
+  return TIMING_FIELDS.some((f) => value(before, f) !== value(after, f))
+}
+
+interface RecalcOptions {
+  breedTypeId?: string
+  animalId?: string
+  oldTimings: Record<string, any>
+  newTimings: Record<string, any>
+  dryRun?: boolean
+}
+
+interface RecalcEvent {
+  id: string
+  animal_id: string
+  tag_number: string
+  event_type: string
+  changes: Record<string, [string | null, string | null]>
+}
+
+/**
+ * Move the dates of every open cycle when the breed timings change: animals of the
+ * breed (or one animal), not deleted, not sold/dead; open cycle = its events after
+ * its latest calving, lambing, abortion or negative check. A date moves only when it
+ * still equals what the old timings gave (a date typed by hand is kept). A positive
+ * check's calving and dry-off follow its service the same way. A moved date lifts
+ * the dismissal of that alert (a new date is a new reminder). Changed rows get a
+ * new updated_at (devices pull them) and one audit entry each.
+ * @returns changed events, animals, how many dates were kept per field, and the list
+ */
+export async function recalcOpenCycles(ctx: WriteContext, options: RecalcOptions) {
+  const { breedTypeId, animalId, oldTimings, newTimings, dryRun = false } = options
+  if (!breedTypeId && !animalId) throw new Error('recalcOpenCycles needs a breed or an animal')
+  // A whole breed: admin (breed settings). One animal: its caller checked the
+  // animal permission (a worker who may manage animals may change her breed).
+  if (!animalId) assertAllowed(ctx, { adminOnly: true })
+
+  const animalsQuery = ctx
+    .trx('animals')
+    .where('farm_id', ctx.farmId)
+    .whereNull('deleted_at')
+    .whereNotIn('status', ['sold', 'dead'])
+  if (animalId) animalsQuery.where('id', animalId)
+  else animalsQuery.where('breed_type_id', breedTypeId)
+  const animals = await animalsQuery.clone().select('id', 'tag_number')
+  const tagOf = new Map(animals.map((a: any) => [a.id, a.tag_number]))
+  const result = {
+    changed: 0,
+    animals: 0,
+    kept: Object.fromEntries(DATE_FIELDS.map((f) => [f, 0])) as Record<string, number>,
+    events: [] as RecalcEvent[],
+  }
+  if (!animals.length) return result
+
+  const rows = await ctx
+    .trx(table)
+    .where('farm_id', ctx.farmId)
+    .whereIn('animal_id', animalsQuery.clone().select('id'))
+  const byAnimal = new Map<string, any[]>()
+  for (const row of rows) {
+    if (!byAnimal.has(row.animal_id)) byAnimal.set(row.animal_id, [])
+    byAnimal.get(row.animal_id)!.push(row)
+  }
+
+  const now = new Date().toISOString()
+  const changedAnimals = new Set<string>()
+  for (const [aid, list] of byAnimal) {
+    const cycleStart = Math.max(
+      -Infinity,
+      ...list
+        .filter((e) => PREGNANCY_END_EVENTS.includes(e.event_type))
+        .map((e) => toMs(e.event_date))
+    )
+    const open = list
+      .filter((e) => toMs(e.event_date) > cycleStart)
+      .sort((a, b) => toMs(a.event_date) - toMs(b.event_date))
+    const oldOf = (e: any) => calcDates(e.event_type, toIso(e.event_date), oldTimings)
+    const newOf = (e: any) => calcDates(e.event_type, toIso(e.event_date), newTimings)
+
+    for (const e of open) {
+      let target: { old: Record<string, any>; next: Record<string, any> } | null = null
+      let fields = DATE_FIELDS
+      if (RECALC_TYPES.includes(e.event_type)) {
+        target = { old: oldOf(e), next: newOf(e) }
+      } else if (e.event_type === 'preg_check_positive') {
+        // Its calving and dry-off came from the service of this pregnancy
+        const service = open
+          .filter(
+            (s) =>
+              INSEMINATION_TYPES.includes(s.event_type) &&
+              s.expected_calving &&
+              toMs(s.event_date) <= toMs(e.event_date)
+          )
+          .pop()
+        if (service) target = { old: oldOf(service), next: newOf(service) }
+        fields = ['expected_calving', 'expected_dry_off']
+      }
+      if (!target) continue
+
+      const changes: Record<string, [string | null, string | null]> = {}
+      for (const f of fields) {
+        const stored = day10(e[f])
+        if (stored == null) continue
+        if (stored === target.old[f]) {
+          if (target.next[f] !== stored) changes[f] = [stored, target.next[f]]
+        } else if (stored !== target.next[f]) {
+          result.kept[f]++
+        }
+      }
+      if (!Object.keys(changes).length) continue
+
+      result.changed++
+      changedAnimals.add(aid)
+      result.events.push({
+        id: e.id,
+        animal_id: aid,
+        tag_number: String(tagOf.get(aid) ?? ''),
+        event_type: e.event_type,
+        changes,
+      })
+      if (dryRun) continue
+
+      const updates: Record<string, unknown> = { updated_at: now }
+      for (const [f, [, next]] of Object.entries(changes)) updates[f] = next
+      const moved = Object.keys(changes).map((f) => ALERT_OF_DATE[f])
+      const dismissed = unionAlerts(decodeJson({ ...e }, jsonColumns).dismissed_alerts, [])
+      const still = dismissed.filter((type) => !moved.includes(type))
+      if (still.length !== dismissed.length) {
+        updates.dismissed_alerts = still.length ? encodeJson(still) : null
+      }
+      await ctx.trx(table).where({ id: e.id }).where('farm_id', ctx.farmId).update(updates)
+      await audit(ctx, 'update', AUDIT_TYPE, e.id, {
+        oldValues: Object.fromEntries(Object.entries(changes).map(([f, [old]]) => [f, old])),
+        newValues: {
+          ...Object.fromEntries(Object.entries(changes).map(([f, [, next]]) => [f, next])),
+          ...('dismissed_alerts' in updates ? { dismissed_alerts: still } : {}),
+          _breed_settings_change: breedTypeId ?? null,
+          ...(animalId ? { _animal_breed_change: animalId } : {}),
+        },
+      })
+    }
+  }
+  result.animals = changedAnimals.size
+  return result
 }
 
 export async function remove(ctx: WriteContext, id: string) {
@@ -377,4 +627,6 @@ module.exports = {
   dismiss,
   dismissBatch,
   remove,
+  recalcOpenCycles,
+  timingsChanged,
 }

@@ -18,6 +18,11 @@ interface OfflineCrudOptions {
   localExtras?: (payload: Record<string, any>) => Record<string, any>
   /** The server deactivates instead of deleting (medications): mirror that offline. */
   deleteDeactivates?: boolean
+  /**
+   * Fields of the server's update answer that are not part of the row (e.g. breed
+   * types' recalculated_events): kept off the device's copy, given to the caller.
+   */
+  responseExtras?: readonly string[]
 }
 
 export function offlineCrud({
@@ -26,6 +31,7 @@ export function offlineCrud({
   list,
   localExtras,
   deleteDeactivates = false,
+  responseExtras = [],
 }: OfflineCrudOptions) {
   const table = () => (db as any)[entityType]
 
@@ -52,7 +58,8 @@ export function offlineCrud({
     return row
   }
 
-  async function update(id: string, data: any) {
+  /** Update, and say whether it was queued (no signal) and what extras the server sent. */
+  async function updateWithInfo(id: string, data: any) {
     const existing = await table().get(id)
     const patch = JSON.parse(JSON.stringify(data))
     const { result, queued } = await writeThrough({
@@ -63,10 +70,22 @@ export function offlineCrud({
       baseUpdatedAt: existing?.updated_at ?? null,
       request: async (config) => (await api.put(`${endpoint}/${id}`, patch, config)).data,
     })
-    const row = queued ? { ...existing, ...patch, id } : result
+    const extras: Record<string, unknown> = {}
+    let row = queued ? { ...existing, ...patch, id } : result
+    if (!queued && row && responseExtras.length) {
+      row = { ...row }
+      for (const key of responseExtras) {
+        if (key in row) extras[key] = row[key]
+        delete row[key]
+      }
+    }
     await table().put(row)
     replaceInList(row)
-    return row
+    return { row, queued, extras }
+  }
+
+  async function update(id: string, data: any) {
+    return (await updateWithInfo(id, data)).row
   }
 
   async function remove(id: string) {
@@ -97,5 +116,5 @@ export function offlineCrud({
     }
   }
 
-  return { create, update, remove }
+  return { create, update, updateWithInfo, remove }
 }

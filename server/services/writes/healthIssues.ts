@@ -2,11 +2,18 @@
 import { randomUUID } from 'crypto'
 const Joi = require('joi')
 const { DomainError, validate } = require('./context')
-const { assertAllowed } = require('./policy')
-const { findAnimal, findInFarm, findExistingForCreate, assertNotStale } = require('./lookups')
+const { assertAllowed, assertOwnerOrAdmin } = require('./policy')
+const {
+  findAnimal,
+  findInFarm,
+  findExistingForCreate,
+  assertNotStale,
+  changedFields,
+} = require('./lookups')
 const { decodeJson, encodeJson } = require('./jsonColumns')
 const { recordTombstone } = require('./tombstones')
 const { audit } = require('./audit')
+const treatmentWrites = require('./treatments')
 import type { WriteContext } from './context'
 
 export const entityType = 'healthIssues'
@@ -40,6 +47,18 @@ export const statusSchema = Joi.object({
   status: Joi.string()
     .valid(...STATUSES)
     .required(),
+})
+
+/** Fields an edit may change (Phase 28). The animal stays locked; status has its own rule. */
+export const editSchema = Joi.object({
+  issue_types: Joi.array().items(Joi.string().min(1).max(50)).min(1),
+  severity: Joi.string().valid('low', 'medium', 'high'),
+  affected_teats: Joi.array()
+    .items(Joi.string().valid(...TEAT_POSITIONS))
+    .allow(null),
+  description: Joi.string().max(2000).allow('', null),
+  observed_at: Joi.string().isoDate(),
+  status: Joi.string().valid(...STATUSES),
 })
 
 /** Same codec as pull/REST responses: JSON text → arrays. */
@@ -77,7 +96,10 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   return { created: true, row: parseRow({ ...row }) }
 }
 
-/** Only the status of a health issue can change after it is logged. */
+/**
+ * Status change (anyone with the permission) and, from Phase 28, an edit of the
+ * issue's fields (admin or whoever reported it). The animal can't be changed.
+ */
 export async function update(
   ctx: WriteContext,
   id: string,
@@ -87,19 +109,46 @@ export async function update(
   assertAllowed(ctx, { permission: PERMISSION })
   const existing = await findInFarm(ctx, table, id, 'Health issue not found')
   assertNotStale(existing, options.baseUpdatedAt)
+  const current = parseRow({ ...existing })
 
-  const value = validate(statusSchema, patch, { partial: true })
-  if (!value.status || value.status === existing.status) return parseRow({ ...existing })
+  const incoming = decodeJson({ ...patch }, jsonColumns)
+  if (incoming.animal_id !== undefined && incoming.animal_id !== existing.animal_id) {
+    throw new DomainError(400, 'The animal of a health issue cannot be changed', {
+      code: 'ANIMAL_LOCKED',
+      body: { code: 'ANIMAL_LOCKED' },
+    })
+  }
+  delete incoming.animal_id
+  delete incoming.id
+  // Unchanged fields of a cached full record are ignored, never re-validated
+  const value = validate(editSchema, changedFields(current, incoming), { partial: true })
+  const changes = changedFields(current, value)
+  if (!Object.keys(changes).length) return current
+
+  const { status, ...fields } = changes
+  if (Object.keys(fields).length) assertOwnerOrAdmin(ctx, existing, 'reported_by')
 
   const now = new Date().toISOString()
-  const updates: Record<string, unknown> = { status: value.status, updated_at: now }
-  if (value.status === 'resolved' && !existing.resolved_at) updates.resolved_at = now
+  const updates: Record<string, unknown> = { ...fields, updated_at: now }
+  for (const col of jsonColumns) {
+    if (col in updates) updates[col] = encodeJson(updates[col])
+  }
+  if (status) {
+    updates.status = status
+    if (status === 'resolved' && !existing.resolved_at) updates.resolved_at = now
+  }
 
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).update(updates)
-  await audit(ctx, 'status_change', AUDIT_TYPE, id, {
-    oldValues: { status: existing.status },
-    newValues: { status: value.status },
-  })
+  if (status) {
+    await audit(ctx, 'status_change', AUDIT_TYPE, id, {
+      oldValues: { status: existing.status },
+      newValues: { status },
+    })
+  }
+  if (Object.keys(fields).length) {
+    const before = Object.fromEntries(Object.keys(fields).map((k) => [k, current[k]]))
+    await audit(ctx, 'update', AUDIT_TYPE, id, { oldValues: before, newValues: fields })
+  }
   return parseRow({ ...existing, ...updates })
 }
 
@@ -107,20 +156,21 @@ export async function remove(ctx: WriteContext, id: string) {
   assertAllowed(ctx, { adminOnly: true })
   const existing = await findInFarm(ctx, table, id, 'Health issue not found')
 
+  // Phase 28: the issue's treatments go with it (each with its own tombstone + audit)
   const linked = await ctx
     .trx('treatments')
     .where('farm_id', ctx.farmId)
     .where('health_issue_id', id)
-    .count('* as count')
-    .first()
-  if (Number(linked.count) > 0) {
-    throw new DomainError(409, 'Cannot delete: issue has linked treatments')
-  }
+    .orderBy('id')
+    .pluck('id')
+  for (const treatmentId of linked) await treatmentWrites.remove(ctx, treatmentId)
 
   await ctx.trx('health_issue_comments').where({ health_issue_id: id }).delete()
   await ctx.trx(table).where({ id }).where('farm_id', ctx.farmId).delete()
   await recordTombstone(ctx, entityType, id)
-  await audit(ctx, 'delete', AUDIT_TYPE, id, { oldValues: existing })
+  await audit(ctx, 'delete', AUDIT_TYPE, id, {
+    oldValues: linked.length ? { ...existing, _deleted_treatments: linked } : existing,
+  })
 }
 
 // ── Comments (online only — not part of the sync model) ──
@@ -170,6 +220,7 @@ module.exports = {
   readPermission,
   createSchema,
   statusSchema,
+  editSchema,
   parseRow,
   create,
   update,
