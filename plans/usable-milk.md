@@ -187,11 +187,11 @@ These override the Contract and Slices below where they differ.
 
 | Slice | What | Depends on | Can run alongside | Status |
 |---|---|---|---|---|
-| A1 | Server: `milk_use`, `last_calving_date` | — | — | TODO |
-| A2 | Server: totals + reports | A1 | A3 | TODO |
-| A3 | Client: calf banner, choice, footer | A1, 26.3 | A2 | TODO |
-| A4 | Client: history, analytics, report names | A2, A3 | — | TODO |
-| A5 | Part A: docs, gate, review, ship | A1-A4 | — | TODO |
+| A1 | Server: `milk_use`, `last_calving_date` | — | — | DONE |
+| A2 | Server: totals + reports | A1 | A3 | DONE |
+| A3 | Client: calf banner, choice, footer | A1, 26.3 | A2 | DONE |
+| A4 | Client: history, analytics, report names | A2, A3 | — | DONE |
+| A5 | Part A: docs, gate, review, ship | A1-A4 | — | IN PROGRESS |
 | B1 | Server: milk taken out + totals + reports | A5 | — | TODO |
 | B2 | Client: bar, offline, footer, chart | B1 | — | TODO |
 | B3 | Part B: docs, gate, review, ship | B2 | — | TODO |
@@ -200,48 +200,48 @@ These override the Contract and Slices below where they differ.
 
 ### A1: Server: milk use and calving date
 **Owns:** `server/migrations/051_milk_use_and_last_calving.js` (new), `server/services/writes/milkRecords.ts`, `server/services/writes/breedingEvents.ts`, `server/services/writes/animals.ts` (strip only), `server/routes/animals.ts` (alias only), `server/tests/{milkRecords,breedingEvents,animals,sync}.test.ts`, `server/tests/migration051.test.ts` (new)
-- [ ] Migration, idempotent, with `down`; both backfills
-- [ ] `milk_use` input rules; withdrawal wins
-- [ ] `refreshLastCalving()` on create, update, remove
-- [ ] Column replaces the alias in `GET /api/animals`
-- [ ] Tests, milk: each `milk_use` sets the flag; `calf`/`used` under withdrawal → `withdrawal`; old-app litres edit keeps `calf`; old-app create with `true` → `withdrawal`; leaving `withdrawal` clears the reason; other worker 403; the same through sync push
-- [ ] Tests, calving: 00:30 farm time gives the farm's day; older backfilled calving changes nothing; date edit, type edit and delete recompute; no `updated_at` bump when unchanged; a milk-only worker's pull has the date; client can't set it
+- [x] Migration, idempotent, with `down`; both backfills
+- [x] `milk_use` input rules; withdrawal wins
+- [x] `refreshLastCalving()` on create, update, remove
+- [x] Column replaces the alias in `GET /api/animals`
+- [x] Tests, milk: each `milk_use` sets the flag; `calf`/`used` under withdrawal → `withdrawal`; old-app litres edit keeps `calf`; old-app create with `true` → `withdrawal`; leaving `withdrawal` clears the reason; other worker 403; the same through sync push
+- [x] Tests, calving: 00:30 farm time gives the farm's day; older backfilled calving changes nothing; date edit, type edit and delete recompute; no `updated_at` bump when unchanged; a milk-only worker's pull has the date; client can't set it
 - **Verify:** `npm test -- --testPathPatterns="milkRecords|breeding|animals|sync|architecture|migration051"` · `npm run test:mysql` · `npm run lint`
 - **Commit:** `feat(29-A1): milk can go to the calf; animals keep their last calving date`
 
 ### A2: Server: totals and reports
 **Owns:** `server/helpers/usableMilk.ts` (new), `server/routes/analytics/{kpi,financial}.ts`, `server/routes/milkRecords.ts` (`/summary`), `server/routes/reports/{shared,production}.ts`, `server/services/reportService.ts`, `server/tests/analytics/{kpi,financial}.test.ts`, `server/tests/reports.test.ts`, `server/tests/milkSummary.test.ts` (new)
-- [ ] Helper; every row of the "places that sum litres" table
-- [ ] `summaryRows` + section rows in PDF and Excel
-- [ ] Both reports
-- [ ] Tests: one shared data set (normal, used, calf, withdrawal): given = usable + calf + withdrawal in summary, trends and both reports; top producers still count calf milk; a cow with only calf milk is not on the production report; other reports unchanged; empty period text
+- [x] Helper; every row of the "places that sum litres" table
+- [x] `summaryRows` + section rows in PDF and Excel
+- [x] Both reports
+- [x] Tests: one shared data set (normal, used, calf, withdrawal): given = usable + calf + withdrawal in summary, trends and both reports; top producers still count calf milk; a cow with only calf milk is not on the production report; other reports unchanged; empty period text
 - **Verify:** `npm test -- --testPathPatterns="analytics|reports|milkSummary"` · `npm run lint`
 - **Commit:** `feat(29-A2): production totals count usable milk only`
 
 ### A3: Client: milk screen
 **Owns:** `client/src/utils/calfMilk.ts` (new), `client/src/stores/milkRecords.ts`, `client/src/stores/breedingEvents.ts` (`applyEventLocally`, edit, delete), `client/src/components/molecules/MilkEntryCard.vue`, `client/src/views/MilkRecordingView.vue`, i18n `milkRecording.*` (en + af), their tests + `client/src/tests/calfMilk.test.ts` (new)
-- [ ] `calfMilk.ts`; store `milkUse`; banner + buttons; footer
-- [ ] `last_calving_date` set locally, offline too
-- [ ] Tests, rule: day 1 and 5 in, day 6 and the day before out; month and year change; older session date; remembered Use; `NULL` rows ignored; session order within a day
-- [ ] Tests, saving: choice before litres goes with the create; choice on a saved record sends only `milk_use`; litres edit keeps Use; opening a session saves nothing; withdrawal hides the buttons; withdrawal answer arriving late; offline create + change folds; a refresh during a pending choice doesn't undo it; clearing the litres box; 409 adopts the other worker's choice
+- [x] `calfMilk.ts`; store `milkUse`; banner + buttons; footer
+- [x] `last_calving_date` set locally, offline too
+- [x] Tests, rule: day 1 and 5 in, day 6 and the day before out; month and year change; older session date; remembered Use; `NULL` rows ignored; session order within a day
+- [x] Tests, saving: choice before litres goes with the create; choice on a saved record sends only `milk_use`; litres edit keeps Use; opening a session saves nothing; withdrawal hides the buttons; withdrawal answer arriving late; offline create + change folds; a refresh during a pending choice doesn't undo it; clearing the litres box; 409 adopts the other worker's choice
 - **Verify:** `cd client && npx vitest run src/tests/calfMilk.test.ts src/tests/MilkEntryCard.test.ts src/tests/MilkRecordingView.test.ts src/tests/MilkRecordingView.withdrawal.test.ts src/tests/milkRecords.store.test.ts` · `npm --prefix client run typecheck` · `npm run lint`
 - **Commit:** `feat(29-A3): milk screen advises calf milk for 5 days, the worker decides`
 
 ### A4: Client: history, analytics, reports
 **Owns:** `client/src/components/molecules/MilkRecordCard.vue`, `client/src/views/MilkHistoryView.vue`, `client/src/views/AnalyticsView.vue`, `client/src/views/analytics/FinancialView.vue`, i18n `milkHistory.*`, `analytics.*`, `reports.types.*` (en + af), their tests
-- [ ] History: "Calf" badge apart from "Discarded"; the filter keeps finding both; page sum labelled "given"
-- [ ] KPI and revenue labelled usable; stacked "Milk not sold" chart; report name + description
-- [ ] Tests for each
+- [x] History: "Calf" badge apart from "Discarded"; the filter keeps finding both; page sum labelled "given"
+- [x] KPI and revenue labelled usable; stacked "Milk not sold" chart; report name + description
+- [x] Tests for each
 - **Verify:** `cd client && npm run test:run` · `npm --prefix client run typecheck` · `npm run lint`
 - **Commit:** `feat(29-A4): calf milk and usable litres named in history, analytics and reports`
 
 ### A5: Ship Part A
 **Owns:** `CLAUDE.md`, `PLAN.md`, this file, help text for the milk screen (en + af)
-- [ ] CLAUDE.md: `milk_use` rules, `last_calving_date`, given and usable, changed endpoints
+- [x] docs/reference (api.md, breeding.md, offline-sync.md; CLAUDE.md now points there): `milk_use` rules, `last_calving_date`, given and usable, changed endpoints
 - [ ] Full gate: `npm test`, client `test:run`, lint, typecheck, `npm run knip`, `npm run test:mysql`; `npm run build`, then `npm run test:weak-signal`
 - [ ] Manual (dev, Afrikaans, phone width): log a calving as admin, record as a milk-only worker, online and offline, then sync; choose Use on day 4, day 5 starts on Use; a cow on withdrawal that calved; both reports as PDF and Excel add up with the footer
 - [ ] `/code-review` in a separate session, fix, rebuild `client/dist`
-- [ ] Deploy outside milking times; check that migration 047 ran. Tell the user that past totals dropped, and by how much
+- [ ] Deploy outside milking times; check that migration 051 ran. Tell the user that past totals dropped, and by how much
 
 ### B1: Server: milk taken out
 **Owns:** `server/migrations/052_create_milk_taken_out.js` (new), `server/services/writes/milkTakenOut.ts` (new), `server/services/writes/index.ts`, `server/routes/milkTakenOut.ts` (new), `server/app.ts` (mount), `server/routes/{farms,export}.ts`, `server/helpers/usableMilk.ts`, `server/routes/analytics/{kpi,financial}.ts`, `server/routes/milkRecords.ts` (`/summary`), `server/routes/reports/production.ts`, `server/tests/milkTakenOut.test.ts` (new), `architecture.test.ts` + existing tests of these files
@@ -263,7 +263,7 @@ These override the Contract and Slices below where they differ.
 - [ ] CLAUDE.md: endpoints, entity, Dexie v16, latest migration
 - [ ] Full gate as in A5
 - [ ] Manual: two phones add to the same session, one offline; footer, KPI, trend and both reports show the same usable total
-- [ ] `/code-review` in a separate session, fix, rebuild `client/dist`, deploy outside milking times, check migration 048
+- [ ] `/code-review` in a separate session, fix, rebuild `client/dist`, deploy outside milking times, check migration 052
 
 ## Risks
 
@@ -281,3 +281,4 @@ Splitting one milking, a setting for the number of days, milk taken from a cow o
 ## Progress Log
 
 - 2026-12-18: plan written after discussion with the user; all decisions closed. Found that withdrawal milk counted in all totals, and that milk-only workers have no calving dates on their phones.
+- 2026-12-23: audited against origin/main 3ef92eb4 (see Audit outcome); user approved: any milker may change `milk_use`, migrations 051/052, calf rows caught by a longer withdrawal are converted but not counted as newly discarded, Angora has recorded no milk since 18 Dec (no unsynced devices). A1-A4 built on branch `phase-29-usable-milk` (worktree), help text and docs done. Next: harness slice 29, full gate, review, ship.
