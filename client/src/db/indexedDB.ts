@@ -76,12 +76,13 @@ function createDb(dbName: string): AppDb {
     .stores(SCHEMA_V15)
     .upgrade((tx) => tx.table('syncMeta').delete('lastPullTimestamp'))
   // v16: milkTakenOut table. The server already sent these rows to the older app, which
-  // dropped them and moved its pull time on: the next pull is a full one, so none is missed.
+  // dropped them and moved its pull time on: the next pull asks for this one table whole
+  // (syncMeta freshTables), not a full download, so screens keep working without signal.
   // The queue and every unsent milking stay as they are.
   instance
     .version(16)
     .stores(CURRENT_SCHEMA)
-    .upgrade((tx) => tx.table('syncMeta').delete('lastPullTimestamp'))
+    .upgrade((tx) => tx.table('syncMeta').put({ key: 'freshTables', value: ['milkTakenOut'] }))
   return instance
 }
 

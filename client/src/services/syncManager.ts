@@ -878,6 +878,9 @@ async function requestFullPull() {
   await db.syncMeta.put({ key: FORCE_FULL_PULL_KEY, value: uuidv4() })
 }
 
+/** syncMeta key: tables an app update just added, asked for whole on the next pull. */
+const FRESH_TABLES_KEY = 'freshTables'
+
 async function pullChanges(fullPull = false) {
   const farm = openFarm()
   /** Call right before each write, with nothing awaited in between. */
@@ -899,6 +902,10 @@ async function pullChanges(fullPull = false) {
         params.full = 1
       }
     }
+
+    // A full pull covers new tables too; an incremental one asks for them whole
+    const freshTables: string[] = (await db.syncMeta.get(FRESH_TABLES_KEY))?.value ?? []
+    if (!params.full && freshTables.length > 0) params.fresh = freshTables.join(',')
 
     stay()
     const askedAt = Date.now()
@@ -985,6 +992,8 @@ async function pullChanges(fullPull = false) {
     await db.syncMeta.put({ key: 'lastPullTimestamp', value: syncedAt })
     stay()
     await db.syncMeta.put({ key: PULL_FORMAT_KEY, value: PULL_FORMAT })
+    stay()
+    if (freshTables.length > 0) await db.syncMeta.delete(FRESH_TABLES_KEY)
     stay()
     if (isFull && fullRequest) {
       await db.transaction('rw', db.syncMeta, async () => {

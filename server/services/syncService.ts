@@ -126,7 +126,7 @@ async function pullData(
   full: boolean,
   farmId: string,
   user: SyncUser,
-  options: { windowed?: boolean } = {}
+  options: { windowed?: boolean; fresh?: string[] } = {}
 ): Promise<Record<string, unknown>> {
   // A phone that has been away longer than tombstones are kept must start over
   const syncedAt = new Date(Date.now() - PULL_OVERLAP_MS).toISOString()
@@ -151,10 +151,15 @@ async function pullData(
     windows[entityType] = { column: svc.pullWindow.column, from }
   }
 
+  // A table the phone only just got is sent whole (inside its window): the older app
+  // dropped its rows and moved its pull time on. The rest stays incremental.
+  const fresh = new Set(options.fresh ?? [])
+
   const results = await Promise.all(
     entries.map(async ([entityType, svc]) => {
+      const sinceOnly = incremental && !fresh.has(entityType)
       let query = db(svc.table).where('farm_id', farmId)
-      if (incremental) query = query.where('updated_at', '>', since)
+      if (sinceOnly) query = query.where('updated_at', '>', since)
       else if (svc.softDelete) query = query.whereNull('deleted_at')
       const window = windows[entityType]
       if (window) query = query.where(window.column, '>=', window.from)
@@ -163,7 +168,7 @@ async function pullData(
         .map((r) => decodeJson(r, svc.jsonColumns))
 
       let deleted = []
-      if (incremental && svc.softDelete) {
+      if (sinceOnly && svc.softDelete) {
         const gone = await db(svc.table)
           .where('farm_id', farmId)
           .whereNotNull('deleted_at')

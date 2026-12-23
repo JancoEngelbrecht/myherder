@@ -59,7 +59,7 @@ describe('IndexedDB v14 → v15 upgrade', () => {
 })
 
 describe('IndexedDB v15 → v16 upgrade', () => {
-  it('adds milkTakenOut, keeps the queue and unsent milk, and makes the next pull full', async () => {
+  it('adds milkTakenOut, keeps the queue, unsent milk and pull time, and asks for the new table whole', async () => {
     const farmId = 'upgrade-farm-16'
     const old = new Dexie(`myherder_db_${farmId}`)
     old.version(15).stores({
@@ -84,7 +84,8 @@ describe('IndexedDB v15 → v16 upgrade', () => {
     await initDb(farmId)
 
     expect(db.verno).toBe(16)
-    expect(await db.syncMeta.get('lastPullTimestamp')).toBeUndefined()
+    expect((await db.syncMeta.get('lastPullTimestamp'))?.value).toBe('2026-12-22T10:00:00Z')
+    expect((await db.syncMeta.get('freshTables'))?.value).toEqual(['milkTakenOut'])
     expect((await db.milkRecords.get('m1'))?.litres).toBe(12.5)
     const queue = await db.syncQueue.toArray()
     expect(queue).toHaveLength(1)

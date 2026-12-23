@@ -143,6 +143,21 @@ describe('who may do what', () => {
     expect(again.body.milkTakenOut.map((r: any) => r.id)).not.toContain(old.body.id)
   })
 
+  it('an app update asks for the new table whole, the rest stays incremental', async () => {
+    const { body } = await post({})
+    const token = await workerTokenWith(MILK)
+    // A pull time after the entry was made: the older app already moved past it
+    const since = new Date(Date.now() + 60_000).toISOString()
+    const plain = await get(`/api/sync/pull?windowed=1&since=${since}`, token)
+    expect(plain.body.milkTakenOut.map((r: any) => r.id)).not.toContain(body.id)
+    const fresh = await get(`/api/sync/pull?windowed=1&since=${since}&fresh=milkTakenOut`, token)
+    expect(fresh.status).toBe(200)
+    expect(fresh.body.fullPull).toBe(false)
+    expect(fresh.body.milkTakenOut.map((r: any) => r.id)).toContain(body.id)
+    expect(fresh.body.milkRecords).toEqual([])
+    expect((await get('/api/sync/pull?fresh=milk;drop', token)).status).toBe(400)
+  })
+
   it("another farm's entry is not found", async () => {
     const farmId = await seedFarm(db, 'TOFARM', 'Taken Out Farm')
     const userId = await seedFarmUser(db, farmId, { username: 'to_admin', password: 'pass123' })

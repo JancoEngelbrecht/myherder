@@ -44,6 +44,11 @@ const pullQuerySchema = Joi.object({
   full: Joi.string().valid('1').optional(),
   // Sent by clients that prune by the reported window; older builds get full milk history
   windowed: Joi.string().valid('1').optional(),
+  // Tables the phone only just got (an app update): sent whole, not just since `since`
+  fresh: Joi.string()
+    .pattern(/^[A-Za-z]+(,[A-Za-z]+)*$/)
+    .max(500)
+    .optional(),
   deviceId: Joi.string().uuid().optional(),
 })
 
@@ -112,6 +117,7 @@ router.get('/pull', authenticate, tenantScope, async (req, res, next) => {
 
     const data = await pullData(value.since, value.full === '1', req.farmId, req.user, {
       windowed: value.windowed === '1',
+      fresh: value.fresh ? value.fresh.split(',') : [],
     })
 
     // Count total records for logging
