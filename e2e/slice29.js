@@ -7,8 +7,11 @@
 //    MariaDB as `used` once the signal is back;
 //  - a cow on milk withdrawal that calved shows the withdrawal warning, no Calf/Use, and
 //    her milk is stored as withdrawal;
-//  - the screen's footer (given, withdrawal, calf, usable) adds up to what the server says
-//    for the session, and today's usable litres (KPI) equal the server's day total.
+//  - milk taken out (part B): added without signal through the bar, it reaches MariaDB
+//    once the signal is back; one added with signal is deleted again (the delete asks first,
+//    leaves a tombstone);
+//  - the screen's footer (given, withdrawal, calf, taken out, usable) adds up to what the
+//    server says for the session, and today's usable litres (KPI) equal the server's day total.
 // Uses seeded cows C090-C094 (30 days of milk, no calving, no treatment). Leaves the seed as
 // found: slice keys "25", "27", "28", "29" run before "26.x".
 const {
@@ -198,6 +201,73 @@ async function offline({ page, context, db, watch, shotDir }, _data, seed) {
   )
 }
 
+/** Type one entry into the open "Milk taken out" form and save it. */
+async function addTakenOut(page, litres, reason, note = '') {
+  await page.locator('[data-taken-out-add]').click()
+  await page.locator('[data-taken-out-litres]').fill(String(litres))
+  await page.locator(`[data-reason="${reason}"]`).click()
+  if (note) await page.locator('[data-taken-out-note]').fill(note)
+  await page.locator('[data-taken-out-save]').click()
+  await page.locator('[data-taken-out-form]').waitFor({ state: 'detached', timeout: 10_000 })
+}
+
+async function takenOut({ page, context, db, watch, shotDir }, data, seed) {
+  const { date, session } = { date: phoneDate(), session: phoneSession() }
+  const rows = () =>
+    db.rows(
+      'select id, litres, reason, note, recorded_by from milk_taken_out where farm_id = ? and recording_date = ? and session = ?',
+      [seed.farmId, date, session]
+    )
+  await page.locator('[data-taken-out-bar]').click()
+
+  watch.bad = true
+  await context.setOffline(true)
+  await addTakenOut(page, 3.5, 'calves')
+  const queued = ((await phoneRows(page, 'syncQueue')) ?? []).filter(
+    (e) => e.entityType === 'milkTakenOut'
+  )
+  await screenshot(page, shotDir, 'taken-out-offline')
+  check(
+    'taken out offline: one queued create, for this session',
+    queued.length === 1 &&
+      queued[0].action === 'create' &&
+      queued[0].data?.session === session &&
+      queued[0].data?.recording_date === date,
+    JSON.stringify(queued.map((q) => q.data))
+  )
+  await context.setOffline(false)
+  watch.bad = false
+  check('taken out: sent once the signal is back', await drained(page, 90_000))
+  let saved = await rows()
+  check(
+    'MariaDB: the milk taken out is there once, 3.5 L for bigger calves',
+    saved.length === 1 && Number(saved[0].litres) === 3.5 && saved[0].reason === 'calves',
+    JSON.stringify(saved)
+  )
+
+  await addTakenOut(page, 1.5, 'other', 'E2E cheese')
+  saved = await rows()
+  const cheese = saved.find((r) => r.note === 'E2E cheese')
+  check('MariaDB: an entry with "Other" and its note, added with signal', !!cheese)
+  const row = page.locator('[data-taken-out-row]', { hasText: 'E2E cheese' })
+  await row.locator('[data-taken-out-delete]').click()
+  await page.locator('.dialog-actions .btn-danger').click()
+  const gone = await waitUntil(
+    async () => !(await rows()).some((r) => r.note === 'E2E cheese'),
+    15_000,
+    200
+  )
+  check('MariaDB: deleted again after the question', gone)
+  const tomb = cheese
+    ? await db.rows('select entity_type from sync_tombstones where entity_id = ?', [cheese.id])
+    : []
+  check(
+    'MariaDB: with a tombstone, so other devices drop it',
+    tomb.some((t) => t.entity_type === 'milkTakenOut')
+  )
+  data.takenOut = true
+}
+
 async function totals({ page, base, token }) {
   const { date, session } = { date: phoneDate(), session: phoneSession() }
   const server = (await mustApi(base, `/api/milk-records/summary?date=${date}`, { token })).json
@@ -211,24 +281,27 @@ async function totals({ page, base, token }) {
       given: part('Given'),
       withdrawal: part('Withdrawal'),
       calf: part('Calf'),
-      usable: part('Usable'),
+      takenOut: part('Taken out'),
+      usable: Number(text.match(/Usable (-?[\d.]+) L/)?.[1] ?? NaN),
     }
   }
   const same = (s) =>
     s.given === round2(want.total) &&
     s.withdrawal === round2(want.withdrawal) &&
     s.calf === round2(want.calf) &&
+    s.takenOut === round2(want.taken_out) &&
     s.usable === round2(want.usable)
   await waitUntil(async () => same(await read()), 15_000, 200)
   const shown = await read()
   check(
-    'footer: given, withdrawal, calf and usable match the server for this session',
+    'footer: given, withdrawal, calf, taken out and usable match the server for this session',
     same(shown),
     `${shown.text} | server ${JSON.stringify(want)}`
   )
   check(
-    'server: given = usable + withdrawal + calf',
-    round2(want.usable + want.withdrawal + want.calf) === round2(want.total),
+    'server: given = usable + withdrawal + calf + taken out, with the 3.5 L taken out',
+    round2(want.usable + want.withdrawal + want.calf + want.taken_out) === round2(want.total) &&
+      want.taken_out === 3.5,
     JSON.stringify(want)
   )
   const kpi = (await mustApi(base, '/api/analytics/daily-kpis', { token })).json
@@ -271,6 +344,16 @@ async function cleanUp({ base, db, token, seed }, data) {
     await api(base, `/api/breeding-events/${id}`, { method: 'DELETE', token })
   }
   await api(base, `/api/medications/${data.med.id}`, { method: 'DELETE', token })
+  // Milk taken out: the seed has none, so every row of the farm is this slice's
+  const takenOut = await db.rows('select id from milk_taken_out where farm_id = ?', [seed.farmId])
+  for (const { id } of takenOut) {
+    await api(base, `/api/milk-taken-out/${id}`, { method: 'DELETE', token })
+  }
+  const [{ n: takenLeft }] = await db.rows(
+    'select count(*) as n from milk_taken_out where farm_id = ?',
+    [seed.farmId]
+  )
+  check('cleaned up: no milk taken out left', Number(takenLeft) === 0, String(takenLeft))
   const [left] = await db.rows(
     `select (select count(*) from animals where id in (?) and last_calving_date is not null) as c,
             (select count(*) from breeding_events where animal_id in (?)) as b,
@@ -319,6 +402,7 @@ async function slice29(ctx) {
       ['calf banner', banners],
       ['calf or use with signal', online],
       ['use without signal', offline],
+      ['milk taken out', takenOut],
       ['totals add up', totals],
     ]) {
       console.log(`\n── ${name}`)
