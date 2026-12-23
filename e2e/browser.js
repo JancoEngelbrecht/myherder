@@ -27,6 +27,10 @@ const knownHits = {}
 function collector(base, role = 'admin') {
   const host = new URL(base).host
   const state = { bad: false, role, leaving: false, allowStatus: [], problems: [] }
+  // When each request started and when the test last left a page: a request cut off by
+  // leaving may report its failure well after the 500 ms below on a busy machine
+  const startedAt = new WeakMap()
+  let leftAt = 0
   const add = (kind, text) => state.problems.push(`${kind}: ${String(text).slice(0, 240)}`)
   state.attach = (context, page) => {
     page.addInitScript(() => {
@@ -38,6 +42,7 @@ function collector(base, role = 'admin') {
     for (const method of ['goto', 'reload']) {
       const original = page[method].bind(page)
       page[method] = async (...args) => {
+        leftAt = Date.now()
         state.leaving = true
         try {
           return await original(...args)
@@ -56,6 +61,7 @@ function collector(base, role = 'admin') {
       add('console error', `${text} (${m.location().url})`)
     })
     context.on('request', (r) => {
+      startedAt.set(r, Date.now())
       const url = new URL(r.url())
       if (!/^https?:$/.test(url.protocol)) return
       if (url.host !== host) add('request to another host', r.url())
@@ -64,6 +70,7 @@ function collector(base, role = 'admin') {
       const { pathname } = new URL(r.url())
       const reason = r.failure()?.errorText ?? ''
       if (reason === 'net::ERR_ABORTED' && state.leaving) return
+      if (reason === 'net::ERR_ABORTED' && (startedAt.get(r) ?? Infinity) <= leftAt) return
       // Includes ERR_ABORTED: the app's own timeouts (8 s writes, 15 s reads) cancel a request
       // that gets no answer, which is right on a bad network. On a good one it fails the run.
       if (state.bad && pathname.startsWith('/api/') && reason.startsWith('net::ERR_')) return
