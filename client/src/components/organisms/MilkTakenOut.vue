@@ -116,7 +116,12 @@
         </div>
         <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
         <div class="taken-out-buttons">
-          <button type="submit" class="btn-primary" :disabled="saving" data-taken-out-save>
+          <button
+            type="submit"
+            class="btn-primary"
+            :disabled="saving || readonly"
+            data-taken-out-save
+          >
             {{ t('common.save') }}
           </button>
           <button type="button" class="btn-secondary" :disabled="saving" @click="closeForm">

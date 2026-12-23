@@ -75,6 +75,21 @@ describe('validation', () => {
     expect((await put(household.body.id, { reason: 'other', note: 'Neighbour' })).status).toBe(200)
   })
 
+  it('an edit based on an older version is refused (409), not applied', async () => {
+    const { body } = await post({})
+    const res = await push([
+      {
+        entityType: 'milkTakenOut',
+        action: 'update',
+        id: body.id,
+        data: { litres: 9 },
+        baseUpdatedAt: '2000-01-01T00:00:00.000Z',
+      },
+    ])
+    expect(res.body.results[0].status).not.toBe('applied')
+    expect(Number((await db('milk_taken_out').where({ id: body.id }).first()).litres)).toBe(5)
+  })
+
   it('date and session can not change on update', async () => {
     const { body } = await post({ session: 'morning' })
     await put(body.id, { session: 'evening', recording_date: '2019-01-01', litres: 6 })
@@ -120,6 +135,12 @@ describe('who may do what', () => {
     const pull = await get('/api/sync/pull?full=1&windowed=1', await workerTokenWith(MILK))
     expect(pull.body.milkTakenOut.map((r: any) => r.id)).toContain(body.id)
     expect(pull.body.windows.milkTakenOut).toMatchObject({ column: 'recording_date' })
+    const mine = pull.body.milkTakenOut.find((r: any) => r.id === body.id)
+    expect(mine.recorded_by_name).toBeTruthy()
+    // Older than the 90-day window: online only
+    const old = await post({ recording_date: '2019-01-15' })
+    const again = await get('/api/sync/pull?full=1&windowed=1', await workerTokenWith(MILK))
+    expect(again.body.milkTakenOut.map((r: any) => r.id)).not.toContain(old.body.id)
   })
 
   it("another farm's entry is not found", async () => {

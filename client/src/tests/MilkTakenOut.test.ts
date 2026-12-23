@@ -74,6 +74,19 @@ describe('MilkTakenOut', () => {
     expect(wrapper.findAll('[data-taken-out-delete]')).toHaveLength(2)
   })
 
+  it('a form opened before the session reloads stays, but saves only once it may', async () => {
+    const wrapper = mountBar()
+    await open(wrapper)
+    await wrapper.find('[data-taken-out-add]').trigger('click')
+    await wrapper.find('[data-taken-out-litres]').setValue('4')
+    await wrapper.setProps({ readonly: true })
+    expect((wrapper.find('[data-taken-out-litres]').element as HTMLInputElement).value).toBe('4')
+    expect(wrapper.find('[data-taken-out-save]').attributes('disabled')).toBeDefined()
+    expect((wrapper.vm as any).hasUnsaved()).toBe(true)
+    await wrapper.setProps({ readonly: false })
+    expect(wrapper.find('[data-taken-out-save]').attributes('disabled')).toBeUndefined()
+  })
+
   it('read-only (session not trusted): no add, no edit', async () => {
     store.rows = [row()]
     const wrapper = mountBar({ readonly: true })

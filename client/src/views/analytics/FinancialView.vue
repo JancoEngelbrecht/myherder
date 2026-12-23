@@ -179,7 +179,7 @@ const costLoading = ref(true)
 const treatmentCosts = ref({ months: [], grand_total: 0 })
 
 const wastedLoading = ref(true)
-const wastedMilk = ref({ months: [], total_discarded: 0 })
+const wastedMilk = ref({ months: [], total_discarded: 0, total_taken_out: 0 })
 
 const producersLoading = ref(true)
 const topProducers = ref([])
@@ -236,7 +236,7 @@ const notSoldTotal = computed(
   () =>
     Math.round(
       ((Number(wastedMilk.value.total_discarded) || 0) +
-        (Number((wastedMilk.value as any).total_taken_out) || 0)) *
+        (Number(wastedMilk.value.total_taken_out) || 0)) *
         100
     ) / 100
 )
@@ -364,7 +364,7 @@ function loadData() {
     api
       .get(`/analytics/wasted-milk${params}`)
       .then((r) => {
-        wastedMilk.value = r.data || { months: [], total_discarded: 0 }
+        wastedMilk.value = r.data || { months: [], total_discarded: 0, total_taken_out: 0 }
       })
       .catch(handleError)
       .finally(() => {

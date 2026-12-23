@@ -186,6 +186,22 @@ async function pullData(
   if (result.treatments) {
     result.treatments = await enrichWithMedications(result.treatments, farmId)
   }
+  // Milk taken out lists who added each entry, as GET /milk-taken-out does
+  if (Array.isArray(result.milkTakenOut) && result.milkTakenOut.length) {
+    const rows = result.milkTakenOut as Array<Record<string, any>>
+    const ids = [...new Set(rows.map((r) => r.recorded_by).filter(Boolean))]
+    const names = new Map<string, string>()
+    for (let i = 0; i < ids.length; i += 500) {
+      const users = await db('users')
+        .whereIn('id', ids.slice(i, i + 500))
+        .select('id', 'full_name')
+      for (const u of users) names.set(u.id, u.full_name)
+    }
+    result.milkTakenOut = rows.map((r) => ({
+      ...r,
+      recorded_by_name: names.get(r.recorded_by) ?? null,
+    }))
+  }
   // The milk screen's withdrawal warning without signal: the whole (short) list on every
   // pull, also for milkers who may not see treatments
   if (canRead(user, SYNC_ENTITIES.milkRecords.readPermission)) {

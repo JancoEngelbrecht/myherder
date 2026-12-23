@@ -93,11 +93,12 @@
     </div>
 
     <!-- Milk taken out of this session's usable milk (Phase 29 part B) -->
+    <!-- Always mounted: a half-typed entry survives a session change or reload -->
     <MilkTakenOut
-      v-if="!milkStore.loading"
+      ref="takenOutPanel"
       :date="selectedDate"
       :session="selectedSession"
-      :readonly="milkStore.offlineUnavailable || dateFieldEmpty"
+      :readonly="milkStore.loading || milkStore.offlineUnavailable || dateFieldEmpty"
       :usable="summary.usableBeforeTakenOut"
     />
 
@@ -206,6 +207,7 @@ const toast = useToast()
 const animalsStore = useAnimalsStore()
 const milkStore = useMilkRecordsStore()
 const takenOutStore = useMilkTakenOutStore()
+const takenOutPanel = ref<{ hasUnsaved: () => boolean } | null>(null)
 
 const searchQuery = ref('')
 
@@ -224,7 +226,8 @@ const {
   keepSession,
   noteEntry,
 } = useMilkSessionClock({
-  hasUnsaved: () => milkStore.hasUnsaved(),
+  // A half-typed milk taken out entry holds the session too
+  hasUnsaved: () => milkStore.hasUnsaved() || !!takenOutPanel.value?.hasUnsaved(),
   onMoved: (from) =>
     toast.show(
       t('milkRecording.sessionMoved', {

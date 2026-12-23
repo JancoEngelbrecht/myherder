@@ -109,6 +109,22 @@ describe('milk taken out store', () => {
     expect(entry.baseUpdatedAt).toBe('2026-12-23T05:00:00.000Z')
   })
 
+  it('an edit of an entry only this device has seen sends no base version (no false clash)', async () => {
+    let answer!: (v: any) => void
+    api.post.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await store.load(DATE, 'morning')
+    const adding = store.add(DATE, 'morning', { litres: 2, reason: 'household' })
+    await vi.waitFor(() => expect(store.rows).toHaveLength(1))
+    const id = store.rows[0].id
+    connection.value = 'offline'
+    await store.update(id, { litres: 3 })
+    const [entry] = await queue()
+    expect(entry).toMatchObject({ action: 'update', id })
+    expect(entry.baseUpdatedAt ?? null).toBeNull()
+    answer({ data: serverRow({ id, litres: '2.00' }) })
+    await adding
+  })
+
   it('switching session shows only that session', async () => {
     await db.milkTakenOut.bulkPut([
       serverRow({ id: 'a', session: 'morning' }),

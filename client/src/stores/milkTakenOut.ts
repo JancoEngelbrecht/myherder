@@ -167,6 +167,8 @@ export const useMilkTakenOutStore = defineStore('milkTakenOut', () => {
       recorded_by_name: auth.user?.full_name ?? null,
       created_at: now,
       updated_at: now,
+      // Made here, not yet answered by the server: its updated_at is this device's clock
+      _local: true,
     }
     await db.milkTakenOut.put(local)
     await showIfOnScreen(date, session)
@@ -213,7 +215,8 @@ export const useMilkTakenOutStore = defineStore('milkTakenOut', () => {
         action: 'update',
         id,
         data: changes,
-        baseUpdatedAt: existing.updated_at ?? null,
+        // A row only this device has seen has no server version to clash with
+        baseUpdatedAt: existing._local ? null : (existing.updated_at ?? null),
         request: async (config) => (await api.put(`/milk-taken-out/${id}`, changes, config)).data,
       })
       if (result) await cacheServerRows(ENTITY, [normalise(result)])
