@@ -1172,6 +1172,16 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 ---
 
+### Phase 29: Usable Milk: Calf Milk After Calving, Corrected Totals, Milk Taken Out — IN PROGRESS (Part A building)
+
+**Goal:** Asked by the user (2026-12-18): the litres shown as production must be the litres that can be used or sold. (A) For 5 days after calving the milk screen advises that a cow's milk is for her calf, and the worker chooses Calf or Use; calf and withdrawal milk leave the production totals (withdrawal milk wrongly counted until now) and go on the discarded milk report, while cow productivity still counts all milk given. (B) Milk taken out of a session for the bigger calves, the household or spoilage is recorded with litres and a reason, and leaves the usable total.
+
+> Sub-plan: [plans/usable-milk.md](plans/usable-milk.md)
+
+**Deliverable:** Given − withdrawal − calf − taken out = usable, the same on the milk screen, dashboard, analytics and reports.
+
+---
+
 ## Key Library Choices
 
 | Purpose        | Library                | Why                                        |
