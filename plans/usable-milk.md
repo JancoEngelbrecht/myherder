@@ -191,7 +191,7 @@ These override the Contract and Slices below where they differ.
 | A2 | Server: totals + reports | A1 | A3 | DONE |
 | A3 | Client: calf banner, choice, footer | A1, 26.3 | A2 | DONE |
 | A4 | Client: history, analytics, report names | A2, A3 | — | DONE |
-| A5 | Part A: docs, gate, review, ship | A1-A4 | — | IN PROGRESS |
+| A5 | Part A: docs, gate, review, ship | A1-A4 | — | DONE |
 | B1 | Server: milk taken out + totals + reports | A5 | — | TODO |
 | B2 | Client: bar, offline, footer, chart | B1 | — | TODO |
 | B3 | Part B: docs, gate, review, ship | B2 | — | TODO |
@@ -241,7 +241,7 @@ These override the Contract and Slices below where they differ.
 - [x] Full gate: `npm test`, client `test:run`, lint, typecheck, `npm run knip`, `npm run test:mysql`; `npm run build`, then `npm run test:weak-signal`
 - [ ] Manual (dev, Afrikaans, phone width): log a calving as admin, record as a milk-only worker, online and offline, then sync; choose Use on day 4, day 5 starts on Use; a cow on withdrawal that calved; both reports as PDF and Excel add up with the footer
 - [x] `/code-review` in a separate session, fix, rebuild `client/dist` (separate reviewer agent; fixes in 3a330621)
-- [ ] Deploy outside milking times; check that migration 051 ran. Tell the user that past totals dropped, and by how much
+- [x] Deploy outside milking times; check that migration 051 ran. Tell the user that past totals dropped, and by how much (nothing dropped: 0 discarded on Angora)
 
 ### B1: Server: milk taken out
 **Owns:** `server/migrations/052_create_milk_taken_out.js` (new), `server/services/writes/milkTakenOut.ts` (new), `server/services/writes/index.ts`, `server/routes/milkTakenOut.ts` (new), `server/app.ts` (mount), `server/routes/{farms,export}.ts`, `server/helpers/usableMilk.ts`, `server/routes/analytics/{kpi,financial}.ts`, `server/routes/milkRecords.ts` (`/summary`), `server/routes/reports/production.ts`, `server/tests/milkTakenOut.test.ts` (new), `architecture.test.ts` + existing tests of these files
@@ -283,3 +283,4 @@ Splitting one milking, a setting for the number of days, milk taken from a cow o
 - 2026-12-18: plan written after discussion with the user; all decisions closed. Found that withdrawal milk counted in all totals, and that milk-only workers have no calving dates on their phones.
 - 2026-12-23: audited against origin/main 3ef92eb4 (see Audit outcome); user approved: any milker may change `milk_use`, migrations 051/052, calf rows caught by a longer withdrawal are converted but not counted as newly discarded, Angora has recorded no milk since 18 Dec (no unsynced devices). A1-A4 built on branch `phase-29-usable-milk` (worktree), help text and docs done. Next: harness slice 29, full gate, review, ship.
 - 2026-12-23: reviewer agent: withdrawal milk marked after it was saved could be set back to usable by a non-admin (open Calf/Use patch, or a litres edit sending `milk_use: null`); fixed with `keepWithdrawal` (admin only leaves withdrawal) and the screen sending the stored withdrawal back; slice 29 cleanup checks cows unchanged. Gate green: npm test 1371, test:mysql 61/61 files, client 1920, lint, both typechecks, prod-e2e 398/398 (slice 29: 25/25), update-from origin/main 40/40, weak-signal 136/136. Manual dev walk-through not done (covered by slice 29). Waiting for the user's OK to deploy.
+- 2026-12-23: Part A deployed (push 3ef92eb4..18660417, CI run 51328293105 green). Live index-DmjLUHR3.js matches the build, /api/sync/health ok, migration 051 ran 12:11:54Z; Angora: 99 milk records, 0 discarded, `milk_use` NULL on all (correct), 583 animals got `last_calving_date`. Past totals unchanged. Part B waits for the user's go.
