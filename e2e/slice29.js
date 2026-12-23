@@ -33,6 +33,12 @@ const LITRES = { C090: 7.5, C092: 6.5, C093: 9 }
 const round2 = (n) => Math.round(n * 100) / 100
 
 async function setUp(base, token, seed) {
+  // What the cows look like now, to check they look the same at the end
+  const before = {}
+  for (const tag of COWS) {
+    const a = (await mustApi(base, `/api/animals/${seed.idOf[tag]}`, { token })).json
+    before[tag] = { status: a.status, life_phase_override: a.life_phase_override }
+  }
   const calvings = []
   for (const [tag, daysAgo] of Object.entries(CALVED)) {
     const res = await mustApi(base, '/api/breeding-events', {
@@ -75,7 +81,7 @@ async function setUp(base, token, seed) {
     const animal = (await mustApi(base, `/api/animals/${seed.idOf[tag]}`, { token })).json
     calvedOn[tag] = String(animal.last_calving_date ?? '').slice(0, 10)
   }
-  return { calvings, med, treatment, calvedOn }
+  return { calvings, med, treatment, calvedOn, before }
 }
 
 /** Calving day 1 = the calving day itself, as the screen counts. */
@@ -248,11 +254,17 @@ async function totals({ page, base, token }) {
 async function cleanUp({ base, db, token, seed }, data) {
   if (!data) return
   const ids = COWS.map((tag) => seed.idOf[tag])
-  const date = phoneDate()
+  // Every milking of these cows saved by this slice, whatever date it landed on (the seed's
+  // history is older than the slice)
   const made = await db.rows(
-    'select id from milk_records where animal_id in (?) and recording_date = ?',
-    [ids, date]
+    'select id from milk_records where animal_id in (?) and milk_use is not null',
+    [ids]
   )
+  const today = await db.rows(
+    'select id from milk_records where animal_id in (?) and recording_date >= ?',
+    [ids, phoneDate(-1)]
+  )
+  for (const { id } of today) if (!made.some((m) => m.id === id)) made.push({ id })
   for (const { id } of made) await api(base, `/api/milk-records/${id}`, { method: 'DELETE', token })
   await api(base, `/api/treatments/${data.treatment.id}`, { method: 'DELETE', token })
   for (const id of data.calvings) {
@@ -263,14 +275,28 @@ async function cleanUp({ base, db, token, seed }, data) {
     `select (select count(*) from animals where id in (?) and last_calving_date is not null) as c,
             (select count(*) from breeding_events where animal_id in (?)) as b,
             (select count(*) from treatments where animal_id in (?)) as t,
-            (select count(*) from milk_records where animal_id in (?) and recording_date = ?) as m,
+            (select count(*) from milk_records where animal_id in (?) and recording_date >= ?) as m,
             (select count(*) from milk_records where animal_id in (?) and milk_use is not null) as u`,
-    [ids, ids, ids, ids, date, ids]
+    [ids, ids, ids, ids, phoneDate(-1), ids]
   )
   check(
     'cleaned up: C090-C094 have no calving, treatment or milk of today again',
     Object.values(left).every((n) => Number(n) === 0),
     JSON.stringify(left)
+  )
+  const changed = []
+  for (const tag of COWS) {
+    const a = (await mustApi(base, `/api/animals/${seed.idOf[tag]}`, { token })).json
+    const was = data.before[tag]
+    if (a.status !== was.status || a.life_phase_override !== was.life_phase_override)
+      changed.push(
+        `${tag}: ${a.status}/${a.life_phase_override} (was ${was.status}/${was.life_phase_override})`
+      )
+  }
+  check(
+    'cleaned up: status and life phase of C090-C094 as before',
+    !changed.length,
+    changed.join('; ')
   )
 }
 

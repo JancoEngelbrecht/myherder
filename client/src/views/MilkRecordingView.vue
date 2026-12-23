@@ -183,7 +183,7 @@ import { useMilkSessionClock } from '../composables/useMilkSessionClock'
 import { useToast } from '../composables/useToast'
 import { formatDate } from '../utils/format'
 import { deriveSession } from '../utils/milkSession'
-import { calfMilkDay, defaultMilkUse, type CalfChoice } from '../utils/calfMilk'
+import { calfMilkDay, defaultMilkUse, isDiscardingUse, type CalfChoice } from '../utils/calfMilk'
 import { isOnline, animalsVersion, milkVersion, queuedChanges } from '../services/syncManager'
 import { watchQueued } from '../services/offlineRead'
 import { fetchMilkWithdrawals, readMilkWithdrawals } from '../services/milkWithdrawals'
@@ -444,6 +444,8 @@ function cardUse(cow): CalfChoice | null {
 /** The milk use a litres save of this cow carries. */
 function milkUseFor(cowId: string) {
   if (isOnWithdrawal(cowId)) return 'withdrawal'
+  // Marked as withdrawal milk by the server (maybe after it was saved): it stays so
+  if (milkStore.getRecord(cowId)?.milk_use === 'withdrawal') return 'withdrawal'
   const cow = animalsStore.animals.find((c) => c.id === cowId)
   const shown = cow ? cardUse(cow) : null
   if (shown) return shown
@@ -543,11 +545,14 @@ function saveContext(cowId) {
     date: selectedDate.value,
     sessionTime: selectedTime.value,
     milkUse,
-    discarded: onWithdrawal || milkUse === 'calf',
+    discarded: isDiscardingUse(milkUse),
     discardReason:
       onWithdrawal && endDate
         ? t('milkRecording.withdrawalDiscard', { date: formatDate(endDate) })
-        : null,
+        : // Withdrawal milk marked by the server keeps its reason
+          milkUse === 'withdrawal'
+          ? (milkStore.getRecord(cowId)?.discard_reason ?? null)
+          : null,
   }
 }
 

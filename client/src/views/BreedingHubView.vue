@@ -112,7 +112,7 @@ const openCount = computed(
       computeIsReadyToBreed(
         c,
         c.breed_type_id ? breedTypesStore.getById(c.breed_type_id) : null,
-        // Animals pulled from the server carry no last_calving_date: use the cached calvings
+        // Older devices may not have last_calving_date yet: fall back to the cached calvings
         c.last_calving_date ?? lastCalvings.value.get(c.id) ?? null
       )
     ).length

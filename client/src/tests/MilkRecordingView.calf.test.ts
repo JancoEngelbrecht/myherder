@@ -252,6 +252,31 @@ describe('MilkRecordingView calf milk', () => {
     expect(api.put).not.toHaveBeenCalled()
   })
 
+  it('a litres edit of milk the server marked as withdrawal keeps it withdrawal', async () => {
+    await useHerd([cow('c1')])
+    session = [
+      {
+        id: 'r1',
+        animal_id: 'c1',
+        session: 'morning',
+        recording_date: TODAY,
+        litres: 8,
+        milk_use: 'withdrawal',
+        milk_discarded: true,
+        updated_at: '2026-12-17T09:00:00Z',
+      },
+    ]
+    api.put.mockImplementation(async (_url, body) => ({ data: { ...session[0], ...body } }))
+    await mountView()
+    cardOf(wrapper, 'c1').vm.$emit('update', 9)
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalled(), { timeout: 4000 })
+    expect(api.put).toHaveBeenCalledWith(
+      '/milk-records/r1',
+      expect.objectContaining({ litres: 9, milk_use: 'withdrawal', milk_discarded: true }),
+      expect.anything()
+    )
+  })
+
   it('the footer names milk given, withdrawal, calf and usable milk', async () => {
     await useHerd([cow('c1', { last_calving_date: TODAY }), cow('c2'), cow('c3'), cow('c4')])
     withdrawals = [{ animal_id: 'c3', withdrawal_end_milk: future }]

@@ -146,6 +146,62 @@ describe('withdrawal wins', () => {
   })
 })
 
+describe('withdrawal milk marked after it was saved stays withdrawal (review fix)', () => {
+  const REASON = 'Medication withdrawal until 2026-03-20'
+  /** A milker's milking, then marked as withdrawal milk later (treatment, longer withdrawal). */
+  async function markedLater() {
+    const owner = await workerTokenWith(MILK)
+    const { body } = await post({ animal_id: await createAnimal(), milk_use: null }, owner)
+    await db('milk_records')
+      .where({ id: body.id })
+      .update({ milk_use: 'withdrawal', milk_discarded: true, discard_reason: REASON })
+    return { id: body.id, owner }
+  }
+  const stillWithdrawal = async (id: string) => {
+    const saved = await row(id)
+    expect(saved.milk_use).toBe('withdrawal')
+    expect(Boolean(saved.milk_discarded)).toBe(true)
+    expect(saved.discard_reason).toBe(REASON)
+    return saved
+  }
+
+  it.each(['used', 'calf', null])('another milker sending %s changes nothing', async (use) => {
+    const { id } = await markedLater()
+    const other = await workerTokenWith(['can_record_milk', 'can_log_issues'])
+    expect((await put(id, { milk_use: use }, other)).status).toBe(200)
+    await stillWithdrawal(id)
+  })
+
+  it("the recorder's litres edit (sent with milk_use: null) keeps it withdrawal", async () => {
+    const { id, owner } = await markedLater()
+    const res = await put(id, { litres: 11, milk_use: null, milk_discarded: false }, owner)
+    expect(res.status).toBe(200)
+    expect(Number((await stillWithdrawal(id)).litres)).toBe(11)
+  })
+
+  it('an older app sending milk_discarded: false keeps it withdrawal', async () => {
+    const { id, owner } = await markedLater()
+    await put(id, { litres: 9, milk_discarded: false, discard_reason: null }, owner)
+    await stillWithdrawal(id)
+  })
+
+  it('the same through sync push', async () => {
+    const { id, owner } = await markedLater()
+    const res = await push(
+      [{ entityType: 'milkRecords', action: 'update', id, data: { milk_use: 'used' } }],
+      owner
+    )
+    expect(res.body.results[0].status).toBe('applied')
+    await stillWithdrawal(id)
+  })
+
+  it('an admin may still take it out of withdrawal', async () => {
+    const { id } = await markedLater()
+    expect((await put(id, { milk_use: 'used' })).status).toBe(200)
+    expect((await row(id)).milk_use).toBe('used')
+  })
+})
+
 describe('an older app (no milk_use sent)', () => {
   it('creates a discarded milking as withdrawal', async () => {
     const res = await post({

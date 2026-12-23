@@ -2,7 +2,7 @@
 import { randomUUID } from 'crypto'
 const Joi = require('joi')
 const { DomainError, validate } = require('./context')
-const { assertAllowed, assertOwnerOrAdmin } = require('./policy')
+const { assertAllowed, assertOwnerOrAdmin, isAdmin } = require('./policy')
 const {
   findAnimal,
   findInFarm,
@@ -196,6 +196,23 @@ export async function create(ctx: WriteContext, input: Record<string, unknown>) 
   return { created: true, row }
 }
 
+/**
+ * Milk stored as withdrawal milk stays withdrawal milk (it may have been marked after it was
+ * saved, by a treatment or a longer withdrawal, which the check at `created_at` can't see):
+ * only an admin may take it out. Others' changes of the use leave it, reason included.
+ */
+function keepWithdrawal(
+  ctx: WriteContext,
+  existing: Record<string, any>,
+  value: Record<string, any>
+): void {
+  if (existing.milk_use !== 'withdrawal' || value.milk_use === 'withdrawal') return
+  if (isAdmin(ctx.user)) return
+  value.milk_use = 'withdrawal'
+  value.milk_discarded = true
+  delete value.discard_reason
+}
+
 // Anyone who records milk may set these on any milking: the lab bottle number, and
 // whether the milk went to the calf or was used (Phase 29)
 const OPEN_FIELDS = new Set(['sample_number', 'milk_use'])
@@ -227,6 +244,7 @@ export async function update(
   // The milk use can't leave withdrawal while the animal is still on it: judged at the
   // time the record was first saved, like the original value
   if (resolveMilkUse(value, existing)) {
+    keepWithdrawal(ctx, existing, value)
     await applyWithdrawalFlag(
       ctx,
       existing.animal_id,
