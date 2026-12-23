@@ -341,9 +341,8 @@
     "title": "Analytics",
     "herdStatus": "Herd Status",
     "topProducers": "Top Producers",
-    "avgDaily": "Avg daily (L)",
-    "discardedLitres": "Discarded (L)",
-    "discardedTotal": "Total discarded",
+    "avgDaily": "Avg milk given / day (L)",
+    "discardedTotal": "Total not sold",
     "pregnantCount": "Pregnant",
     "notPregnantCount": "Not Pregnant",
     "pregnancyRate": "Pregnancy Rate",
@@ -361,7 +360,7 @@
     },
     "landing": {
       "todaySnapshot": "Today's Snapshot",
-      "litresToday": "Litres Today",
+      "litresToday": "Usable Litres Today",
       "cowsMilked": "{animals} Milked",
       "activeIssues": "Active Issues",
       "breedingDue": "Breeding Due",
@@ -383,13 +382,15 @@
     },
     "financial": {
       "title": "Financial",
-      "litresPerCow": "Litres per {animal} per Day",
+      "litresPerCow": "Milk given per {animal} per Day",
       "revenue": "Revenue per Month",
-      "revenueSubtitle": "Based on R{price}/litre",
+      "revenueSubtitle": "Usable milk at R{price}/litre",
       "treatmentCostPerCow": "Treatment Cost per {animal}",
-      "wastedMilkValue": "Wasted Milk Value",
       "bottomProducers": "Bottom Producers",
-      "noMilkPrice": "Set milk price in Settings to see revenue"
+      "noMilkPrice": "Set milk price in Settings to see revenue",
+      "milkNotSold": "Milk Not Sold",
+      "notSoldWithdrawal": "Medicine withdrawal",
+      "notSoldCalf": "Calf"
     },
     "fertility": {
       "title": "Fertility",
@@ -813,7 +814,7 @@
     "title": "Milk Records",
     "filterSession": "Session",
     "summaryCount": "{count} records",
-    "summaryLitres": "{litres} L",
+    "summaryLitres": "{litres} L given",
     "noRecords": "No milk records found",
     "discardedLabel": "Discarded",
     "recordedBy": "Recorded by: {name}",
@@ -834,7 +835,8 @@
     "filterRecordedBy": "Recorded by",
     "filterAllRecorders": "All recorders",
     "filterAllSessions": "All sessions",
-    "offlinePartial": "Offline, this device only has milk records from {from}. Connect to see older records."
+    "offlinePartial": "Offline, this device only has milk records from {from}. Connect to see older records.",
+    "calfLabel": "Calf"
   },
   "breeding": {
     "title": "Breeding & Reproduction",
@@ -1283,8 +1285,8 @@
         "desc": "Complete traceability of all treatments, medications, costs and vet visits"
       },
       "discardedMilk": {
-        "name": "Discarded Milk",
-        "desc": "Accountability log of all discarded milk with reasons"
+        "name": "Discarded and Used Milk",
+        "desc": "Milk not sold: medicine withdrawal and calf milk, each with a subtotal"
       },
       "medicationUsage": {
         "name": "Medication Usage",
@@ -1292,7 +1294,7 @@
       },
       "milkProduction": {
         "name": "Milk Production",
-        "desc": "Per-cow production summary with daily and session averages"
+        "desc": "Usable milk per cow, with daily and session averages"
       },
       "milkSamples": {
         "name": "Milk Samples",

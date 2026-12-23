@@ -58,6 +58,16 @@ const commonOptions = {
 export const lineChartOptions = { ...commonOptions }
 export const barChartOptions = { ...commonOptions }
 export const horizontalBarOptions = { ...commonOptions, indexAxis: 'y' as const }
+/** Bars stacked per month, with a legend below (one colour per kind). */
+export const stackedBarOptions = {
+  ...barChartOptions,
+  plugins: { legend: { display: true, position: 'bottom' as const } },
+  scales: {
+    ...barChartOptions.scales,
+    x: { ...barChartOptions.scales.x, stacked: true },
+    y: { ...barChartOptions.scales.y, stacked: true },
+  },
+}
 
 // ── Time Range Filter ───────────────────────────────
 

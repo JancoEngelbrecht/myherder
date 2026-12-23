@@ -169,6 +169,7 @@ import {
   formatMonth,
   lineChartOptions,
   barChartOptions,
+  stackedBarOptions,
   useTimeRange,
   TIME_RANGE_OPTIONS,
 } from '../../composables/useAnalytics'
@@ -262,16 +263,6 @@ const doughnutOptions = {
   maintainAspectRatio: false,
   plugins: {
     legend: { display: true, position: 'bottom' as const },
-  },
-}
-
-const stackedBarOptions = {
-  ...barChartOptions,
-  plugins: { legend: { display: true, position: 'bottom' as const } },
-  scales: {
-    ...barChartOptions.scales,
-    x: { ...barChartOptions.scales.x, stacked: true },
-    y: { ...barChartOptions.scales.y, stacked: true },
   },
 }
 

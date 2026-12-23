@@ -341,9 +341,8 @@
     "title": "Analise",
     "herdStatus": "Trop Status",
     "topProducers": "Top Produseerders",
-    "avgDaily": "Gem. daagliks (L)",
-    "discardedLitres": "Weggegooi (L)",
-    "discardedTotal": "Totaal weggegooi",
+    "avgDaily": "Gem. melk gegee / dag (L)",
+    "discardedTotal": "Totaal nie verkoop nie",
     "pregnantCount": "Dragtig",
     "notPregnantCount": "Nie Dragtig",
     "pregnancyRate": "Dragtigheidskoers",
@@ -361,7 +360,7 @@
     },
     "landing": {
       "todaySnapshot": "Vandag se Oorsig",
-      "litresToday": "Liter Vandag",
+      "litresToday": "Bruikbare Liter Vandag",
       "cowsMilked": "{animals} Gemelk",
       "activeIssues": "Aktiewe Kwessies",
       "breedingDue": "Teel Aksies",
@@ -383,13 +382,15 @@
     },
     "financial": {
       "title": "Finansieel",
-      "litresPerCow": "Liter per {animal} per Dag",
+      "litresPerCow": "Melk gegee per {animal} per Dag",
       "revenue": "Inkomste per Maand",
-      "revenueSubtitle": "Gebaseer op R{price}/liter",
+      "revenueSubtitle": "Bruikbare melk teen R{price}/liter",
       "treatmentCostPerCow": "Behandelingskos per {animal}",
-      "wastedMilkValue": "Vermorsde Melk Waarde",
       "bottomProducers": "Laagste Produseerders",
-      "noMilkPrice": "Stel melkprys in Instellings om inkomste te sien"
+      "noMilkPrice": "Stel melkprys in Instellings om inkomste te sien",
+      "milkNotSold": "Melk Nie Verkoop Nie",
+      "notSoldWithdrawal": "Medisyne-onttrekking",
+      "notSoldCalf": "Kalfie"
     },
     "fertility": {
       "title": "Vrugbaarheid",
@@ -813,7 +814,7 @@
     "title": "Melk Rekords",
     "filterSession": "Sessie",
     "summaryCount": "{count} rekords",
-    "summaryLitres": "{litres} L",
+    "summaryLitres": "{litres} L gegee",
     "noRecords": "Geen melkrekords gevind",
     "discardedLabel": "Weggegooi",
     "recordedBy": "Opgeteken deur: {name}",
@@ -834,7 +835,8 @@
     "filterRecordedBy": "Opgeteken deur",
     "filterAllRecorders": "Alle opnemers",
     "filterAllSessions": "Alle sessies",
-    "offlinePartial": "Sonder internet het hierdie toestel net melkrekords vanaf {from}. Koppel om ouer rekords te sien."
+    "offlinePartial": "Sonder internet het hierdie toestel net melkrekords vanaf {from}. Koppel om ouer rekords te sien.",
+    "calfLabel": "Kalfie"
   },
   "breeding": {
     "title": "Teel & Reproduksie",
@@ -1283,8 +1285,8 @@
         "desc": "Volledige naspeurbaarheid van alle behandelings, medikasie, koste en veeartsenbesoeke"
       },
       "discardedMilk": {
-        "name": "Weggegooi Melk",
-        "desc": "Verantwoordingslog van alle weggegooi melk met redes"
+        "name": "Weggegooide en Gebruikte Melk",
+        "desc": "Melk nie verkoop nie: medisyne-onttrekking en kalfiemelk, elk met 'n subtotaal"
       },
       "medicationUsage": {
         "name": "Medikasiegebruik",
@@ -1292,7 +1294,7 @@
       },
       "milkProduction": {
         "name": "Melkproduksie",
-        "desc": "Per-koei produksie-opsomming met daaglikse en sessie-gemiddeldes"
+        "desc": "Bruikbare melk per koei, met daaglikse en sessie-gemiddeldes"
       },
       "milkSamples": {
         "name": "Melkmonsters",

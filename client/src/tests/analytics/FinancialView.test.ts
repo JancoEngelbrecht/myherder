@@ -191,6 +191,43 @@ describe('FinancialView', () => {
     expect(wrapper.text()).toContain('50')
   })
 
+  it('milk not sold: withdrawal and calf milk stacked, also without the treatments feature', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { useFeatureFlagsStore } = await import('../../stores/featureFlags')
+    useFeatureFlagsStore().flags.treatments = false
+    mockAllApis()
+    api.get.mockImplementation((url: string) => {
+      if (url.includes('wasted-milk'))
+        return Promise.resolve({
+          data: {
+            months: [
+              {
+                month: '2026-01',
+                discarded_litres: 30,
+                withdrawal_litres: 20,
+                calf_litres: 10,
+                discard_count: 4,
+              },
+            ],
+            total_discarded: 30,
+          },
+        })
+      if (url.includes('settings')) return Promise.resolve({ data: { milk_price_per_litre: '0' } })
+      return Promise.resolve({ data: url.includes('producers') ? [] : { months: [] } })
+    })
+    const wrapper = mount(FinancialView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('analytics.financial.milkNotSold')
+    const vm = wrapper.vm as any
+    expect(vm.stackedBarOptions.scales.x.stacked).toBe(true)
+    const datasets = vm.wastedChart.datasets
+    expect(datasets.map((d: any) => d.data)).toEqual([[20], [10]])
+    expect(datasets[0].label).toContain('analytics.financial.notSoldWithdrawal')
+    expect(datasets[1].label).toContain('analytics.financial.notSoldCalf')
+  })
+
   it('renders treatment costs with grand total', async () => {
     const wrapper = createWrapper()
     await flushPromises()

@@ -67,9 +67,9 @@
           <div v-else class="empty-state-mini">{{ t('analytics.noData') }}</div>
         </section>
 
-        <!-- Wasted Milk Value -->
-        <section v-if="flags.milkRecording && flags.treatments" class="analytics-card">
-          <h2 class="analytics-title">{{ t('analytics.financial.wastedMilkValue') }}</h2>
+        <!-- Milk not sold (Phase 29): medicine withdrawal and calf milk, stacked -->
+        <section v-if="flags.milkRecording" class="analytics-card">
+          <h2 class="analytics-title">{{ t('analytics.financial.milkNotSold') }}</h2>
           <div v-if="wastedLoading" class="center-spinner"><div class="spinner" /></div>
           <template v-else-if="wastedMilk.months && wastedMilk.months.length > 0">
             <p class="chart-subtitle mono">
@@ -79,7 +79,7 @@
               >
             </p>
             <div class="chart-wrap">
-              <Bar :data="wastedChart" :options="barChartOptions" />
+              <Bar :data="wastedChart" :options="stackedBarOptions" />
             </div>
           </template>
           <div v-else class="empty-state-mini">{{ t('analytics.noData') }}</div>
@@ -155,6 +155,7 @@ import {
   lineChartOptions,
   barChartOptions,
   horizontalBarOptions,
+  stackedBarOptions,
   useTimeRange,
   TIME_RANGE_OPTIONS,
 } from '../../composables/useAnalytics'
@@ -230,19 +231,30 @@ const costPerCowChart = computed(() => ({
   ],
 }))
 
-const wastedChart = computed(() => ({
-  labels: (wastedMilk.value.months || []).map((m) => formatMonth(m.month)),
-  datasets: [
-    {
-      label: milkPrice.value > 0 ? 'R' : t('analytics.discardedLitres'),
-      data: (wastedMilk.value.months || []).map((m) =>
-        milkPrice.value > 0 ? Math.round(m.discarded_litres * milkPrice.value) : m.discarded_litres
-      ),
-      backgroundColor: chartColors.danger,
-      borderRadius: 4,
-    },
-  ],
-}))
+// In rand when a milk price is set, else in litres; one colour per kind
+const wastedChart = computed(() => {
+  const months = wastedMilk.value.months || []
+  const value = (litres: number) =>
+    milkPrice.value > 0 ? Math.round((litres || 0) * milkPrice.value) : litres || 0
+  const unit = milkPrice.value > 0 ? 'R' : 'L'
+  return {
+    labels: months.map((m) => formatMonth(m.month)),
+    datasets: [
+      {
+        label: `${t('analytics.financial.notSoldWithdrawal')} (${unit})`,
+        data: months.map((m) => value(m.withdrawal_litres ?? m.discarded_litres)),
+        backgroundColor: chartColors.danger,
+        borderRadius: 4,
+      },
+      {
+        label: `${t('analytics.financial.notSoldCalf')} (${unit})`,
+        data: months.map((m) => value(m.calf_litres ?? 0)),
+        backgroundColor: chartColors.info,
+        borderRadius: 4,
+      },
+    ],
+  }
+})
 
 const topChart = computed(() => ({
   labels: topProducers.value.map((c) => c.tag_number),
@@ -330,7 +342,8 @@ function loadData() {
     bottomLoading.value = false
   }
 
-  if (flags.value.milkRecording && flags.value.treatments) {
+  // Calf milk is not sold either (Phase 29): shown without the treatments feature too
+  if (flags.value.milkRecording) {
     wastedLoading.value = true
     api
       .get(`/analytics/wasted-milk${params}`)
