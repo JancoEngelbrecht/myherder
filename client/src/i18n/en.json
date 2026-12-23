@@ -1439,12 +1439,14 @@
           "Tap 'Save'. If the cow is on medication withdrawal, the app warns you so you know the milk may not be safe to sell.",
           "Repeat for each cow. You can see a summary of the session totals at the top of the page."
         ],
-        "next": "The record is saved to the server (or queued offline). You can view it later in Milk History. The dashboard shows today's total litres.",
+        "next": "The record is saved to the server (or kept on the device without signal). You can view it later in Milk History. The dashboard shows today's usable litres.",
         "tips": [
           "You can only record one entry per cow per session per day — duplicates are blocked.",
           "If you're offline, records save locally and sync when you're back online.",
           "The withdrawal warning comes from treatments — if a cow was treated with medication, the system knows the withdrawal period.",
-          "You can edit a record you made, but only admins can delete records."
+          "You can edit a record you made, but only admins can delete records.",
+          "For 5 days after calving (the calving day is day 1) a cow's card says her milk is for the calf. Choose Calf or Use: Calf is chosen until you press Use, and the cow's next milkings start on what you chose last. You can change it later, like the litres.",
+          "Calf milk and withdrawal milk are not counted as usable milk. The footer shows both: milk given (every litre) and usable milk."
         ]
       },
       "milk-history": {
@@ -1468,7 +1470,8 @@
         "tips": [
           "Use the 'Discarded' filter to see only milk that was marked as discarded (e.g. due to withdrawal).",
           "The pagination shows 20 records per page — use the page controls at the bottom to navigate.",
-          "For detailed analytics on milk production trends, visit the Analytics section."
+          "For detailed analytics on milk production trends, visit the Analytics section.",
+          "Calf milk has its own Calf badge. The 'Discarded' filter finds both calf milk and withdrawal milk."
         ]
       },
       "working-without-signal": {

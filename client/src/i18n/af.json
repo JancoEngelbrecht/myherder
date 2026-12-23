@@ -1439,12 +1439,14 @@
           "Tik 'Stoor'. As die koei op medikasie-onttrekking is, waarsku die app jou sodat jy weet die melk is dalk nie veilig om te verkoop nie.",
           "Herhaal vir elke koei. Jy kan 'n opsomming van die sessietotale bo-aan die bladsy sien."
         ],
-        "next": "Die rekord word na die bediener gestoor (of in die ry geplaas as jy vanlyn is). Jy kan dit later in Melkgeskiedenis sien. Die kontroleskerm wys vandag se totale liter.",
+        "next": "Die rekord word na die bediener gestoor (of op die toestel gehou sonder sein). Jy kan dit later in Melkgeskiedenis sien. Die kontroleskerm wys vandag se bruikbare liter.",
         "tips": [
           "Jy kan net een inskrywing per koei per sessie per dag aanteken — duplikate word geblokkeer.",
           "As jy vanlyn is, stoor rekords plaaslik en sinkroniseer wanneer jy weer aanlyn is.",
           "Die onttrekkingswaarskuwing kom van behandelings — as 'n koei met medikasie behandel is, weet die stelsel die onttrekkingsperiode.",
-          "Jy kan 'n rekord wat jy gemaak het wysig, maar slegs admins kan rekords uitvee."
+          "Jy kan 'n rekord wat jy gemaak het wysig, maar slegs admins kan rekords uitvee.",
+          "Vir 5 dae ná kalwing (die kalfdag is dag 1) sê 'n koei se kaart haar melk is vir die kalfie. Kies Kalfie of Gebruik: Kalfie is gekies totdat jy Gebruik druk, en die koei se volgende melkings begin op wat jy laaste gekies het. Jy kan dit later verander, net soos die liter.",
+          "Kalfiemelk en onttrekkingsmelk tel nie as bruikbare melk nie. Die voetskrif wys albei: melk gegee (elke liter) en bruikbare melk."
         ]
       },
       "logging-health-issue": {
@@ -1791,7 +1793,8 @@
         "tips": [
           "Gebruik die 'Weggegooi'-filter om slegs melk te sien wat as weggegooi gemerk is (bv. weens onttrekking).",
           "Die bladsynommering wys 20 rekords per bladsy — gebruik die bladsybeheerknoppies onderaan om te navigeer.",
-          "Vir gedetailleerde analise van melkproduksietendense, besoek die Analise-afdeling."
+          "Vir gedetailleerde analise van melkproduksietendense, besoek die Analise-afdeling.",
+          "Kalfiemelk het sy eie Kalfie-etiket. Die 'Weggegooi'-filter vind kalfiemelk en onttrekkingsmelk."
         ]
       },
       "working-without-signal": {
