@@ -1,6 +1,6 @@
 # Phase 29: Usable Milk: Calf Milk After Calving, Corrected Totals, Milk Taken Out
 
-> Status: AUDITED 2026-12-23 against `origin/main` 3ef92eb4 (see Audit outcome). Part A building; Part B waits for the user's go.
+> Status: AUDITED 2026-12-23 against `origin/main` 3ef92eb4 (see Audit outcome). Part A DEPLOYED 2026-12-23 (main 18660417). Part B built and gated on the branch, waiting for the deploy.
 > Two parts that ship separately: **Part A** (calf milk + corrected totals), then **Part B** (milk taken out).
 
 ## Why
@@ -192,9 +192,9 @@ These override the Contract and Slices below where they differ.
 | A3 | Client: calf banner, choice, footer | A1, 26.3 | A2 | DONE |
 | A4 | Client: history, analytics, report names | A2, A3 | — | DONE |
 | A5 | Part A: docs, gate, review, ship | A1-A4 | — | DONE |
-| B1 | Server: milk taken out + totals + reports | A5 | — | TODO |
-| B2 | Client: bar, offline, footer, chart | B1 | — | TODO |
-| B3 | Part B: docs, gate, review, ship | B2 | — | TODO |
+| B1 | Server: milk taken out + totals + reports | A5 | — | DONE (`3bce128d`) |
+| B2 | Client: bar, offline, footer, chart | B1 | — | DONE (`5f4bb881`) |
+| B3 | Part B: docs, gate, review, ship | B2 | — | DONE except deploy (`1b91bfdd`) |
 
 ## Slices
 
@@ -245,25 +245,26 @@ These override the Contract and Slices below where they differ.
 
 ### B1: Server: milk taken out
 **Owns:** `server/migrations/052_create_milk_taken_out.js` (new), `server/services/writes/milkTakenOut.ts` (new), `server/services/writes/index.ts`, `server/routes/milkTakenOut.ts` (new), `server/app.ts` (mount), `server/routes/{farms,export}.ts`, `server/helpers/usableMilk.ts`, `server/routes/analytics/{kpi,financial}.ts`, `server/routes/milkRecords.ts` (`/summary`), `server/routes/reports/production.ts`, `server/tests/milkTakenOut.test.ts` (new), `architecture.test.ts` + existing tests of these files
-- [ ] Migration, service, routes, sync registry, farm delete, both exports
-- [ ] Usable subtracts taken out; both reports
-- [ ] Tests: validation incl. `other` without a note on create and update; recorder, other worker, admin; other farm 404; worker without permission 403 and no data in the pull; push create twice = one row; delete makes a tombstone; farm delete; month with only taken out; given − withdrawal − calf − taken out = usable in summary, trends and reports
+- [x] Migration, service, routes, sync registry, farm delete, both exports
+- [x] Usable subtracts taken out; both reports
+- [x] Tests: validation incl. `other` without a note on create and update; recorder, other worker, admin; other farm 404; worker without permission 403 and no data in the pull; push create twice = one row; delete makes a tombstone; farm delete; month with only taken out; given − withdrawal − calf − taken out = usable in summary, trends and reports
 - **Verify:** `npm test` · `npm run test:mysql` · `npm run lint`
 - **Commit:** `feat(29-B1): milk taken out of production, per session with a reason`
 
 ### B2: Client: milk taken out
 **Owns:** `client/src/db/indexedDB.ts`, `client/src/services/syncManager.ts` (`PULL_TABLES` only), `client/src/stores/milkTakenOut.ts` (new), `client/src/components/organisms/MilkTakenOut.vue` (new), `client/src/views/MilkRecordingView.vue`, `client/src/views/analytics/FinancialView.vue`, i18n `milkTakenOut.*`, `sync.entity.milkTakenOut`, `audit.entityTypes.milk_taken_out` (en + af), their tests + `MilkTakenOut.test.ts`, `milkTakenOut.store.test.ts` (new)
-- [ ] Dexie v16 (v15 schema without the new table); store; bar; footer; chart
-- [ ] Tests: upgrade from v15 keeps the queue and unsent milk; add, edit, delete online and offline; add then delete offline leaves nothing queued; switching session shows that session's rows; half-typed form during a sync or session switch; "more than usable" warning still saves; buttons hidden on another worker's entry; footer sum
+- [x] Dexie v16 (v15 schema without the new table); store; bar; footer; chart
+- [x] Tests: upgrade from v15 keeps the queue and unsent milk; add, edit, delete online and offline; add then delete offline leaves nothing queued; switching session shows that session's rows; half-typed form during a sync or session switch; "more than usable" warning still saves; buttons hidden on another worker's entry; footer sum
 - **Verify:** `cd client && npm run test:run` · `npm --prefix client run typecheck` · `npm run lint`
 - **Commit:** `feat(29-B2): record milk taken out on the milk screen`
 
 ### B3: Ship Part B
 **Owns:** `CLAUDE.md`, `PLAN.md`, this file, help text (en + af)
-- [ ] CLAUDE.md: endpoints, entity, Dexie v16, latest migration
-- [ ] Full gate as in A5
-- [ ] Manual: two phones add to the same session, one offline; footer, KPI, trend and both reports show the same usable total
-- [ ] `/code-review` in a separate session, fix, rebuild `client/dist`, deploy outside milking times, check migration 052
+- [x] docs/reference (api.md, offline-sync.md; CLAUDE.md now points there): endpoints, entity, Dexie v16
+- [x] Full gate as in A5
+- [ ] Manual (not done; slice 29 covers offline add, delete and totals): two phones add to the same session, one offline; footer, KPI, trend and both reports show the same usable total
+- [x] Review (separate reviewer agent), fix, rebuild `client/dist`
+- [ ] Deploy outside milking times, check migration 052
 
 ## Risks
 
@@ -284,3 +285,4 @@ Splitting one milking, a setting for the number of days, milk taken from a cow o
 - 2026-12-23: audited against origin/main 3ef92eb4 (see Audit outcome); user approved: any milker may change `milk_use`, migrations 051/052, calf rows caught by a longer withdrawal are converted but not counted as newly discarded, Angora has recorded no milk since 18 Dec (no unsynced devices). A1-A4 built on branch `phase-29-usable-milk` (worktree), help text and docs done. Next: harness slice 29, full gate, review, ship.
 - 2026-12-23: reviewer agent: withdrawal milk marked after it was saved could be set back to usable by a non-admin (open Calf/Use patch, or a litres edit sending `milk_use: null`); fixed with `keepWithdrawal` (admin only leaves withdrawal) and the screen sending the stored withdrawal back; slice 29 cleanup checks cows unchanged. Gate green: npm test 1371, test:mysql 61/61 files, client 1920, lint, both typechecks, prod-e2e 398/398 (slice 29: 25/25), update-from origin/main 40/40, weak-signal 136/136. Manual dev walk-through not done (covered by slice 29). Waiting for the user's OK to deploy.
 - 2026-12-23: Part A deployed (push 3ef92eb4..18660417, CI run 51328293105 green). Live index-DmjLUHR3.js matches the build, /api/sync/health ok, migration 051 ran 12:11:54Z; Angora: 99 milk records, 0 discarded, `milk_use` NULL on all (correct), 583 animals got `last_calving_date`. Past totals unchanged. Part B waits for the user's go.
+- 2026-12-24: Part B built (B1 3bce128d, B2 5f4bb881, B3 help/docs/slice 29). Reviewer agent: no blockers; fixed the taken-out form unmounting during a session reload (now readonly, and it holds the session clock), names missing after a pull (pull now sends `recorded_by_name`), a false clash on editing a device-only entry (6bd2d465). Left as is: slice cleanup leaves tombstones/audit rows (as other slices), a production report with only milk taken out says "No records", an ISO date-time is cut to its UTC day. Update test then found the v16 upgrade forced a full download, and until it finished the milk screen could not open without signal; fixed: v16 marks `milkTakenOut` fresh and the next pull asks for that table whole (`fresh=milkTakenOut`), no full download (1b91bfdd). Gate green: npm test 1394, test:mysql 62/62 files, client 1940, lint, both typechecks, prettier; prod-e2e 405/405 (one rerun had 404/405: an aborted health-issues read on the good-network baseline, unrelated; the rerun passed), update-from origin/main 40/40 (B kept 7/7 unsent changes, no full download), weak-signal 68/68. Manual walk-through not done. Waiting for the user's OK to deploy.
