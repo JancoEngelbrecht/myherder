@@ -181,6 +181,17 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/issues/:id/edit',
+    name: 'edit-issue',
+    component: () => import('../views/LogIssueView.vue'),
+    meta: {
+      form: true,
+      requiresAuth: true,
+      requiresModule: 'healthIssues',
+      requiresPermission: 'can_log_issues',
+    },
+  },
+  {
     path: '/issues/:id',
     name: 'issue-detail',
     component: () => import('../views/IssueDetailView.vue'),

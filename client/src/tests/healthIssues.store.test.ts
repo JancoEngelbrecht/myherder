@@ -285,6 +285,94 @@ describe('useHealthIssuesStore', () => {
     })
   })
 
+  // ─── Phase 28: edit + delete takes the treatments ─────────────────────────────
+
+  describe('update (edit)', () => {
+    it('sends the changed fields to PATCH /health-issues/:id and shows the answer', async () => {
+      await db.healthIssues.put({ ...ISSUE_FIXTURE, updated_at: '2026-11-01T00:00:00.000Z' })
+      api.patch.mockResolvedValue({ data: { ...ISSUE_FIXTURE, severity: 'high' } })
+      const store = useHealthIssuesStore()
+      store.issues = [ISSUE_FIXTURE]
+
+      const shown = await store.update('issue-1', { severity: 'high' })
+
+      expect(api.patch).toHaveBeenCalledWith(
+        '/health-issues/issue-1',
+        { severity: 'high' },
+        WRITE_CONFIG
+      )
+      expect(shown.severity).toBe('high')
+      expect(store.getById('issue-1').severity).toBe('high')
+      expect((await db.healthIssues.get('issue-1')).severity).toBe('high')
+    })
+
+    it('without signal the edit is queued and the device copy changes at once', async () => {
+      connection.value = 'offline'
+      await db.healthIssues.put({ ...ISSUE_FIXTURE, updated_at: '2026-11-01T00:00:00.000Z' })
+      const store = useHealthIssuesStore()
+      store.issues = [ISSUE_FIXTURE]
+
+      await store.update('issue-1', { description: 'Worse', issue_types: ['mastitis', 'lameness'] })
+
+      expect(api.patch).not.toHaveBeenCalled()
+      const queued = await db.syncQueue.where('entityType').equals('healthIssues').toArray()
+      expect(queued).toHaveLength(1)
+      expect(queued[0]).toMatchObject({
+        action: 'update',
+        id: 'issue-1',
+        data: { description: 'Worse', issue_types: ['mastitis', 'lameness'] },
+        baseUpdatedAt: '2026-11-01T00:00:00.000Z',
+      })
+      expect((await db.healthIssues.get('issue-1')).description).toBe('Worse')
+      expect(store.getById('issue-1').tag_number).toBe('T-001')
+    })
+  })
+
+  describe('remove takes the treatments', () => {
+    it('drops the linked treatments from the device, and queued ones from the queue', async () => {
+      const { useTreatmentsStore } = await import('../stores/treatments')
+      await db.healthIssues.put({ ...ISSUE_FIXTURE })
+      await db.treatments.bulkPut([
+        { id: 't-sent', animal_id: 'cow-1', health_issue_id: 'issue-1' },
+        { id: 't-queued', animal_id: 'cow-1', health_issue_id: 'issue-1' },
+        { id: 't-other', animal_id: 'cow-1', health_issue_id: 'issue-2' },
+      ])
+      // A treatment logged without signal and not yet sent
+      await db.syncQueue.add({
+        id: 't-queued',
+        entityType: 'treatments',
+        action: 'create',
+        data: { id: 't-queued', animal_id: 'cow-1', health_issue_id: 'issue-1' },
+        createdAt: new Date().toISOString(),
+        attempts: 0,
+      })
+      api.delete.mockResolvedValue({})
+      const treatments = useTreatmentsStore()
+      treatments.treatments = [{ id: 't-sent', animal_id: 'cow-1', health_issue_id: 'issue-1' }]
+      const store = useHealthIssuesStore()
+      store.issues = [ISSUE_FIXTURE]
+
+      await store.remove('issue-1')
+
+      expect(api.delete).toHaveBeenCalledWith('/health-issues/issue-1', WRITE_CONFIG)
+      expect((await db.treatments.toArray()).map((t) => t.id)).toEqual(['t-other'])
+      expect(treatments.treatments).toEqual([])
+      expect(await db.syncQueue.where('entityType').equals('treatments').toArray()).toEqual([])
+    })
+
+    it('a refused delete keeps the issue and its treatments', async () => {
+      await db.treatments.put({ id: 't-1', animal_id: 'cow-1', health_issue_id: 'issue-1' })
+      api.delete.mockRejectedValue(Object.assign(new Error('No'), { response: { status: 403 } }))
+      const store = useHealthIssuesStore()
+      store.issues = [ISSUE_FIXTURE]
+
+      await expect(store.remove('issue-1')).rejects.toThrow()
+
+      expect(store.getById('issue-1')).toBeTruthy()
+      expect(await db.treatments.get('t-1')).toBeTruthy()
+    })
+  })
+
   // ─── getAnimalIssues / getById ────────────────────────────────────────────────
 
   describe('getAnimalIssues', () => {

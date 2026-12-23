@@ -475,6 +475,29 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     }
   }
 
+  /**
+   * The issue was deleted (Phase 28): the server deletes its treatments too, so the phone
+   * drops them. Ones still in the queue are taken out of it (a queued create + delete
+   * drops both), else their create would fail on the server: "Health issue not found".
+   */
+  async function dropForIssue(issueId: string, animalId?: string) {
+    const stored: any[] = animalId
+      ? await db.treatments.where('animal_id').equals(animalId).toArray()
+      : await db.treatments.toArray()
+    const ids = new Set(stored.filter((t) => t.health_issue_id === issueId).map((t) => t.id))
+    for (const t of treatments.value) if (t.health_issue_id === issueId) ids.add(t.id)
+    if (!ids.size) return
+    for (const id of ids) changes.remove(id)
+    treatments.value = treatments.value.filter((t) => !ids.has(t.id))
+    const queued = (await queuedChanges('treatments')).ids
+    await queueDeletes(
+      'treatments',
+      [...ids].filter((id) => queued.has(id)),
+      { serverHandled: true }
+    )
+    await db.treatments.bulkDelete([...ids])
+  }
+
   function getCowTreatments(cowId: string): any[] {
     return treatments.value.filter((t) => t.animal_id === cowId)
   }
@@ -497,6 +520,7 @@ export const useTreatmentsStore = defineStore('treatments', () => {
     fetchWithdrawal,
     fetchOne,
     remove,
+    dropForIssue,
     create,
     createBatch,
     removeBatch,

@@ -18,6 +18,7 @@ import {
 } from '../utils/healthIssueListFilter'
 import { userNamesOf } from '../utils/treatmentDisplay'
 import { useAuthStore } from './auth'
+import { useTreatmentsStore } from './treatments'
 
 /** The animals of these issues, by id (a pulled issue has no tag or name of its own). */
 async function animalsOf(issues: any[]) {
@@ -240,9 +241,39 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     return shown
   }
 
+  /**
+   * Edit an issue (Phase 28): only the changed fields are sent. Offline it is queued
+   * and the phone's copy changes at once.
+   */
+  async function update(id: string, patch: Record<string, unknown>) {
+    changes.touch(id)
+    const existing = await db.healthIssues.get(id)
+    const data = JSON.parse(JSON.stringify(patch))
+    const { result, queued } = await writeThrough({
+      entityType: 'healthIssues',
+      action: 'update',
+      id,
+      data,
+      baseUpdatedAt: existing?.updated_at ?? null,
+      request: async (config) => (await api.patch(`/health-issues/${id}`, data, config)).data,
+    })
+    // Again after the save: a read that started while it was out may miss it too
+    changes.touch(id)
+    const inList = issues.value.find((i) => i.id === id)
+    // Plain copies: a reactive list item can't be stored in IndexedDB
+    const listed = inList ? JSON.parse(JSON.stringify(inList)) : null
+    const cached = existing ?? listed
+    const issue = queued ? { ...cached, ...data, id } : result
+    if (!queued || cached) await db.healthIssues.put(issue)
+    const shown = queued ? { ...cached, ...listed, ...data, id } : (await fillIssues([result]))[0]
+    upsert(shown)
+    return shown
+  }
+
   async function remove(id: string) {
     changes.remove(id)
     const backup = issues.value.find((i) => i.id === id)
+    const animalId = backup?.animal_id ?? (await db.healthIssues.get(id))?.animal_id
     issues.value = issues.value.filter((i) => i.id !== id)
     try {
       await writeThrough({
@@ -257,6 +288,12 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     } catch (err) {
       if (backup) issues.value.unshift(backup)
       throw err
+    }
+    // Its treatments went with it on the server (Phase 28)
+    try {
+      await useTreatmentsStore().dropForIssue(id, animalId)
+    } catch (err) {
+      console.warn('[healthIssues] linked treatments not dropped', err)
     }
   }
 
@@ -472,6 +509,7 @@ export const useHealthIssuesStore = defineStore('healthIssues', () => {
     fetchOne,
     fetchAll,
     create,
+    update,
     updateStatus,
     remove,
     getAnimalIssues,

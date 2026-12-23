@@ -183,6 +183,8 @@ describe('IssueDetailView', () => {
     vi.spyOn(healthIssuesStore, 'fetchOne').mockResolvedValue(MOCK_ISSUE)
     vi.spyOn(healthIssuesStore, 'fetchComments').mockResolvedValue([])
     vi.spyOn(issueTypesStore, 'fetchAll').mockResolvedValue([MOCK_ISSUE_TYPE])
+    const { useTreatmentsStore } = await import('../stores/treatments')
+    vi.spyOn(useTreatmentsStore(), 'fetchByCow').mockResolvedValue([])
   })
 
   it('renders issue with severity badge and status badge', async () => {
@@ -272,6 +274,122 @@ describe('IssueDetailView', () => {
     expect(
       deleteButtons.length + (html.includes('delete') || html.includes('Delete') ? 1 : 0)
     ).toBeGreaterThan(0)
+  })
+
+  // ── Phase 28: edit button, linked treatments, delete message ──
+
+  async function withTreatments(rows: any[]) {
+    const { useTreatmentsStore } = await import('../stores/treatments')
+    const treatmentsStore = useTreatmentsStore()
+    vi.spyOn(treatmentsStore, 'fetchByCow').mockResolvedValue(rows)
+    treatmentsStore.treatments = rows
+    return treatmentsStore
+  }
+
+  const future = new Date(Date.now() + 3 * 86_400_000).toISOString()
+  const past = new Date(Date.now() - 3 * 86_400_000).toISOString()
+  const LINKED = [
+    {
+      id: 't-1',
+      animal_id: 'cow-1',
+      health_issue_id: 'issue-1',
+      medication_name: 'Penicillin',
+      dosage: '5ml',
+      treatment_date: '2024-01-16T08:00:00Z',
+      withdrawal_end_milk: future,
+    },
+    {
+      id: 't-2',
+      animal_id: 'cow-1',
+      health_issue_id: 'issue-1',
+      medication_name: 'Oxytet',
+      treatment_date: '2024-01-15T08:00:00Z',
+      withdrawal_end_milk: past,
+    },
+    {
+      id: 't-3',
+      animal_id: 'cow-1',
+      health_issue_id: 'other-issue',
+      medication_name: 'Elsewhere',
+      treatment_date: '2024-01-14T08:00:00Z',
+    },
+  ]
+
+  it('lists the treatments of this issue only, with the milk withdrawal or Done', async () => {
+    await withTreatments(LINKED)
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    const items = wrapper.findAll('.linked-item')
+    expect(items).toHaveLength(2)
+    expect(items[0].text()).toContain('Penicillin')
+    expect(items[0].text()).toContain('healthIssues.withdrawalUntil')
+    expect(items[1].text()).toContain('healthIssues.withdrawalDone')
+    expect(wrapper.text()).not.toContain('Elsewhere')
+  })
+
+  it('says so when the issue has no treatments', async () => {
+    await withTreatments([])
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('healthIssues.noLinkedTreatments')
+  })
+
+  it('a worker who may not see treatments gets no treatments card', async () => {
+    authStore.user = { id: 'user-2', role: 'worker', permissions: ['can_log_issues'] }
+    const store = await withTreatments(LINKED)
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('healthIssues.linkedTreatments')
+    expect(store.fetchByCow).not.toHaveBeenCalled()
+  })
+
+  it('the delete question names the treatments that go with the issue', async () => {
+    await withTreatments(LINKED)
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    const dialog = wrapper.findAllComponents({ name: 'ConfirmDialog' })[0]
+    expect(dialog.props('message')).toContain('healthIssues.deleteWithTreatments')
+  })
+
+  it('the server count is used when the device has none of the treatments', async () => {
+    await withTreatments([])
+    healthIssuesStore.fetchOne = vi.fn().mockResolvedValue({ ...MOCK_ISSUE, treatment_count: 2 })
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    const dialog = wrapper.findAllComponents({ name: 'ConfirmDialog' })[0]
+    expect(dialog.props('message')).toContain('healthIssues.deleteWithTreatments')
+  })
+
+  it('a refused delete shows under the buttons and the issue stays', async () => {
+    await withTreatments([])
+    vi.spyOn(healthIssuesStore, 'remove').mockRejectedValue(new Error('Refused'))
+    const wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ConfirmDialog' })[0].vm.$emit('confirm')
+    await flushPromises()
+    expect(wrapper.find('.delete-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Bessie')
+    expect(mockRouter.back).not.toHaveBeenCalled()
+  })
+
+  it('the edit button shows for an admin and for the reporter, not for another worker', async () => {
+    await withTreatments([])
+    const editLink = (w: any) =>
+      w.findAll('a').filter((a: any) => a.text().includes('healthIssues.edit'))
+    let wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(editLink(wrapper)).toHaveLength(1)
+
+    authStore.user = { id: 'user-2', role: 'worker', permissions: ['can_log_issues'] }
+    healthIssuesStore.fetchOne = vi.fn().mockResolvedValue({ ...MOCK_ISSUE, reported_by: 'user-2' })
+    wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(editLink(wrapper)).toHaveLength(1)
+
+    healthIssuesStore.fetchOne = vi.fn().mockResolvedValue({ ...MOCK_ISSUE, reported_by: 'user-1' })
+    wrapper = mount(IssueDetailView, { global: { stubs } })
+    await flushPromises()
+    expect(editLink(wrapper)).toHaveLength(0)
   })
 
   it('shows error state on fetchOne failure', async () => {

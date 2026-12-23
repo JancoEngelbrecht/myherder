@@ -728,7 +728,14 @@
       "front_right": "Front Right",
       "rear_left": "Rear Left",
       "rear_right": "Rear Right"
-    }
+    },
+    "edit": "Edit",
+    "editTitle": "Edit health issue",
+    "linkedTreatments": "Treatments",
+    "noLinkedTreatments": "No treatments for this issue yet.",
+    "deleteWithTreatments": "Delete this issue and its treatment? This cannot be undone. | Delete this issue and its {n} treatments? This cannot be undone.",
+    "withdrawalDone": "Done",
+    "withdrawalUntil": "Milk withdrawal until {date}"
   },
   "issueTypes": {
     "title": "Health Issue Types",
@@ -1056,7 +1063,8 @@
     "notFound": "Record not found",
     "server": "Server error — please try again",
     "generic": "Something went wrong",
-    "milkOfflineTooOld": "This date is older than the history kept on this device. Connect to the internet to view or record it."
+    "milkOfflineTooOld": "This date is older than the history kept on this device. Connect to the internet to view or record it.",
+    "animalLocked": "The animal can't be changed. Delete the record and log it again."
   },
   "featureFlags": {
     "sectionTitle": "Modules",

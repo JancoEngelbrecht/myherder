@@ -108,8 +108,8 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 | Slice | What                                                  | Depends on                    | Can run alongside | Status |
 | ----- | ----------------------------------------------------- | ----------------------------- | ----------------- | ------ |
 | A1    | Server: issue edit; delete takes its treatments       | —                             | B1                | DONE (3ddc6634) |
-| B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE   |
-| A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | TODO   |
+| B1    | Server: treatment edit + withdrawal recalc            | — (not with 27-A1)            | A1                | DONE (5c21d6df) |
+| A2    | Client: issue edit, linked treatments, delete message | A1                            | B1                | DONE   |
 | B2    | Client: treatment edit + milk notice                  | B1, A2 (shared router + i18n) | —                 | TODO   |
 | E     | Docker harness `--slice 28` (`e2e/slice28.js`)        | A1, B1, A2, B2                | —                 | TODO   |
 | C     | Docs + full gate                                      | all                           | —                 | TODO   |
@@ -144,11 +144,11 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 
 **Owns:** `client/src/stores/healthIssues.ts`, `client/src/views/LogIssueView.vue`, `client/src/views/IssueDetailView.vue`, `client/src/router/index.ts`, `client/src/i18n/en.json`, `client/src/i18n/af.json`, `client/src/tests/LogIssueView.test.ts`, `client/src/tests/IssueDetailView.test.ts`, `client/src/tests/healthIssues.store.test.ts`
 
-- [ ] Store `update()` (writeThrough, offline queue)
-- [ ] Route `/issues/:id/edit`; `LogIssueView` edit mode
-- [ ] Edit button; "Behandelings" section; delete confirm names the treatment count; delete drops linked treatments locally (and from the queue); inline delete error
-- [ ] i18n keys (en + af)
-- [ ] Tests: edit prefill + only changed fields sent; offline edit queued; linked list (withdrawal end / Klaar); confirm text with count; delete removes local treatments + queued creates; delete error inline, issue stays; edit button hidden for a non-owner worker
+- [x] Store `update()` (writeThrough, offline queue)
+- [x] Route `/issues/:id/edit`; `LogIssueView` edit mode
+- [x] Edit button; "Behandelings" section; delete confirm names the treatment count; delete drops linked treatments locally (and from the queue); inline delete error
+- [x] i18n keys (en + af)
+- [x] Tests: edit prefill + only changed fields sent; offline edit queued; linked list (withdrawal end / Klaar); confirm text with count; delete removes local treatments + queued creates; delete error inline, issue stays; edit button hidden for a non-owner worker
 - **Verify:** `cd client && npx vitest run src/tests/LogIssueView.test.ts src/tests/IssueDetailView.test.ts src/tests/healthIssues.store.test.ts` · `npm --prefix client run typecheck` · `npm run lint`
 - **Commit:** `feat(28-A2): edit a health issue; linked treatments shown, delete block explained`
 
@@ -205,3 +205,4 @@ The user (2026-12-17, screenshots of a Metritis issue on cow 2213) found that:
 - 2026-12-23: audit vs origin/main 4dc6037f (Phases 26 + 27 in). Changes: reuse 27's `discardForWithdrawal()`/`medicinesOf()`, one `treatmentEnds()` helper with 27's keep-milk rule (server + client), dropped `HAS_TREATMENTS` (contradicted the contract), offline group edit sorts rows like the server before splitting cost, `TreatmentFormFields` molecule first, slice E (harness), docs in `docs/reference/`, facts and line refs refreshed. User said yes to all three picks.
 - 2026-12-23: A1 done (3ddc6634): `PATCH /api/health-issues/:id`, delete takes treatments, `treatment_count`; tests in `server/tests/healthIssueEdit.test.ts` (new file, not the old one).
 - 2026-12-23: B1 done: `edit()` (REST, returns discarded milk) + `update()` (sync, row only) + `updateBatch()`; milk is discarded only when the milk window moved (a dose-only change leaves milk alone); tests in `server/tests/treatmentEdit.test.ts`.
+- 2026-12-23: A2 done: `healthIssuesStore.update()`, `/issues/:id/edit`, linked treatments card (only with `can_log_treatments`), delete text with count (device count or server `treatment_count`, the larger), inline delete error; `treatmentsStore.dropForIssue()` drops linked treatments and takes queued ones out of the queue.

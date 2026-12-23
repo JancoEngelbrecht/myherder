@@ -728,7 +728,14 @@
       "front_right": "Voor Regs",
       "rear_left": "Agter Links",
       "rear_right": "Agter Regs"
-    }
+    },
+    "edit": "Wysig",
+    "editTitle": "Wysig gesondheidsprobleem",
+    "linkedTreatments": "Behandelings",
+    "noLinkedTreatments": "Nog geen behandelings vir hierdie probleem nie.",
+    "deleteWithTreatments": "Skrap hierdie probleem en sy behandeling? Dit kan nie ontdoen word nie. | Skrap hierdie probleem en sy {n} behandelings? Dit kan nie ontdoen word nie.",
+    "withdrawalDone": "Klaar",
+    "withdrawalUntil": "Melkonttrekking tot {date}"
   },
   "issueTypes": {
     "title": "Gesondheidsprobleem Tipes",
@@ -1056,7 +1063,8 @@
     "notFound": "Rekord nie gevind nie",
     "server": "Bedienerfout — probeer asseblief weer",
     "generic": "Iets het verkeerd geloop",
-    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie toestel gehou word. Koppel aan die internet om dit te sien of op te teken."
+    "milkOfflineTooOld": "Hierdie datum is ouer as die geskiedenis wat op hierdie toestel gehou word. Koppel aan die internet om dit te sien of op te teken.",
+    "animalLocked": "Die dier kan nie verander word nie. Skrap die rekord en teken dit weer aan."
   },
   "featureFlags": {
     "sectionTitle": "Modules",

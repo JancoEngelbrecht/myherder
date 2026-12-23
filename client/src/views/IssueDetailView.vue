@@ -84,6 +84,41 @@
           </div>
         </div>
 
+        <!-- Treatments given for this issue (Phase 28; read from the device too) -->
+        <div v-if="showTreatments" class="card">
+          <h3 class="section-label">{{ t('healthIssues.linkedTreatments') }}</h3>
+          <p v-if="!linkedTreatments.length" class="no-comments">
+            {{ t('healthIssues.noLinkedTreatments') }}
+          </p>
+          <div v-else class="linked-list">
+            <RouterLink
+              v-for="tr in linkedTreatments"
+              :key="tr.id"
+              :to="`/treatments/${tr.id}`"
+              class="linked-item"
+            >
+              <div class="linked-main">
+                <span class="linked-meds">{{ medicinesText(tr) }}</span>
+                <span class="linked-meta mono">{{ formatDateTime(tr.treatment_date) }}</span>
+                <span v-if="tr.administered_by_name" class="linked-meta">{{
+                  tr.administered_by_name
+                }}</span>
+              </div>
+              <span class="linked-withdrawal">
+                <template v-if="withdrawalRunning(tr)">
+                  {{
+                    t('healthIssues.withdrawalUntil', {
+                      date: formatDateTime(tr.withdrawal_end_milk),
+                    })
+                  }}
+                </template>
+                <template v-else>{{ t('healthIssues.withdrawalDone') }}</template>
+              </span>
+              <span class="animal-chevron">›</span>
+            </RouterLink>
+          </div>
+        </div>
+
         <!-- Comments -->
         <div class="card">
           <h3 class="section-label">{{ t('healthIssues.comments') }}</h3>
@@ -159,21 +194,26 @@
               {{ t('healthIssues.logTreatment') }}
             </RouterLink>
           </template>
-          <button
-            v-if="authStore.isAdmin"
-            class="btn-danger action-btn"
-            @click="showDeleteDialog = true"
+          <RouterLink
+            v-if="canEdit"
+            :to="`/issues/${route.params.id}/edit`"
+            class="btn-secondary action-btn log-treatment-link"
           >
+            <AppIcon name="edit" :size="16" />
+            {{ t('healthIssues.edit') }}
+          </RouterLink>
+          <button v-if="authStore.isAdmin" class="btn-danger action-btn" @click="openDelete">
             <AppIcon name="trash-2" :size="16" />
             {{ t('common.delete') }}
           </button>
+          <p v-if="deleteError" class="form-error delete-error">{{ deleteError }}</p>
         </div>
       </template>
     </div>
 
     <ConfirmDialog
       :show="showDeleteDialog"
-      :message="t('healthIssues.deleteConfirm')"
+      :message="deleteMessage"
       :confirm-label="t('cowDetail.deleteYes')"
       :cancel-label="t('cowDetail.deleteNo')"
       :loading="deleting"
@@ -199,6 +239,8 @@ import { useI18n } from 'vue-i18n'
 import { useHealthIssuesStore } from '../stores/healthIssues'
 import { useIssueTypesStore } from '../stores/issueTypes'
 import { useAuthStore } from '../stores/auth'
+import { useTreatmentsStore } from '../stores/treatments'
+import { useFeatureFlagsStore } from '../stores/featureFlags'
 import { formatDate, formatDateTime } from '../utils/format'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { NotOnPhoneError } from '../utils/phoneRead'
@@ -213,6 +255,8 @@ const router = useRouter()
 const healthIssuesStore = useHealthIssuesStore()
 const issueTypesStore = useIssueTypesStore()
 const authStore = useAuthStore()
+const treatmentsStore = useTreatmentsStore()
+const featureFlagsStore = useFeatureFlagsStore()
 
 const issue = ref(null)
 const loading = ref(true)
@@ -224,6 +268,49 @@ const newComment = ref('')
 const loadingComments = ref(false)
 const postingComment = ref(false)
 const deleteCommentId = ref(null)
+const deleteError = ref('')
+
+const canEdit = computed(
+  () => authStore.isAdmin || (!!issue.value && issue.value.reported_by === authStore.user?.id)
+)
+// Treatments are only shown to someone who may see them (reads mirror writes)
+const showTreatments = computed(
+  () =>
+    featureFlagsStore.flags.treatments !== false && authStore.hasPermission('can_log_treatments')
+)
+const linkedTreatments = computed(() => {
+  if (!issue.value || !showTreatments.value) return []
+  return treatmentsStore
+    .getCowTreatments(issue.value.animal_id)
+    .filter((tr) => tr.health_issue_id === route.params.id)
+    .sort((a, b) => String(b.treatment_date).localeCompare(String(a.treatment_date)))
+})
+const treatmentCount = computed(() =>
+  Math.max(linkedTreatments.value.length, Number(issue.value?.treatment_count) || 0)
+)
+const deleteMessage = computed(() =>
+  treatmentCount.value
+    ? t('healthIssues.deleteWithTreatments', { n: treatmentCount.value }, treatmentCount.value)
+    : t('healthIssues.deleteConfirm')
+)
+
+function medicinesText(tr: any) {
+  const meds = Array.isArray(tr.medications) && tr.medications.length ? tr.medications : null
+  if (!meds) return [tr.medication_name, tr.dosage].filter(Boolean).join(' · ')
+  return meds
+    .map((m: any) => [m.medication_name, m.dosage].filter(Boolean).join(' '))
+    .filter(Boolean)
+    .join(', ')
+}
+
+function withdrawalRunning(tr: any) {
+  return !!tr.withdrawal_end_milk && new Date(tr.withdrawal_end_milk).getTime() > Date.now()
+}
+
+function openDelete() {
+  deleteError.value = ''
+  showDeleteDialog.value = true
+}
 
 const commentsList = computed(() => healthIssuesStore.getComments(route.params.id as string))
 const commentsOffline = computed(
@@ -259,6 +346,9 @@ async function load() {
   error.value = ''
   try {
     issue.value = await healthIssuesStore.fetchOne(route.params.id as string)
+    if (showTreatments.value && issue.value?.animal_id) {
+      treatmentsStore.fetchByCow(issue.value.animal_id).catch(() => {})
+    }
   } catch (err) {
     error.value = err instanceof NotOnPhoneError ? t('common.notOnPhoneYet') : t('common.error')
   } finally {
@@ -316,7 +406,8 @@ async function handleDelete() {
     await healthIssuesStore.remove(route.params.id as string)
     router.back()
   } catch (err) {
-    error.value = resolveError(extractApiError(err), t)
+    // Shown under the buttons: the issue stays on screen
+    deleteError.value = resolveError(extractApiError(err), t)
     showDeleteDialog.value = false
   } finally {
     deleting.value = false
@@ -325,6 +416,51 @@ async function handleDelete() {
 </script>
 
 <style scoped>
+.linked-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.linked-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+
+.linked-item:last-child {
+  border-bottom: none;
+}
+
+.linked-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.linked-meds {
+  font-weight: 600;
+}
+
+.linked-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.linked-withdrawal {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.delete-error {
+  width: 100%;
+}
+
 .center-spinner {
   display: flex;
   justify-content: center;
