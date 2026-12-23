@@ -776,7 +776,6 @@
     "recordRemoved": "✓ Verwyder",
     "syncError": "⚠ Fout",
     "withdrawalBanner": "⚠ MELK WEGGEGOOI — Onttrekking tot {date}",
-    "summary": "{recorded} van {total} opgeteken • {litres} L • {discarded} weggegooi",
     "noActiveCows": "Geen aktiewe koeie om op te teken",
     "notInMilkMatches": "Nie in die melklys nie:",
     "notInMilkReason": {
@@ -798,7 +797,16 @@
     "withdrawalDiscard": "Medikasie-onttrekking tot {date}",
     "sampleNumber": "Monsternr.",
     "sampleDuplicate": "Selfde monsternr. as 'n ander koei",
-    "sampleNeedsLitres": "Vul liters in om te stoor"
+    "sampleNeedsLitres": "Vul liters in om te stoor",
+    "calfBanner": "Gekalf {date}, dag {day} van {days}: melk is vir die kalfie",
+    "calfChoice": "Waarheen gaan hierdie melk?",
+    "useCalf": "Kalfie",
+    "useUse": "Gebruik",
+    "summaryRecorded": "{recorded} van {total} opgeteken",
+    "summaryGiven": "Gegee {litres} L",
+    "summaryWithdrawal": "Onttrekking {litres} L",
+    "summaryCalf": "Kalfie {litres} L",
+    "summaryUsable": "Bruikbaar {litres} L"
   },
   "milkHistory": {
     "unknownAnimal": "Onbekende koei",

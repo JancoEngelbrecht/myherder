@@ -46,6 +46,17 @@ describe('planSessionMerge', () => {
     expect(plan.remove).toEqual(['c2'])
   })
 
+  it('a Calf/Use choice without litres is a draft too, attached with its choice', () => {
+    const draft = { id: 'draft', animal_id: 'c1', milk_use: 'used' }
+    const plan = planSessionMerge({
+      shown: { c1: draft },
+      server: [rec('c1')],
+      isProtected: () => true,
+      isDraft: (cow) => cow === 'c1',
+    })
+    expect(plan.attach).toEqual([{ animalId: 'c1', row: rec('c1'), sample: null, use: 'used' }])
+  })
+
   it('a draft (sample only) is attached to the server record, never removed', () => {
     const draft = { id: 'draft', animal_id: 'c1', sample_number: 'AB1' }
     const attach = planSessionMerge({
@@ -54,7 +65,7 @@ describe('planSessionMerge', () => {
       isProtected: () => true,
       isDraft: (cow) => cow === 'c1',
     })
-    expect(attach.attach).toEqual([{ animalId: 'c1', row: rec('c1'), sample: 'AB1' }])
+    expect(attach.attach).toEqual([{ animalId: 'c1', row: rec('c1'), sample: 'AB1', use: null }])
     expect(attach.take).toEqual([])
 
     const kept = planSessionMerge({

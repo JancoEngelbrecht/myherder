@@ -407,9 +407,13 @@ describe('useBreedingEventsStore', () => {
       })
       useSpeciesStore().all = [{ id: 'sp-sheep', code: 'sheep', config: {} }]
       const ewe = { id: 'cow-1', sex: 'female', species_id: 'sp-sheep', status: 'pregnant' }
+      const male = { id: 'cow-1', sex: 'male' }
+      // Each create reads the animal twice: its status/phase, then its last calving (Phase 29)
       ;(db.animals.get as any)
         .mockResolvedValueOnce(ewe)
-        .mockResolvedValueOnce({ id: 'cow-1', sex: 'male' })
+        .mockResolvedValueOnce(ewe)
+        .mockResolvedValueOnce(male)
+        .mockResolvedValueOnce(male)
       ;(db.animals.put as any).mockClear()
 
       const store = useBreedingEventsStore()
@@ -424,9 +428,11 @@ describe('useBreedingEventsStore', () => {
         event_date: '2026-02-02',
       })
 
-      // Status follows the server's transition; no cow phase for a sheep
-      expect(db.animals.put).toHaveBeenCalledTimes(1)
-      expect(db.animals.put).toHaveBeenCalledWith({ ...ewe, status: 'active' })
+      // Status follows the server's transition; no cow phase for a sheep, nothing for a male
+      const puts = (db.animals.put as any).mock.calls.map((c: any[]) => c[0])
+      const statusPuts = puts.filter((p: any) => !('last_calving_date' in p))
+      expect(statusPuts).toEqual([{ ...ewe, status: 'active' }])
+      expect(puts.some((p: any) => 'life_phase_override' in p)).toBe(false)
     })
 
     it('species list not loaded on a sheep farm: still no cow phase', async () => {

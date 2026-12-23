@@ -190,4 +190,46 @@ describe('MilkEntryCard', () => {
     const saved = { ...savedRecord, sample_number: 'B12' }
     expect(mountCard({ record: saved }).text()).not.toContain('milkRecording.sampleNeedsLitres')
   })
+
+  // ─── Calf milk (Phase 29) ─────────────────────────────────────────────────
+
+  describe('calf milk', () => {
+    const calf = { calfDay: 3, calvedOn: '2026-12-16', milkUse: 'calf' }
+
+    it('shows the calved banner with Calf pressed', () => {
+      const wrapper = mountCard(calf)
+      expect(wrapper.find('[data-calf-banner]').exists()).toBe(true)
+      expect(wrapper.text()).toContain('milkRecording.calfBanner')
+      expect(wrapper.find('[data-use="calf"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.find('[data-use="used"]').attributes('aria-pressed')).toBe('false')
+      expect(wrapper.classes()).toContain('card-calf')
+    })
+
+    it('pressing Use emits the choice; pressing the chosen one again does nothing', async () => {
+      const wrapper = mountCard(calf)
+      await wrapper.find('[data-use="used"]').trigger('click')
+      await wrapper.find('[data-use="calf"]').trigger('click')
+      expect(wrapper.emitted('update-use')).toEqual([['used']])
+    })
+
+    it('read-only: the buttons are disabled and emit nothing', async () => {
+      const wrapper = mountCard({ ...calf, readonly: true })
+      const use = wrapper.find('[data-use="used"]')
+      expect(use.attributes('disabled')).toBeDefined()
+      await use.trigger('click')
+      expect(wrapper.emitted('update-use')).toBeUndefined()
+    })
+
+    it('on withdrawal only the withdrawal banner shows, without buttons', () => {
+      const wrapper = mountCard({ ...calf, onWithdrawal: true, withdrawalUntil: '2026-12-20' })
+      expect(wrapper.find('.withdrawal-banner').exists()).toBe(true)
+      expect(wrapper.find('[data-calf-banner]').exists()).toBe(false)
+      expect(wrapper.find('[data-use]').exists()).toBe(false)
+    })
+
+    it('outside the calf days there is no banner', () => {
+      const wrapper = mountCard()
+      expect(wrapper.find('[data-calf-banner]').exists()).toBe(false)
+    })
+  })
 })

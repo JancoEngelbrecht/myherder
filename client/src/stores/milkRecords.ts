@@ -9,14 +9,17 @@ import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../ser
 import { planSessionMerge } from '../utils/localFirstMerge'
 import { saveBeforeLeavingFarm } from '../services/beforeLeaveFarm'
 import { extractApiError } from '../utils/apiError'
+import { isDiscardingUse, type CalfChoice, type MilkUse } from '../utils/calfMilk'
 
 const DEBOUNCE_MS = 1500
 const SAMPLE_MAX = 20
 
-/** What the user typed on one cow's card: either box, or both. */
+/** What the user typed or pressed on one cow's card: a box, the Calf/Use choice, or more. */
 export interface SaveFields {
   litres?: number
   sampleNumber?: string | null
+  /** Calf or Use pressed (Phase 29): any milker may change it, also on others' milkings. */
+  milkUse?: CalfChoice
 }
 
 /** The session the card belongs to, plus withdrawal state for the litres. */
@@ -26,6 +29,11 @@ export interface SaveContext {
   discarded?: boolean
   discardReason?: string | null
   sessionTime?: string | null
+  /**
+   * The milk use a litres save carries (Phase 29): 'withdrawal' on withdrawal, the
+   * card's Calf/Use inside the calf days, else the record's own choice or null.
+   */
+  milkUse?: MilkUse
 }
 
 /** One cow's debounced save: the latest values and which of them still need sending. */
@@ -40,8 +48,11 @@ interface PendingSave {
   discarded: boolean
   discardReason: string | null
   sampleNumber: string | null
+  milkUse: MilkUse
   litresDirty: boolean
   sampleDirty: boolean
+  /** Only the Calf/Use choice changed: sent alone (an open patch, any milker). */
+  useDirty: boolean
 }
 
 /** A date as YYYY-MM-DD: SQLite answers a created record with a full timestamp, MariaDB without. */
@@ -58,8 +69,14 @@ function withPending(saved: Record<string, any>, p: PendingSave): Record<string,
   return {
     ...saved,
     ...(p.litresDirty
-      ? { litres: p.litres, milk_discarded: p.discarded, discard_reason: p.discardReason }
+      ? {
+          litres: p.litres,
+          milk_discarded: p.discarded,
+          discard_reason: p.discardReason,
+          milk_use: p.milkUse,
+        }
       : {}),
+    ...(p.useDirty ? { milk_use: p.milkUse, milk_discarded: isDiscardingUse(p.milkUse) } : {}),
     ...(p.sampleDirty ? { sample_number: p.sampleNumber } : {}),
   }
 }
@@ -268,13 +285,21 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
         delete syncStatus[row.animal_id]
       }
     }
-    for (const { animalId, row, sample } of plan.attach) {
+    for (const { animalId, row, sample, use } of plan.attach) {
       // The cow already has a record on the server: the typed sample becomes an update of it
       savedIds.add(row.id)
       records[animalId] = row
       toCache.push(row)
       if (sample && sample !== (row.sample_number ?? null)) {
         autoSave(animalId, { sampleNumber: sample }, { session, date })
+      }
+      // So does a Calf/Use choice (not over the server's withdrawal)
+      if (
+        (use === 'calf' || use === 'used') &&
+        use !== row.milk_use &&
+        row.milk_use !== 'withdrawal'
+      ) {
+        autoSave(animalId, { milkUse: use }, { session, date })
       }
     }
     if (!fromServer) {
@@ -523,6 +548,7 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     const discardReason = ctx.discardReason ?? null
     const hasLitres = fields.litres !== undefined
     const hasSample = fields.sampleNumber !== undefined
+    const hasUse = fields.milkUse !== undefined
 
     // Capture the record ID NOW while the context is still correct. By the time
     // the debounce fires the user may have switched date/session, making
@@ -543,17 +569,27 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       next.litres = fields.litres
       next.milk_discarded = discarded
       next.discard_reason = discardReason
+      // The card's use goes with the litres; without one the record keeps its own
+      if (ctx.milkUse !== undefined) next.milk_use = ctx.milkUse
     } else if (prev?.litresDirty) {
       next.litres = prev.litres
       next.milk_discarded = prev.discarded
       next.discard_reason = prev.discardReason
+      next.milk_use = prev.milkUse
+    }
+    // Calf or Use pressed (or still waiting to be sent): never over a withdrawal
+    if (hasUse && next.milk_use !== 'withdrawal') next.milk_use = fields.milkUse
+    else if (prev?.useDirty && next.milk_use !== 'withdrawal') next.milk_use = prev.milkUse
+    if (next.milk_use !== undefined && next.milk_use !== null && next.milk_use !== 'withdrawal') {
+      next.milk_discarded = isDiscardingUse(next.milk_use)
+      next.discard_reason = null
     }
     if (hasSample) next.sample_number = normaliseSample(fields.sampleNumber)
     else if (prev?.sampleDirty) next.sample_number = prev.sampleNumber
     records[cowId] = next
 
-    // A sample number alone can't make a record: it needs litres (saving 0 would add a
-    // fake milking). Keep it on the screen; the litres save takes it along.
+    // A sample number or a Calf/Use choice alone can't make a record: it needs litres
+    // (saving 0 would add a fake milking). Keep it on the screen; the litres save takes it.
     if (!savedIds.has(recordId) && next.litres == null) {
       syncStatus[cowId] = 'idle'
       return
@@ -572,8 +608,10 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       discarded: next.milk_discarded ?? discarded,
       discardReason: next.discard_reason ?? null,
       sampleNumber: next.sample_number ?? null,
+      milkUse: next.milk_use ?? null,
       litresDirty: hasLitres || !!prev?.litresDirty,
       sampleDirty: hasSample || !!prev?.sampleDirty,
+      useDirty: hasUse || !!prev?.useDirty,
     }
     pendingData[cowId] = pending
 
@@ -679,10 +717,13 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       litres: Math.round(Number(p.litres) * 100) / 100,
       milk_discarded: p.discarded,
       discard_reason: p.discardReason || null,
+      milk_use: p.milkUse ?? null,
     }
-    // An update sends only what changed: a sample-number edit leaves litres alone
+    // An update sends only what changed: a sample-number edit leaves litres alone, and a
+    // Calf/Use press sends only milk_use (any milker may, also on someone else's milking)
     const payload: Record<string, any> = {
       ...(p.litresDirty ? litresFields : {}),
+      ...(p.useDirty && !p.litresDirty ? { milk_use: p.milkUse } : {}),
       ...(p.sampleDirty ? { sample_number: p.sampleNumber } : {}),
     }
     const createData = {
@@ -726,6 +767,8 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
       const identity = { id: recordId, animal_id: cowId, session, recording_date: date }
       const base = cached || (isUpdate ? identity : createData)
       const saved = queued ? { ...base, ...body } : result
+      // Queued: the device's copy follows the use the way the server will
+      if (queued && 'milk_use' in body) saved.milk_discarded = isDiscardingUse(saved.milk_use)
       await db.milkRecords.put(saved)
       // The box was cleared while this write was in flight: a delete follows, don't show it again
       if (isCurrent() && records[cowId]?.id === recordId) {
@@ -862,15 +905,19 @@ export const useMilkRecordsStore = defineStore('milkRecords', () => {
     delete pendingData[cowId]
 
     const sample = rec.sample_number ?? null
-    const draft = sample
-      ? {
-          id: uuidv4(),
-          animal_id: cowId,
-          session: rec.session,
-          recording_date: rec.recording_date,
-          sample_number: sample,
-        }
-      : null
+    // A Calf/Use choice stays too: retyping the litres keeps what the worker chose
+    const use = rec.milk_use === 'calf' || rec.milk_use === 'used' ? rec.milk_use : null
+    const draft =
+      sample || use
+        ? {
+            id: uuidv4(),
+            animal_id: cowId,
+            session: rec.session,
+            recording_date: rec.recording_date,
+            sample_number: sample,
+            ...(use ? { milk_use: use } : {}),
+          }
+        : null
     if (draft) records[cowId] = draft
     else delete records[cowId]
     syncStatus[cowId] = 'saving'

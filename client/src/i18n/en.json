@@ -776,7 +776,6 @@
     "recordRemoved": "✓ Removed",
     "syncError": "⚠ Error",
     "withdrawalBanner": "⚠ MILK DISCARDED — Withdrawal until {date}",
-    "summary": "{recorded} of {total} recorded • {litres} L • {discarded} discarded",
     "noActiveCows": "No active cows to record",
     "notInMilkMatches": "Not in the milking list:",
     "notInMilkReason": {
@@ -798,7 +797,16 @@
     "withdrawalDiscard": "Medication withdrawal until {date}",
     "sampleNumber": "Sample no.",
     "sampleDuplicate": "Same sample no. as another cow",
-    "sampleNeedsLitres": "Enter litres to save"
+    "sampleNeedsLitres": "Enter litres to save",
+    "calfBanner": "Calved {date}, day {day} of {days}: milk is for the calf",
+    "calfChoice": "Where does this milk go?",
+    "useCalf": "Calf",
+    "useUse": "Use",
+    "summaryRecorded": "{recorded} of {total} recorded",
+    "summaryGiven": "Given {litres} L",
+    "summaryWithdrawal": "Withdrawal {litres} L",
+    "summaryCalf": "Calf {litres} L",
+    "summaryUsable": "Usable {litres} L"
   },
   "milkHistory": {
     "unknownAnimal": "Unknown cow",
