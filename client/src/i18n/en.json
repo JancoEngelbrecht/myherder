@@ -1314,7 +1314,7 @@
       },
       "discardedMilk": {
         "name": "Discarded and Used Milk",
-        "desc": "Milk not sold: medicine withdrawal and calf milk, each with a subtotal"
+        "desc": "Milk not sold: medicine withdrawal, calf milk and milk taken out, each with a subtotal"
       },
       "medicationUsage": {
         "name": "Medication Usage",
@@ -1322,7 +1322,7 @@
       },
       "milkProduction": {
         "name": "Milk Production",
-        "desc": "Usable milk per cow, with daily and session averages"
+        "desc": "Usable milk per cow, with daily and session averages; milk taken out and the usable total at the end"
       },
       "milkSamples": {
         "name": "Milk Samples",
@@ -1474,7 +1474,8 @@
           "The withdrawal warning comes from treatments — if a cow was treated with medication, the system knows the withdrawal period.",
           "You can edit a record you made, but only admins can delete records.",
           "For 5 days after calving (the calving day is day 1) a cow's card says her milk is for the calf. Choose Calf or Use: Calf is chosen until you press Use, and the cow's next milkings start on what you chose last. You can change it later, like the litres.",
-          "Calf milk and withdrawal milk are not counted as usable milk. The footer shows both: milk given (every litre) and usable milk."
+          "Calf milk and withdrawal milk are not counted as usable milk. The footer shows both: milk given (every litre) and usable milk.",
+          "Milk taken out of the usable milk (for bigger calves, the house, spilled or spoiled, or other) goes in the 'Milk taken out' bar at the top, per session: tap it to add, change or delete. Only add milk taken from the usable milk, not calf or withdrawal milk again. It leaves the usable total and shows on the Discarded and Used Milk report."
         ]
       },
       "milk-history": {
