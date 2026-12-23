@@ -264,23 +264,38 @@ describe.each(['rest', 'push'])('status from backfilled events (%s)', (via) => {
     const entry = await db('audit_log')
       .where({ entity_type: 'animal', entity_id: animalId, action: 'update' })
       .first()
-    expect(JSON.parse(entry.old_values)).toEqual({ status: 'pregnant', life_phase_override: null })
+    expect(JSON.parse(entry.old_values)).toEqual({
+      status: 'pregnant',
+      life_phase_override: null,
+      last_calving_date: null,
+    })
     expect(JSON.parse(entry.new_values)).toMatchObject({
       status: 'active',
       life_phase_override: 'cow',
+      last_calving_date: '2026-12-01',
       _breeding_event: { id: ev.id, event_type: 'calving' },
     })
   })
 
   it('no audit entry when nothing changes', async () => {
     const animalId = await createAnimal({ status: 'dead', life_phase_override: 'cow' })
-    await logEvent(via, {
+    const event = {
       animal_id: animalId,
       event_type: 'calving',
       event_date: '2026-12-01T08:00:00.000Z',
+    }
+    await logEvent(via, event)
+    // The first calving sets the last calving date (Phase 29), nothing else: she is dead
+    const first = await db('audit_log').where({ entity_type: 'animal', entity_id: animalId })
+    expect(first).toHaveLength(1)
+    expect(JSON.parse(first[0].new_values)).toMatchObject({
+      status: 'dead',
+      last_calving_date: '2026-12-01',
     })
+    // An older one changes nothing at all
+    await logEvent(via, { ...event, event_date: '2026-06-01T08:00:00.000Z' })
     const entries = await db('audit_log').where({ entity_type: 'animal', entity_id: animalId })
-    expect(entries).toHaveLength(0)
+    expect(entries).toHaveLength(1)
   })
 
   it('changing an old event’s type to calving does not overwrite a newer status', async () => {

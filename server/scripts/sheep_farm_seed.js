@@ -23,6 +23,7 @@ const bcrypt = require('bcryptjs')
 const env = process.env.NODE_ENV || 'development'
 const knexConfig = require('../../knexfile')[env]
 const knex = require('knex')(knexConfig)
+const { fillMilkUseAndLastCalving } = require('../migrations/lib/milkDerivedColumns')
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -915,6 +916,8 @@ async function main() {
 }
 
 main()
+  // Rows inserted directly: fill milk_use and last_calving_date as the write services would
+  .then(() => fillMilkUseAndLastCalving(knex))
   .then(() => {
     console.log('[sheep-seed] Done.')
     return knex.destroy()

@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs')
+const { fillMilkUseAndLastCalving } = require('../migrations/lib/milkDerivedColumns')
 const { v4: uuidv4 } = require('uuid')
 
 // ── Date helpers ────────────────────────────────────────────────────────────
@@ -2814,6 +2815,8 @@ exports.seed = async function (knex) {
   }
 
   await markSeededCows(knex, DEFAULT_FARM_ID)
+  // Rows inserted directly: fill milk_use and last_calving_date as the write services would
+  await fillMilkUseAndLastCalving(knex)
 }
 
 /**

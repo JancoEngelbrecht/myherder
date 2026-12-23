@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid')
+const { fillMilkUseAndLastCalving } = require('../migrations/lib/milkDerivedColumns')
 
 const DEFAULT_FARM_ID = '00000000-0000-4000-a000-000000000099'
 
@@ -885,6 +886,8 @@ exports.seed = async function (knex) {
     }
   }
   await markSeededCows(knex, DEFAULT_FARM_ID)
+  // Rows inserted directly: fill milk_use and last_calving_date as the write services would
+  await fillMilkUseAndLastCalving(knex)
 
   console.log(`[demo-analytics] Seeded:`)
   console.log(`  ${milkRecords.length.toLocaleString()} milk records`)

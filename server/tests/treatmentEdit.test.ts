@@ -259,6 +259,27 @@ describe('PATCH /api/treatments/:id', () => {
     expect(JSON.parse(audit.new_values)._withdrawal_change).toBe(`treatment:${t.id}`)
   })
 
+  it('calf milk in the longer window becomes withdrawal milk, but is not counted as newly discarded (Phase 29)', async () => {
+    const animalId = await createAnimal()
+    const t = await treat(animalId, [await createMedication({ withdrawal_milk_days: 1 })])
+    const calf = await milk(animalId, '2026-11-05', { milk_discarded: true, milk_use: 'calf' })
+    const used = await milk(animalId, '2026-11-05', { session: 'afternoon', milk_use: 'used' })
+
+    const res = await patch(t.id, {
+      medications: [{ medication_id: await createMedication({ withdrawal_milk_days: 4 }) }],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.discarded_milk.map((m: any) => m.id)).toEqual([used])
+    for (const id of [calf, used]) {
+      const rec = await db('milk_records').where({ id }).first()
+      expect(rec.milk_use).toBe('withdrawal')
+      expect(Boolean(rec.milk_discarded)).toBe(true)
+      expect(rec.discard_reason).toContain('2026-11-06')
+    }
+    const audit = await db('audit_log').where({ entity_id: calf, action: 'update' }).first()
+    expect(JSON.parse(audit.old_values).milk_use).toBe('calf')
+  })
+
   it('a shorter withdrawal un-discards nothing', async () => {
     const animalId = await createAnimal()
     const t = await treat(animalId, [await createMedication({ withdrawal_milk_days: 5 })])
