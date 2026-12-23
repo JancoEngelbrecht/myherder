@@ -14,7 +14,7 @@ const {
 const milkWrites = require('../services/writes/milkRecords')
 const { withWrite } = require('../services/writes/context')
 const { activeMilkWithdrawals } = require('../services/treatmentReads')
-const { milkSums } = require('../helpers/usableMilk')
+const { milkSums, takenOut } = require('../helpers/usableMilk')
 const { VALID_SESSIONS } = milkWrites
 
 const router = express.Router()
@@ -162,7 +162,8 @@ router.get('/recorders', authorize('can_record_milk'), async (req, res, next) =>
 
 // GET /api/milk-records/summary?date=YYYY-MM-DD
 // Per session and day: total (= milk given), discarded, count; and since Phase 29 the
-// split of the discarded milk (withdrawal, calf) and usable = total − discarded.
+// split of the discarded milk (withdrawal, calf), taken_out (part B) and
+// usable = total − discarded − taken out (not clamped: a negative total shows).
 router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
   try {
     const { date } = req.query
@@ -186,9 +187,14 @@ router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
         db.raw(`${sums.usable} as usable`)
       )
       .groupBy('mr.session')
+    const outRows = await takenOut(db, req.farmId)
+      .where('recording_date', date)
+      .select('session')
+      .sum('litres as litres')
+      .groupBy('session')
 
     const round = (n) => Math.round(n * 100) / 100
-    const FIELDS = ['total', 'discarded', 'withdrawal', 'calf', 'usable']
+    const FIELDS = ['total', 'discarded', 'withdrawal', 'calf', 'taken_out', 'usable']
     const empty = () => ({ ...Object.fromEntries(FIELDS.map((f) => [f, 0])), count: 0 })
     const summary = {
       ...Object.fromEntries(VALID_SESSIONS.map((s) => [s, empty()])),
@@ -199,6 +205,14 @@ router.get('/summary', authorize('can_record_milk'), async (req, res, next) => {
       const entry = { ...empty(), count: Number(row.count) || 0 }
       for (const f of FIELDS) entry[f] = round(Number(row[f]) || 0)
       summary[row.session] = entry
+    }
+    for (const row of outRows) {
+      const entry = summary[row.session] ?? (summary[row.session] = empty())
+      entry.taken_out = round(Number(row.litres) || 0)
+      entry.usable = round(entry.usable - entry.taken_out)
+    }
+    for (const [session, entry] of Object.entries(summary)) {
+      if (session === 'day') continue
       summary.day.count += entry.count
       for (const f of FIELDS) summary.day[f] += entry[f]
     }

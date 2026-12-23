@@ -3,13 +3,14 @@ const db = require('../../config/database')
 const { formatDate } = require('../../services/reportService')
 const { generateReport } = require('./shared')
 const { sessionOrderSql, sessionLabel } = require('../../helpers/milkSessions')
-const { whereUsable } = require('../../helpers/usableMilk')
+const { whereUsable, takenOut } = require('../../helpers/usableMilk')
 
 const router = express.Router()
 
 // ── 3. Discarded and Used Milk ──────────────────────────────
-// Milk that was not sold (Phase 29): medicine withdrawal, then milk that went to the
-// calf, each section with a subtotal, then the TOTAL. Slug stays discarded-milk.
+// Milk that was not sold (Phase 29): medicine withdrawal, milk that went to the calf,
+// then milk taken out of the usable milk (per session, no cow: tag "—"), each section
+// with a subtotal (taken out also per reason), then the TOTAL. Slug stays discarded-milk.
 
 const discardedMilkColumns = [
   { header: 'Date', key: 'date', width: 1.2 },
@@ -46,6 +47,7 @@ async function getDiscardedMilkData(from, to, farmId) {
     )
     .orderBy('mr.recording_date', 'asc')
     .orderByRaw(sessionOrderSql('mr.session'))
+  const taken = await takenOutRows(farmId, from, to)
 
   const count = (n: number) => `${n} ${n === 1 ? 'record' : 'records'}`
   const toRow = (r, reason: string) => ({
@@ -85,14 +87,71 @@ async function getDiscardedMilkData(from, to, farmId) {
     })
   }
 
+  if (taken.length) {
+    const label = 'Milk taken out'
+    rows.push({ _kind: 'section', _label: label })
+    let sectionLitres = 0
+    for (const [code, reasonLabel] of Object.entries(TAKEN_OUT_LABELS)) {
+      const mine = taken.filter((t) => t.reason === code)
+      if (!mine.length) continue
+      const litres = mine.reduce((sum, t) => sum + (Number(t.litres) || 0), 0)
+      sectionLitres += litres
+      for (const t of mine) {
+        rows.push({
+          date: formatDate(t.recording_date),
+          session: sessionLabel(t.session),
+          tag_number: '—',
+          cow_name: '—',
+          litres: (Number(t.litres) || 0).toFixed(2),
+          reason: reasonLabel,
+          recorded_by: t.recorded_by_name || '—',
+          time: '—',
+          notes: t.note || '—',
+        })
+      }
+      rows.push({
+        _kind: 'subtotal',
+        date: `${reasonLabel}: subtotal`,
+        litres: litres.toFixed(2),
+        reason: count(mine.length),
+      })
+    }
+    totalLitres += sectionLitres
+    rows.push({
+      _kind: 'subtotal',
+      date: `${label}: subtotal`,
+      litres: sectionLitres.toFixed(2),
+      reason: count(taken.length),
+    })
+  }
+
   return {
     rows,
     summaryRow: {
       date: 'TOTAL',
       litres: totalLitres.toFixed(2),
-      reason: count(records.length),
+      reason: count(records.length + taken.length),
     },
   }
+}
+
+const TAKEN_OUT_LABELS: Record<string, string> = {
+  calves: 'Bigger calves',
+  household: 'Household use',
+  spoiled: 'Spilled or spoiled',
+  other: 'Other',
+}
+
+/** Milk taken out (part B) in the period, in date and session order. */
+function takenOutRows(farmId: string, from: string, to: string) {
+  return takenOut(db, farmId)
+    .leftJoin('users as u', 'milk_taken_out.recorded_by', 'u.id')
+    .where('milk_taken_out.recording_date', '>=', from)
+    .where('milk_taken_out.recording_date', '<=', to)
+    .select('milk_taken_out.*', 'u.full_name as recorded_by_name')
+    .orderBy('milk_taken_out.recording_date', 'asc')
+    .orderByRaw(sessionOrderSql('milk_taken_out.session'))
+    .orderBy('milk_taken_out.created_at', 'asc')
 }
 
 router.get('/discarded-milk', (req, res, next) => {
@@ -199,19 +258,31 @@ async function getMilkProductionData(from, to, farmId) {
   const herdEveningTotal = cowRows.reduce((s, r) => s + Number(r.evening_total), 0)
   const herdEveningCount = cowRows.reduce((s, r) => s + Number(r.evening_count), 0)
 
-  return {
-    rows,
-    summaryRow: {
-      tag_number: 'TOTAL',
-      total_litres: herdTotal.toFixed(2),
-      days_recorded: `${cowRows.length} cows`,
-      avg_daily: herdAvgDaily,
-      morning_avg: sessionAvg(herdMorningTotal, herdMorningCount),
-      late_morning_avg: sessionAvg(herdLateMorningTotal, herdLateMorningCount),
-      afternoon_avg: sessionAvg(herdAfternoonTotal, herdAfternoonCount),
-      evening_avg: sessionAvg(herdEveningTotal, herdEveningCount),
-    },
+  // Milk taken out (part B) is not per cow: after the cow total, then the usable total
+  const outLitres = (await takenOutRows(farmId, from, to)).reduce(
+    (sum, t) => sum + (Number(t.litres) || 0),
+    0
+  )
+  const takenOutLines = outLitres
+    ? [
+        { tag_number: 'Milk taken out', total_litres: (-outLitres).toFixed(2) },
+        { tag_number: 'USABLE TOTAL', total_litres: (herdTotal - outLitres).toFixed(2) },
+      ]
+    : []
+
+  const summaryRow = {
+    tag_number: 'TOTAL',
+    total_litres: herdTotal.toFixed(2),
+    days_recorded: `${cowRows.length} cows`,
+    avg_daily: herdAvgDaily,
+    morning_avg: sessionAvg(herdMorningTotal, herdMorningCount),
+    late_morning_avg: sessionAvg(herdLateMorningTotal, herdLateMorningCount),
+    afternoon_avg: sessionAvg(herdAfternoonTotal, herdAfternoonCount),
+    evening_avg: sessionAvg(herdEveningTotal, herdEveningCount),
   }
+  return takenOutLines.length
+    ? { rows, summaryRows: [summaryRow, ...takenOutLines] }
+    : { rows, summaryRow }
 }
 
 router.get('/milk-production', (req, res, next) => {

@@ -2,7 +2,7 @@ const express = require('express')
 const db = require('../../config/database')
 const { round2, localDate } = require('./helpers')
 const { inMilkSql, lifePhaseSql } = require('../../helpers/inMilk')
-const { milkSums } = require('../../helpers/usableMilk')
+const { milkSums, takenOut } = require('../../helpers/usableMilk')
 
 /** Live animals of the farm, joined the way lifePhaseSql()/inMilkSql() need. */
 function animalsWithPhase(farmId: string) {
@@ -24,46 +24,55 @@ router.get('/daily-kpis', async (req, res, next) => {
     const sevenAgoStr = localDate(sevenAgo)
 
     const farmId = req.farmId
-    const [milkToday, milk7d, cowsToday, expected, healthOpen, breedingDue] = await Promise.all([
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', today)
-        // Usable milk (Phase 29): withdrawal and calf milk are not production
-        .select(db.raw(`${milkSums().usable} as total`))
-        .first(),
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', '>=', sevenAgoStr)
-        .where('recording_date', '<', today)
-        .select(db.raw(`${milkSums().usable} as total`))
-        .first(),
-      db('milk_records')
-        .where('farm_id', farmId)
-        .where('recording_date', today)
-        .countDistinct('animal_id as count')
-        .first(),
-      // Expected at milking: every animal in milk (calved cows / ewes, not dry)
-      animalsWithPhase(farmId).whereRaw(inMilkSql()).count('* as count').first(),
-      db('health_issues')
-        .where('farm_id', farmId)
-        .whereIn('status', ['open', 'treating'])
-        .count('* as count')
-        .first(),
-      db('breeding_events')
-        .where('farm_id', farmId)
-        .whereNull('dismissed_at')
-        .where(function () {
-          this.where('expected_next_heat', '<=', today)
-            .orWhere('expected_preg_check', '<=', today)
-            .orWhere('expected_calving', '<=', today)
-            .orWhere('expected_dry_off', '<=', today)
-        })
-        .count('* as count')
-        .first(),
-    ])
+    const [milkToday, milk7d, cowsToday, expected, healthOpen, breedingDue, outToday, out7d] =
+      await Promise.all([
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', today)
+          // Usable milk (Phase 29): withdrawal and calf milk are not production
+          .select(db.raw(`${milkSums().usable} as total`))
+          .first(),
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', '>=', sevenAgoStr)
+          .where('recording_date', '<', today)
+          .select(db.raw(`${milkSums().usable} as total`))
+          .first(),
+        db('milk_records')
+          .where('farm_id', farmId)
+          .where('recording_date', today)
+          .countDistinct('animal_id as count')
+          .first(),
+        // Expected at milking: every animal in milk (calved cows / ewes, not dry)
+        animalsWithPhase(farmId).whereRaw(inMilkSql()).count('* as count').first(),
+        db('health_issues')
+          .where('farm_id', farmId)
+          .whereIn('status', ['open', 'treating'])
+          .count('* as count')
+          .first(),
+        db('breeding_events')
+          .where('farm_id', farmId)
+          .whereNull('dismissed_at')
+          .where(function () {
+            this.where('expected_next_heat', '<=', today)
+              .orWhere('expected_preg_check', '<=', today)
+              .orWhere('expected_calving', '<=', today)
+              .orWhere('expected_dry_off', '<=', today)
+          })
+          .count('* as count')
+          .first(),
+        // Milk taken out (part B) leaves the usable milk too
+        takenOut(db, farmId).where('recording_date', today).sum('litres as total').first(),
+        takenOut(db, farmId)
+          .where('recording_date', '>=', sevenAgoStr)
+          .where('recording_date', '<', today)
+          .sum('litres as total')
+          .first(),
+      ])
 
-    const litres_today = round2(Number(milkToday?.total) || 0)
-    const litres_7day_avg = round2((Number(milk7d?.total) || 0) / 7)
+    const usable = (milk, out) => (Number(milk?.total) || 0) - (Number(out?.total) || 0)
+    const litres_today = round2(usable(milkToday, outToday))
+    const litres_7day_avg = round2(usable(milk7d, out7d) / 7)
     const cows_milked_today = Number(cowsToday?.count) || 0
     const cows_expected = Number(expected?.count) || 0
     const active_health_issues = Number(healthOpen?.count) || 0

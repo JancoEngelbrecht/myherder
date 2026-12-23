@@ -100,6 +100,7 @@ it('/milk-records/summary splits the day: given = usable + calf + withdrawal', a
     discarded: 4,
     withdrawal: 0,
     calf: 4,
+    taken_out: 0,
     usable: 16,
     count: 3,
   })
@@ -108,6 +109,7 @@ it('/milk-records/summary splits the day: given = usable + calf + withdrawal', a
     discarded: 3,
     withdrawal: 3,
     calf: 0,
+    taken_out: 0,
     usable: 0,
     count: 1,
   })
@@ -116,6 +118,7 @@ it('/milk-records/summary splits the day: given = usable + calf + withdrawal', a
     discarded: 7,
     withdrawal: 3,
     calf: 4,
+    taken_out: 0,
     usable: 16,
     count: 4,
   })

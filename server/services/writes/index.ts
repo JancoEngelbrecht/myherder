@@ -7,6 +7,7 @@ const medications = require('./medications')
 const treatments = require('./treatments')
 const healthIssues = require('./healthIssues')
 const milkRecords = require('./milkRecords')
+const milkTakenOut = require('./milkTakenOut')
 const breedingEvents = require('./breedingEvents')
 const breedTypes = require('./breedTypes')
 const issueTypes = require('./issueTypes')
@@ -33,6 +34,7 @@ export const SYNC_ENTITIES: Record<string, EntityService> = {
   treatments,
   healthIssues,
   milkRecords,
+  milkTakenOut,
   breedingEvents,
   breedTypes,
   issueTypes,
