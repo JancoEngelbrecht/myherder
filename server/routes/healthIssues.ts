@@ -81,7 +81,13 @@ router.get('/:id', authorize('can_log_issues'), async (req, res, next) => {
   try {
     const row = await issueQuery(req.farmId).where('h.id', req.params.id).first()
     if (!row) return res.status(404).json({ error: 'Health issue not found' })
-    res.json(parseRow(row))
+    // The delete confirm says how many treatments go with the issue (Phase 28)
+    const linked = await db('treatments')
+      .where('farm_id', req.farmId)
+      .where('health_issue_id', req.params.id)
+      .count('* as count')
+      .first()
+    res.json({ ...parseRow(row), treatment_count: Number(linked?.count ?? 0) })
   } catch (err) {
     next(err)
   }
@@ -109,7 +115,17 @@ router.patch('/:id/status', authorize('can_log_issues'), async (req, res, next) 
   }
 })
 
-// DELETE /api/health-issues/:id — admin only
+// PATCH /api/health-issues/:id — edit (admin or the reporter; Phase 28) and/or status
+router.patch('/:id', authorize('can_log_issues'), async (req, res, next) => {
+  try {
+    await withWrite(req, (ctx) => issueWrites.update(ctx, req.params.id, req.body))
+    res.json(parseRow(await issueQuery(req.farmId).where('h.id', req.params.id).first()))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// DELETE /api/health-issues/:id — admin only; its treatments go with it
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
     await withWrite(req, (ctx) => issueWrites.remove(ctx, req.params.id))
