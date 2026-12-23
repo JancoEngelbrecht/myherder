@@ -357,6 +357,20 @@ describe('LogIssueView edit mode', () => {
     expect(mockReplace).toHaveBeenCalledWith('/issues/issue-9')
   })
 
+  it('saved teats stay on load, even when the issue type no longer asks for teats', async () => {
+    mockRouteParams = { id: 'issue-9' }
+    const { useHealthIssuesStore } = await import('../stores/healthIssues')
+    const store = useHealthIssuesStore()
+    vi.spyOn(store, 'fetchOne').mockResolvedValue({ ...ISSUE, issue_types: ['lameness'] })
+    const update = vi.spyOn(store, 'update').mockResolvedValue({ ...ISSUE })
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.find('#description').setValue('Changed')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('issue-9', { description: 'Changed' })
+  })
+
   it('a locked-animal refusal shows its own message', async () => {
     const { wrapper, update } = await editWrapper()
     update.mockRejectedValue({ response: { data: { code: 'ANIMAL_LOCKED' } } })

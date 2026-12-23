@@ -2,7 +2,7 @@
 import { randomUUID } from 'crypto'
 const Joi = require('joi')
 const { DomainError, validate } = require('./context')
-const { assertAllowed, assertOwnerOrAdmin } = require('./policy')
+const { assertAllowed, assertOwnerOrAdmin, hasPermission } = require('./policy')
 const {
   findAnimal,
   findInFarm,
@@ -516,6 +516,9 @@ export async function edit(
   const value = validate(editSchema, candidate, { partial: true }) as Record<string, any>
   if (!Object.keys(value).length) return { row: existing, discardedMilk: [] }
 
+  if ('health_issue_id' in value && !hasPermission(ctx.user, 'can_log_issues')) {
+    throw new DomainError(403, 'Insufficient permissions')
+  }
   if (value.health_issue_id) {
     const issue = await findInFarm(
       ctx,

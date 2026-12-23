@@ -348,6 +348,8 @@ export const useTreatmentsStore = defineStore('treatments', () => {
    */
   async function updateBatch(batchId: string, patch: Record<string, any>) {
     const rows = await rowsOfBatch(batchId)
+    // None of the group on this device: nothing to queue, nothing to split
+    if (!rows.length) throw new Error('Treatment group not on this device')
     const { total_cost, ...shared } = JSON.parse(JSON.stringify(patch))
     const costs = 'total_cost' in patch ? splitCost(total_cost, rows.length) : null
     const perRow = rows.map((r, i) => ({

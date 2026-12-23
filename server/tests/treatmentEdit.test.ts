@@ -189,6 +189,27 @@ describe('PATCH /api/treatments/:id', () => {
     expect((await patch(t.id, { health_issue_id: randomUUID() })).status).toBe(404)
   })
 
+  it('linking an issue needs the issue permission too', async () => {
+    const token = await workerTokenWith(TREAT)
+    const animalId = await createAnimal()
+    const mine = await treat(animalId, [await createMedication()], token)
+    const issueId = randomUUID()
+    await db('health_issues').insert({
+      id: issueId,
+      farm_id: DEFAULT_FARM_ID,
+      animal_id: animalId,
+      reported_by: ADMIN_ID,
+      issue_types: JSON.stringify(['mastitis']),
+      severity: 'low',
+      observed_at: DATE,
+      status: 'open',
+      created_at: DATE,
+      updated_at: DATE,
+    })
+    expect((await patch(mine.id, { health_issue_id: issueId }, token)).status).toBe(403)
+    expect((await patch(mine.id, { health_issue_id: issueId })).status).toBe(200)
+  })
+
   it('animal and batch are locked (400 ANIMAL_LOCKED)', async () => {
     const t = await treat(await createAnimal(), [await createMedication()])
     const a = await patch(t.id, { animal_id: await createAnimal() })

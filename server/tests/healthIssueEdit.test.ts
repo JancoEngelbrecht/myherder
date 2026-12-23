@@ -214,6 +214,15 @@ describe('DELETE /api/health-issues/:id with treatments', () => {
     expect(res.body.treatment_count).toBe(2)
   })
 
+  it("a worker who may not see treatments doesn't get the count", async () => {
+    const issueId = await createIssue(await createAnimal())
+    const res = await request(app)
+      .get(`/api/health-issues/${issueId}`)
+      .set('Authorization', await workerTokenWith(ISSUES))
+    expect(res.status).toBe(200)
+    expect(res.body).not.toHaveProperty('treatment_count')
+  })
+
   it('removes the issue, its treatments and their medicines, with tombstones', async () => {
     const animalId = await createAnimal()
     const issueId = await createIssue(animalId)

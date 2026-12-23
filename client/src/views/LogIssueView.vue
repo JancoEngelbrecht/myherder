@@ -173,7 +173,11 @@ const showTeatSelector = computed(() =>
   form.value.issue_types.some((code) => issueTypesStore.getByCode(code)?.requires_teat_selection)
 )
 
+// Editing: the saved teats stay until the farmer changes the issue types themselves
+let typesTouched = false
+
 function toggleIssueType(value) {
+  typesTouched = true
   const idx = form.value.issue_types.indexOf(value)
   if (idx === -1) {
     form.value.issue_types.push(value)
@@ -191,6 +195,7 @@ watch(
     )
     // Types not known yet (first start without signal): keep the teats as they are
     if (!issueTypesStore.hasData) return
+    if (editMode && !typesTouched) return
     if (!needsTeats) form.value.affected_teats = []
   },
   { deep: true }

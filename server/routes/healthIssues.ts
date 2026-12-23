@@ -18,6 +18,8 @@ const issueWrites = require('../services/writes/healthIssues')
 const { withWrite, validate } = require('../services/writes/context')
 const { parseRow } = issueWrites
 
+const { hasPermission } = require('../services/writes/policy')
+
 const router = express.Router()
 router.use(authenticate)
 router.use(tenantScope)
@@ -81,7 +83,9 @@ router.get('/:id', authorize('can_log_issues'), async (req, res, next) => {
   try {
     const row = await issueQuery(req.farmId).where('h.id', req.params.id).first()
     if (!row) return res.status(404).json({ error: 'Health issue not found' })
-    // The delete confirm says how many treatments go with the issue (Phase 28)
+    // The delete confirm says how many treatments go with the issue (Phase 28); only
+    // for someone who may see treatments (reads mirror writes)
+    if (!hasPermission(req.user, 'can_log_treatments')) return res.json(parseRow(row))
     const linked = await db('treatments')
       .where('farm_id', req.farmId)
       .where('health_issue_id', req.params.id)
