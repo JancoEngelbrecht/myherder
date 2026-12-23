@@ -1162,6 +1162,14 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 **Deliverable:** A medicine or worker setting change takes effect on existing records and sessions at once, and the admin sees what it changed.
 
+### Phase 28: Edit Health Issues and Treatments, Clear Delete Block — BUILT (deploy pending)
+
+**Goal:** Found by the user (2026-12-17): a health issue can only change status and a treatment can't be edited at all, so a mistake means delete and re-log. Deleting an issue with a linked treatment shows an English-only error that hides the whole issue. Add edit for both (offline too; a group treatment edited per animal or as a whole group; withdrawal recalculated and milk in the withdrawal discarded automatically), list the treatments given for an issue, and let deleting an issue delete its treatments too.
+
+> Sub-plan: [plans/edit-issues-treatments.md](plans/edit-issues-treatments.md)
+
+**Deliverable:** A farmer fixes a wrong issue or treatment from its detail screen, online or offline, and deleting an issue takes its treatments with it.
+
 ---
 
 ## Key Library Choices
