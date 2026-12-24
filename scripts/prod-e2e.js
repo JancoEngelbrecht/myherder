@@ -5,11 +5,11 @@
 // real CSP, a seeded farm; Playwright at phone size through five network profiles (good,
 // offline, hanging, slow, flapping). Data truth is read from MariaDB.
 //
-//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1-26.4, 25, 27, 28 and 29, baseline
+//   npm run test:prod-e2e                  everything: smoke, data truth, slices 26.1-26.4, 25, 27, 28, 29 and 31, baseline
 //   npm run test:prod-e2e -- --smoke       gate F: the main screens + one milking checked in MariaDB
 //   npm run test:prod-e2e -- --data-truth  gate E: milkings under flapping / offline, read from MariaDB
 //   npm run test:prod-e2e -- --inject <kind>  a fault injection that the collector must catch (exit 1), see e2e/inject.js
-//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1, 26.2, 26.3, 26.4, 25, 27, 28 or 29), data check in MariaDB
+//   npm run test:prod-e2e -- --slice 26.1  the scenarios of one slice (26.1, 26.2, 26.3, 26.4, 25, 27, 28, 29 or 31), data check in MariaDB
 //   npm run test:prod-e2e -- --update-from origin/main   phones on that version, with unsent work, get this one
 //   npm run test:prod-e2e -- --profile slow   the baseline for one network profile only
 //   --dist <folder>   test a ready client build instead of building from the source
@@ -36,6 +36,7 @@ const { SLICES, runSlice } = require('../e2e/slices')
 const { baseline } = require('../e2e/baseline')
 const { inject } = require('../e2e/inject')
 const { updateTest } = require('../e2e/update')
+const { compressionCheck } = require('../e2e/slice31')
 const { PROFILES } = require('../e2e/profiles')
 const { writeBaseline } = require('../e2e/report')
 const { phoneDate } = require('../e2e/clock')
@@ -112,7 +113,10 @@ async function waitForApp(base) {
 async function steps(opts, ctx) {
   if (opts.updateFrom) return updateTest(ctx)
   if (opts.inject) await inject(opts.inject, ctx)
-  if (opts.smoke || opts.all) await smoke(ctx)
+  if (opts.smoke || opts.all) {
+    await compressionCheck(ctx.base, ctx.seed)
+    await smoke(ctx)
+  }
   if (opts.dataTruth || opts.all) await dataTruth(ctx)
   for (const id of opts.all ? Object.keys(SLICES) : opts.slices) await runSlice(id, ctx)
   if (opts.profiles.length || opts.all) {

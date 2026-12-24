@@ -120,8 +120,8 @@ function start() {
       run1(['npx', 'knex', 'seed:run', '--env', 'production'])
     },
     startApp() {
-      mustCompose(['up', '-d', 'app'])
-      return hostPort('app', 3000)
+      mustCompose(['up', '-d', 'app', 'proxy'])
+      return hostPort('proxy', 80)
     },
   }
 }

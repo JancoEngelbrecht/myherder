@@ -288,6 +288,11 @@ async function slow({ browser, base, seed }) {
       `  slow: download ${finishedOnSlow ? 'finished' : 'not finished'} after ${Math.round((Date.now() - started) / 1000)} s`
     )
     check(
+      'slow: the download finishes on the slow link (the small farm)',
+      finishedOnSlow,
+      'not finished'
+    )
+    check(
       'slow: no message before the app and the data were both saved',
       onSlow.every((m) => m.app && m.pulled),
       JSON.stringify(onSlow)

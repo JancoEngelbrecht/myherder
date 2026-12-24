@@ -257,4 +257,127 @@ async function seed({ base, db }) {
   }
 }
 
-module.exports = { seed, superToken, login }
+// ── The BIG farm (Phase 31): as big as ANGORA's, for the first-download scenarios ──────────
+// ANGORA's full pull is 8.4 MB (2026-12-23): ~900 animals, 8,461 breeding events (82% of it,
+// most of them imported history back to 2009), ~1,300 health issues. Animals come through the
+// app; the events and issues are copies of one real row each (made through the app, so every
+// column is the app's own), inserted straight into MariaDB like the 9000 milk rows.
+const BIG = { code: 'BIG', name: 'BIG Farm', admin: 'bigadmin', password: 'bigadmin123' }
+const BIG_COUNTS = { animals: 900, events: 8500, issues: 1300 }
+const ANGORA_PULL_BYTES = 8_400_000
+// Notes text on an event: sets the row size (tuned so the whole pull is ANGORA's size)
+const EVENT_NOTE = 'Imported from the old herd records. '
+  .repeat(Number(process.env.E2E_NOTE_REPEAT || 1))
+  .trim()
+const EVENT_TYPES = ['ai_insemination', 'heat_observed', 'preg_check_positive', 'calving']
+const YEAR = 365 * DAY
+
+const sqlDate = (ms) => new Date(ms).toISOString().slice(0, 10)
+
+async function cloneRows(db, table, template, count, make) {
+  const [row] = await db.rows(`select * from ${table} where id = ?`, [template])
+  const cols = Object.keys(row)
+  const sql = `insert into ${table} (${cols.map((c) => `\`${c}\``).join(', ')}) values ?`
+  const rows = []
+  for (let i = 0; i < count; i++) {
+    const copy = { ...row, id: crypto.randomUUID(), ...make(i, row) }
+    rows.push(cols.map((c) => copy[c]))
+  }
+  for (let i = 0; i < rows.length; i += 500) await db.rows(sql, [rows.slice(i, i + 500)])
+}
+
+/** Creates the BIG farm; returns { farmId, admin, counts } with the counts read from MariaDB. */
+async function seedBig({ base, db, superToken }) {
+  const created = await mustApi(base, '/api/farms', {
+    method: 'POST',
+    token: superToken,
+    body: {
+      name: BIG.name,
+      code: BIG.code,
+      admin_username: BIG.admin,
+      admin_password: BIG.password,
+      admin_full_name: 'BIG Admin',
+    },
+  })
+  const farmId = created.json.farm.id
+  const admin = { username: BIG.admin, password: BIG.password, farm: BIG.code }
+  const token = await login(base, admin)
+  const defaults = { sex: 'female', status: 'active', life_phase_override: 'cow' }
+  const tags = tagRange('B', BIG_COUNTS.animals, 4)
+  const made = []
+  for (let i = 0; i < tags.length; i += 500) {
+    made.push(...(await animals(base, token, defaults, tags.slice(i, i + 500))))
+  }
+
+  const ev = await mustApi(base, '/api/breeding-events', {
+    method: 'POST',
+    token,
+    body: {
+      animal_id: made[0].id,
+      event_type: 'ai_insemination',
+      event_date: new Date().toISOString(),
+    },
+  })
+  const types = (await mustApi(base, '/api/issue-types', { token })).json
+  const issue = await mustApi(base, '/api/health-issues', {
+    method: 'POST',
+    token,
+    body: {
+      animal_id: made[0].id,
+      issue_types: [types[0].code],
+      severity: 'low',
+      observed_at: new Date().toISOString(),
+      status: 'resolved',
+    },
+  })
+
+  const now = Date.now()
+  const total = BIG_COUNTS.events - 1
+  await cloneRows(db, 'breeding_events', ev.json.id, total, (i) => {
+    // spread over 15 years, oldest first; only the newest few are still open alerts
+    const at = now - (15 * YEAR * (total - i)) / total - 40 * DAY
+    const recent = i >= total - 60
+    const stamp = new Date(at)
+    return {
+      animal_id: made[i % made.length].id,
+      event_type: EVENT_TYPES[i % EVENT_TYPES.length],
+      event_date: stamp,
+      expected_next_heat: sqlDate(at + 21 * DAY),
+      expected_preg_check: sqlDate(at + 35 * DAY),
+      expected_calving: sqlDate(at + 280 * DAY),
+      expected_dry_off: sqlDate(at + 220 * DAY),
+      notes: EVENT_NOTE,
+      created_at: stamp,
+      updated_at: stamp,
+      dismissed_at: recent ? null : new Date(at + DAY),
+      dismiss_reason: recent ? null : 'Imported history',
+      dismissed_alerts: recent
+        ? null
+        : JSON.stringify(['heat', 'preg_check', 'calving', 'dry_off']),
+    }
+  })
+  await cloneRows(db, 'health_issues', issue.json.id, BIG_COUNTS.issues - 1, (i) => {
+    const at = new Date(now - (i + 1) * 3 * DAY)
+    return {
+      animal_id: made[(i * 7) % made.length].id,
+      issue_types: JSON.stringify([types[i % types.length].code]),
+      observed_at: at,
+      created_at: at,
+      updated_at: at,
+    }
+  })
+
+  const count = async (table) =>
+    Number((await db.rows(`select count(*) n from ${table} where farm_id = ?`, [farmId]))[0].n)
+  return {
+    farmId,
+    admin,
+    counts: {
+      animals: await count('animals'),
+      events: await count('breeding_events'),
+      issues: await count('health_issues'),
+    },
+  }
+}
+
+module.exports = { seed, seedBig, superToken, login, BIG, ANGORA_PULL_BYTES }

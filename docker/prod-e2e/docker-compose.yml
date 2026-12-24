@@ -32,6 +32,14 @@ services:
       # production allows 10 logins per 15 minutes per address; the test logs in more often
       LOGIN_RATE_LIMIT_MAX: '10000'
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD}
+
+  # Compresses like the live web server (Phase 31.T). The app is only reachable through it.
+  proxy:
+    image: nginx:1.27-alpine
+    depends_on:
+      - app
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       # a fixed port for the update test: the phone keeps its data per address
-      - '127.0.0.1:${E2E_APP_PORT:-}:3000'
+      - '127.0.0.1:${E2E_APP_PORT:-}:80'
