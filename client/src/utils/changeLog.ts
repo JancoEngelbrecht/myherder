@@ -15,6 +15,8 @@ export function createChangeLog() {
     touch: (id: string) => void touchedAt.set(id, ++tick),
     /** Deleted on this phone. */
     remove: (id: string) => void removedAt.set(id, ++tick),
+    /** A delete that was refused: the record is back. */
+    restore: (id: string) => void removedAt.delete(id),
     /** Take before a read; the returned functions give the ids changed since then. */
     mark() {
       const start = tick

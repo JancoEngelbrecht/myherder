@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import api from '../services/api'
 import db from '../db/indexedDB'
 import { writeThrough } from '../services/offlineWrite'
-import { cacheServerRows, offlineWindowFrom } from '../services/syncManager'
+import { cacheServerRows, connection, offlineWindowFrom } from '../services/syncManager'
 import { readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { useAuthStore } from './auth'
 import { createChangeLog } from '../utils/changeLog'
@@ -180,12 +180,16 @@ export const useMilkTakenOutStore = defineStore('milkTakenOut', () => {
     const session = opts.session || undefined
     const whole = await phoneFinishedPull()
     let queuedNow: Awaited<ReturnType<typeof watchQueued>> | null = null
-    await readLocalFirst<any[]>({
+    const outcome = await readLocalFirst<any[]>({
       isLatest,
       force: opts.force,
       tryServerWithoutLocal: true,
+      // Dates before the kept window: online the server answers first; without signal the
+      // device's rows (all it has for them) are better than no card
       local: async () =>
-        !whole || (!!keptFrom && from < keptFrom) ? null : localRange(from, to, session),
+        !whole || (!!keptFrom && from < keptFrom && connection.value === 'online')
+          ? null
+          : localRange(from, to, session),
       remote: async (config) => {
         queuedNow = await watchQueued(ENTITY)
         const { data } = await api.get('/milk-taken-out', {
@@ -225,7 +229,10 @@ export const useMilkTakenOutStore = defineStore('milkTakenOut', () => {
       },
     }).catch((err) => {
       console.warn('[milkTakenOut] could not load the range', err)
+      return null
     })
+    // No answer and nothing on the device for these dates: never keep another range's rows
+    if (isLatest() && sameDb() && (!outcome || outcome.source === 'none')) rangeRows.value = []
   }
 
   /** A sync changed the phone's rows: show them again (never touches a half-typed form). */
@@ -344,6 +351,7 @@ export const useMilkTakenOutStore = defineStore('milkTakenOut', () => {
         request: async (config) => (await api.delete(`/milk-taken-out/${id}`, config)).data,
       })
     } catch (err) {
+      changes.restore(id)
       if (existing) await db.milkTakenOut.put(existing)
       await showIfOnScreen(row.recording_date, row.session)
       // A refused delete puts the row back in Milk History too

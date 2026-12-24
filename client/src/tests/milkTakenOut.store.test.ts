@@ -330,4 +330,32 @@ describe('milk taken out store: a date range', () => {
     expect(api.delete).toHaveBeenCalledWith('/milk-taken-out/old', expect.anything())
     expect(ids()).toEqual([])
   })
+
+  it('a read with no answer and nothing on the device clears the rows of the earlier range', async () => {
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D2 }))
+    api.get.mockResolvedValue({ data: [serverRow({ id: 'a', recording_date: D2 })] })
+    await store.loadRange(D2, D2)
+    expect(ids()).toEqual(['a'])
+    // a range before the kept window while online: server first, and it does not answer
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkTakenOut: { column: 'recording_date', from: D2 } },
+    })
+    api.get.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }))
+    await store.loadRange(D1, D2)
+    expect(ids()).toEqual([])
+  })
+
+  it('a refused delete is not remembered as deleted: a read in flight keeps the row', async () => {
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D1 }))
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    api.delete.mockRejectedValue({ response: { status: 403, data: { error: 'Nope' } } })
+    const loading = store.loadRange(D1, D2)
+    await vi.waitFor(() => expect(ids()).toEqual(['a']))
+    await expect(store.remove('a')).rejects.toBeTruthy()
+    release({ data: [serverRow({ id: 'a', recording_date: D1 })] })
+    await loading
+    expect(ids()).toEqual(['a'])
+  })
 })

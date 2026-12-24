@@ -466,20 +466,20 @@ describe('milk taken out card', () => {
     expect(takenCalls()).toHaveLength(0)
   })
 
-  it('offline, dates before the kept window: no card, the existing note covers it', async () => {
+  it('offline, default dates reach back past the kept window: the card still shows the device rows', async () => {
     connection.value = 'offline'
+    const from = new Date(Date.now() - 10 * 86400_000).toISOString().slice(0, 10)
     await db.syncMeta.put({
       key: 'pullWindows',
       value: {
-        milkRecords: { column: 'recording_date', from: '2999-01-01' },
-        milkTakenOut: { column: 'recording_date', from: '2999-01-01' },
+        milkRecords: { column: 'recording_date', from },
+        milkTakenOut: { column: 'recording_date', from },
       },
     })
     await db.milkTakenOut.put(takenRow('a'))
-    api.get.mockRejectedValue(noAnswer())
     const w = mountView()
-    await until(() => expect(w.find('.offline-note').exists()).toBe(true))
-    expect(card(w).exists()).toBe(false)
+    await until(() => expect(card(w).exists()).toBe(true))
+    expect(takenCalls()).toHaveLength(0)
   })
 
   it('without can_record_milk: no request for milk taken out either', async () => {
