@@ -297,6 +297,38 @@ describe('SyncPanel — ready to work without signal', () => {
     expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyYes')
   })
 
+  it('says the farm’s data is still downloading while a sync runs on a device that is not ready', async () => {
+    const { offlineReady } = await import('../composables/useOfflineReady')
+    const { useAuthStore } = await import('../stores/auth')
+    const { isSyncing } = await import('../services/syncManager')
+    useAuthStore().user = { id: 'u1', farm_id: 'f1', role: 'worker', permissions: [] }
+    offlineReady.value = false
+    isSyncing.value = false
+    const wrapper = mount(SyncPanel, {
+      props: { show: true },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
+
+    isSyncing.value = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="downloading"]').text()).toContain('sync.downloadingFarm')
+    // still the “not ready yet” line above it
+    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyNo')
+
+    isSyncing.value = false
+    await flushPromises()
+    expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
+
+    // a ready device syncing is not downloading the farm
+    offlineReady.value = true
+    isSyncing.value = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
+    isSyncing.value = false
+  })
+
   it('has no such line for a super admin without a farm', async () => {
     const { useAuthStore } = await import('../stores/auth')
     useAuthStore().user = { id: 's1', farm_id: null, role: 'super_admin' }

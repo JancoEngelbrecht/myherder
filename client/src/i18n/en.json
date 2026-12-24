@@ -638,6 +638,7 @@
     "offlineReadyLabel": "Work without signal",
     "offlineReadyYes": "Ready",
     "offlineReadyNo": "Not ready yet. Keep the app open while you have signal.",
+    "downloadingFarm": "Downloading the farm's data. Keep the app open.",
     "pendingCount": "Pending ({count})",
     "panelTitle": "Sync Status",
     "lastSync": "Last sync",

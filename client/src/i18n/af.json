@@ -638,6 +638,7 @@
     "offlineReadyLabel": "Werk sonder sein",
     "offlineReadyYes": "Reg",
     "offlineReadyNo": "Nog nie reg nie. Hou die toep oop terwyl jy sein het.",
+    "downloadingFarm": "Laai die plaas se data af. Hou die app oop.",
     "pendingCount": "Hangend ({count})",
     "panelTitle": "Sinkronisasie Status",
     "lastSync": "Laaste sinkronisasie",

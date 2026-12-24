@@ -35,6 +35,10 @@
                 offlineReady ? t('sync.offlineReadyYes') : t('sync.offlineReadyNo')
               }}</span>
             </div>
+            <!-- The first download can take minutes on a weak signal: say it is still going -->
+            <p v-if="downloading" class="download-hint" role="status" data-test="downloading">
+              {{ t('sync.downloadingFarm') }}
+            </p>
 
             <!-- Pending items -->
             <div v-if="syncStore.activePendingCount > 0" class="section">
@@ -200,6 +204,11 @@ const DOT_MAP = {
 const dotClass = computed(() => DOT_MAP[syncStore.syncStatus] || 'synced')
 
 const weakSignal = computed(() => syncStore.connection === 'weak')
+
+// A sync is running and the farm's data is not all on this device yet: the first download
+const downloading = computed(
+  () => !!authStore.user?.farm_id && syncStore.isSyncing && !offlineReady.value
+)
 
 const statusText = computed(() => {
   const s = syncStore.syncStatus
@@ -367,7 +376,8 @@ async function handleClearFailed() {
   border: 2px solid var(--warning);
 }
 
-.weak-hint {
+.weak-hint,
+.download-hint {
   margin: -4px 0 0;
   font-size: 0.8125rem;
   color: var(--text-secondary);
