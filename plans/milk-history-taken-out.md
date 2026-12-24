@@ -1,4 +1,4 @@
-# Phase 31: Milk Taken Out in Milk History
+# Phase 32: Milk Taken Out in Milk History
 
 > Status: AUDITED 2026-12-24 against `origin/main` 713f6c00 (see Audit outcome); plan updated. User confirmed the decisions and said go (2026-12-24); build runs in a new session.
 > Asked by the user after Phase 29 B went live: "Why can I not see the melk uitgehaal in the milk records?"
@@ -91,7 +91,7 @@ Work in a fresh worktree off `origin/main` (the main folder may hold another ses
 - [ ] Offline: device rows inside the window; the existing partial note covers older dates
 - [ ] Tests: milk screen row unchanged (edit + delete); `loadRange` from device, server answer replaces, deleted-elsewhere row removed in range, unsent row kept, empty bounds filled, range before the window asks the server; card total and order; each filter; delete; offline inside and outside the window; no card when nothing was taken out
 - **Verify (behaviour):** open Milk History for a range with milk taken out: the card shows the right total and rows newest first; session filter changes them; picking a cow hides the card; delete removes the row and lowers the total; offline the same rows show. Commands: `cd client && npm run test:run` · `npm --prefix client run typecheck` · `npm run lint`
-- **Commit:** `feat(31-C1): milk taken out shows in milk history`
+- **Commit:** `feat(32-C1): milk taken out shows in milk history`
 
 ### C2: Ship
 
@@ -122,3 +122,4 @@ Editing milk taken out from history, milk taken out in the CSV/Excel export of h
 - 2026-12-24: plan written after the user's question; no code yet.
 - 2026-12-24: audited against origin/main 713f6c00 (PASS WITH CHANGES); the 7 changes and notes are in this plan (see Audit outcome). Next: user confirms the 3 decisions and says go; build in a fresh worktree off origin/main.
 - 2026-12-24: user confirmed the 3 decisions and said go; build handed to a new session.
+- 2026-12-24: renumbered 31 → 32: Phase 31 is the slow first download, built in another session (worktree phase-31).
