@@ -1182,7 +1182,7 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 ---
 
-### Phase 31: First Download on a Slow Link — PLANNED 2026-12-24 (decisions pending)
+### Phase 31: First Download on a Slow Link — READY TO BUILD (planned 2026-12-24)
 
 **Goal:** A new device's first download of the farm never finishes on a weak signal: the app gives up after 60 s from the start and begins again from zero, over and over (ANGORA: 8.4 MB, sent compressed as ~740 KB by LiteSpeed, about 5 minutes at 20 kbit/s). Give up only when nothing arrives for 30 s, make the Docker harness compress like production, and prove it with a farm as big as ANGORA.
 

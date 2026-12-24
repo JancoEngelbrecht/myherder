@@ -1,6 +1,6 @@
 # Phase 31: First Download on a Slow Link
 
-> Status: PLANNED 2026-12-24, waiting for the user's answers to the decisions below. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
+> Status: READY TO BUILD. Decisions answered 2026-12-24 (all three as recommended). Start with 31.T. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
 
 ## Why
 
@@ -29,7 +29,7 @@ A new device, or one asked for a full download, gets the whole farm in a single 
 
 - On a slow but working signal, the first download keeps going until it is done, however long that takes. The device becomes ready to work offline instead of trying forever.
 - If the signal really stops (nothing arrives for 30 s), the app gives up as fast as today or faster and tries again later, as now.
-- While it downloads, the sync panel says the farm's data is still downloading (decision 3).
+- While it downloads, the sync panel says the farm's data is still downloading.
 
 ## Facts checked against the code (2026-12-24, main 713f6c00)
 
@@ -62,7 +62,7 @@ A pull is cancelled only when it stops making progress:
 
 ### B. The harness compresses like production
 
-Decision 2. Recommended: a small **nginx** container in front of the app in `docker/prod-e2e/docker-compose.yml`, with `gzip on; gzip_proxied any; gzip_types application/json text/javascript text/css;` and no buffering changes. The published port moves from `app` to the proxy, so every scenario, the update test's fixed port included, goes through it. Production is not changed: LiteSpeed already compresses there. Gzip (840 KB) is a bit bigger than live brotli (740 KB), so the harness stays slightly pessimistic.
+Decided: a small **nginx** container in front of the app in `docker/prod-e2e/docker-compose.yml`, with `gzip on; gzip_proxied any; gzip_types application/json text/javascript text/css;` and no buffering changes. The published port moves from `app` to the proxy, so every scenario, the update test's fixed port included, goes through it. Production is not changed: LiteSpeed already compresses there. Gzip (840 KB) is a bit bigger than live brotli (740 KB), so the harness stays slightly pessimistic.
 
 ### C. A farm as big as ANGORA in the harness
 
@@ -70,17 +70,17 @@ The current seed is too small to show the problem honestly. A second farm **BIG*
 
 ### D. What the farmer sees while it downloads
 
-Decision 3. Recommended: SyncPanel's existing "not ready yet" line (26.4) gets a second line while a pull is running: "Downloading the farm's data. Keep the app open." (af: "Laai die plaas se data af. Hou die app oop."). No percentage (unknown size) and no kilobytes (means nothing to a farmer). The header indicator does not change.
+Decided: SyncPanel's existing "not ready yet" line (26.4) gets a second line while a pull is running: "Downloading the farm's data. Keep the app open." (af: "Laai die plaas se data af. Hou die app oop."). No percentage (unknown size) and no kilobytes (means nothing to a farmer). The header indicator does not change.
 
-## Decisions (need the user's answer before building)
+## Decisions (answered 2026-12-24)
 
-1. **Limits:** first answer 60 s, stall 30 s, whole pull 20 min. Recommended as above.
-2. **Harness compression:** nginx in front of the app in Docker (recommended; production unchanged), or compression in Express for `/api/sync/pull` only (new `compression` package; also protects us if the host ever stops compressing; costs some server CPU per full pull).
-3. **Download line in SyncPanel:** add it (recommended), or leave the panel as it is.
+1. **Limits:** first answer 60 s, stall 30 s, whole pull 20 min. **Chosen.**
+2. **Harness compression:** **nginx in front of the app in Docker**; production unchanged (LiteSpeed already compresses). Not compression in Express.
+3. **Download line in SyncPanel:** **added** (31.2).
 
 ## Scope
 
-**In scope:** the stall limit for pulls (A), harness compression (B), the big farm and its scenario (C), the SyncPanel line (D, if chosen), docs.
+**In scope:** the stall limit for pulls (A), harness compression (B), the big farm and its scenario (C), the SyncPanel line (D), docs.
 
 **Out of scope:**
 
@@ -92,7 +92,7 @@ Decision 3. Recommended: SyncPanel's existing "not ready yet" line (26.4) gets a
 
 ## Agent Protocol
 
-1. Read this plan, `MEMORY.md` and `docs/reference/offline-sync.md`. Work in a worktree from `origin/main` (`../myherder.worktrees/phase-31`, branch `phase-31-slow-download`), with `node_modules` junctioned from the main folder and a **local** `client/node_modules` (`npm ci` in `client/`; the junction gives "Vitest failed to find the runner").
+1. Read this plan, `MEMORY.md` and `docs/reference/offline-sync.md`. Work in a worktree on branch `phase-31-slow-download` (`../myherder.worktrees/phase-31`; the branch holds this plan, merge `origin/main` into it first), with `node_modules` junctioned from the main folder and a **local** `client/node_modules` (`npm ci` in `client/`; the junction gives "Vitest failed to find the runner").
 2. Claim a slice on the Progress Board (`IN PROGRESS (<who>, <date>)`) before starting.
 3. Edit only the slice's **Owns** files and their tests. Never touch: `server/services/writes/**`, `client/src/services/offlineWrite.ts`, `offlineCrud.ts`, Dexie schema files, and the files of any other in-flight plan (check `git status` in the main folder).
 4. Tick each step, run its Verify, commit only owned paths (`git add <paths>`, never `-A`) with the slice's commit message.
@@ -101,12 +101,12 @@ Decision 3. Recommended: SyncPanel's existing "not ready yet" line (26.4) gets a
 
 ## Progress Board
 
-| Slice | What                                                                                        | Depends on       | Can run alongside | Status |
-| ----- | ------------------------------------------------------------------------------------------- | ---------------- | ----------------- | ------ |
-| 31.T  | Harness: compression in front of the app + BIG farm + first-download scenario (fails today) | decisions 2      | -                 | TODO   |
-| 31.1  | Pull gives up only when it stalls                                                           | 31.T, decision 1 | 31.2              | TODO   |
-| 31.2  | SyncPanel download line (only if decision 3 = yes)                                          | -                | 31.1              | TODO   |
-| 31.3  | Docs                                                                                        | 31.1, 31.2       | -                 | TODO   |
+| Slice | What                                                                                        | Depends on | Can run alongside | Status |
+| ----- | ------------------------------------------------------------------------------------------- | ---------- | ----------------- | ------ |
+| 31.T  | Harness: compression in front of the app + BIG farm + first-download scenario (fails today) | -          | -                 | TODO   |
+| 31.1  | Pull gives up only when it stalls                                                           | 31.T       | 31.2              | TODO   |
+| 31.2  | SyncPanel download line                                                                     | -          | 31.1              | TODO   |
+| 31.3  | Docs                                                                                        | 31.1, 31.2 | -                 | TODO   |
 
 ## Slices
 
@@ -116,7 +116,7 @@ The test first, so it fails on today's code for the right reason.
 
 **Owns:** `docker/prod-e2e/docker-compose.yml`, `docker/prod-e2e/nginx.conf` (new), `e2e/stack.js`, `scripts/prod-e2e.js`, `e2e/seed.js`, `e2e/slice31.js` (new), `e2e/slices.js`, `e2e/slice264.js` (the `slow()` expectation only).
 
-- [ ] nginx proxy in the compose file (decision 2), port published from the proxy; `stack.js` waits for the proxy as well as the app.
+- [ ] nginx proxy in the compose file (design B), port published from the proxy; `stack.js` waits for the proxy as well as the app.
 - [ ] Check (in the smoke run): `GET /api/sync/pull?full=1` through the stack answers with `Content-Encoding: gzip`.
 - [ ] BIG farm seeded straight into MariaDB (design C), with its own admin; check its raw full-pull size is 8.4 MB ±20%.
 - [ ] `e2e/slice31.js`, run by `npm run test:prod-e2e -- --slice 31`:
@@ -148,7 +148,7 @@ The test first, so it fails on today's code for the right reason.
 **Verify:** gates A + B (lint, knip, both typechecks, both unit suites); `npm run test:prod-e2e -- --slice 31` all green on the build; full `test:prod-e2e`; update from the live version (`--slice update`): unsent milk arrives exactly once.
 **Commit:** `fix(sync): a pull gives up only when nothing arrives for 30 s, so a slow first download can finish`
 
-### 31.2 SyncPanel: "still downloading" (only if decision 3 = yes)
+### 31.2 SyncPanel: "still downloading"
 
 **Owns:** `client/src/components/molecules/SyncPanel.vue`, `client/src/stores/sync.ts` (expose "pull running" if not already), `client/src/i18n/en.json`, `client/src/i18n/af.json`, `client/src/tests/SyncPanel.test.ts`.
 
@@ -179,4 +179,5 @@ The test first, so it fails on today's code for the right reason.
 ## Progress Log
 
 - 2026-12-23: Measured on the live server, read-only (pull built from database reads; access log for bytes sent). Production compresses (LiteSpeed), ANGORA 8.4 MB → ~740 KB; breeding events 82%. User: plan after Phase 29.
-- 2026-12-24: Plan written against main 713f6c00. Waiting for decisions 1-3.
+- 2026-12-24: Plan written against main 713f6c00.
+- 2026-12-24: User chose all three recommendations (limits 60 s / 30 s / 20 min; nginx compression in the harness, production unchanged; SyncPanel download line). Ready to build.
