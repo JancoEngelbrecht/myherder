@@ -50,16 +50,18 @@ Work in a worktree off `origin/main` (the main folder may hold another session's
 
 ## Progress Board
 
-| Slice | What | Depends on | Status |
-|---|---|---|---|
-| C1 | Extract row + rule; store `loadRange` | — | TODO |
-| C2 | Milk History card, filters, delete, offline | C1 | TODO |
-| C3 | Harness, docs, gate, review, ship | C2 | TODO |
+| Slice | What                                        | Depends on | Status |
+| ----- | ------------------------------------------- | ---------- | ------ |
+| C1    | Extract row + rule; store `loadRange`       | —          | TODO   |
+| C2    | Milk History card, filters, delete, offline | C1         | TODO   |
+| C3    | Harness, docs, gate, review, ship           | C2         | TODO   |
 
 ## Slices
 
 ### C1: Row component, rule, range read
+
 **Owns:** `client/src/components/molecules/MilkTakenOutRow.vue` (new), `client/src/components/organisms/MilkTakenOut.vue`, `client/src/stores/milkTakenOut.ts`, `client/src/utils/milkTakenOut.ts` (new, `canChangeTakenOut`), their tests
+
 - [ ] Move the row markup out of `MilkTakenOut.vue` into the molecule; milk screen looks and works the same
 - [ ] `loadRange` in the store, offline-first, queue-safe; `remove` updates both `rows` and `rangeRows`
 - [ ] Tests: existing `MilkTakenOut.test.ts` still green; `loadRange` from device, server answer replaces, unsent row kept, range outside the window offline
@@ -67,7 +69,9 @@ Work in a worktree off `origin/main` (the main folder may hold another session's
 - **Commit:** `refactor(31-C1): milk taken out row and change rule shared; range read`
 
 ### C2: Milk History
+
 **Owns:** `client/src/views/MilkHistoryView.vue`, i18n `milkHistory.takenOut*` (en + af), `client/src/tests/MilkHistoryView*.test.ts`
+
 - [ ] Card above the list: total + count, opens the rows (date and session shown)
 - [ ] Follows dates, session and recorder filters; hidden with cow, search or Discarded only; hidden for a worker without `can_record_milk` (the route answers 403)
 - [ ] Delete with ConfirmDialog, owner or admin; card total updates
@@ -77,7 +81,9 @@ Work in a worktree off `origin/main` (the main folder may hold another session's
 - **Commit:** `feat(31-C2): milk taken out shows in milk history`
 
 ### C3: Ship
+
 **Owns:** `e2e/slice29.js` (extend), `docs/reference/frontend.md` / `offline-sync.md`, `PLAN.md`, this file
+
 - [ ] Slice 29: after the offline add, Milk History shows the entry with the right total; cleanup unchanged
 - [ ] Docs: Milk History section; store `loadRange`
 - [ ] Full gate (as Phase 29): npm test, test:mysql, client tests, lint, typechecks, prettier, build, prod-e2e, update-from origin/main, weak-signal
@@ -86,11 +92,11 @@ Work in a worktree off `origin/main` (the main folder may hold another session's
 
 ## Risks
 
-| Risk | Answer |
-|---|---|
-| The milk screen's session list changes when history loads a range | Separate `rangeRows` in the store |
-| Card total read as part of the page total | Own label, the summary bar stays "given" |
-| Long ranges with many entries | Entries are few (a few per session); the list is collapsed by default |
+| Risk                                                              | Answer                                                                |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- |
+| The milk screen's session list changes when history loads a range | Separate `rangeRows` in the store                                     |
+| Card total read as part of the page total                         | Own label, the summary bar stays "given"                              |
+| Long ranges with many entries                                     | Entries are few (a few per session); the list is collapsed by default |
 
 ## Not in this phase
 
