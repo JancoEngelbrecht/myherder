@@ -10,6 +10,8 @@
 //  - milk taken out (part B): added without signal through the bar, it reaches MariaDB
 //    once the signal is back; one added with signal is deleted again (the delete asks first,
 //    leaves a tombstone);
+//  - Milk History (Phase 32) shows the milk taken out of the range: with signal and, after a
+//    reload, without it, with the same total and rows;
 //  - the screen's footer (given, withdrawal, calf, taken out, usable) adds up to what the
 //    server says for the session, and today's usable litres (KPI) equal the server's day total.
 // Uses seeded cows C090-C094 (30 days of milk, no calving, no treatment). Leaves the seed as
@@ -324,6 +326,39 @@ async function totals({ page, base, token }) {
   }
 }
 
+/** Milk History lists the milk taken out (3.5 L, one entry left by the step before). */
+async function history({ page, context, base, watch, shotDir }) {
+  const card = page.locator('[data-taken-out-history]')
+  const total = () => card.locator('[data-taken-out-total]').innerText()
+  const looksRight = async (label) => {
+    await card.waitFor({ timeout: 30_000 })
+    const text = await total()
+    check(
+      `milk history ${label}: the card says 3.5 L taken out (1)`,
+      /3\.5 L \(1\)/.test(text),
+      text
+    )
+    await card.locator('[data-taken-out-bar]').click()
+    const rows = card.locator('[data-taken-out-row]')
+    check(
+      `milk history ${label}: one row, bigger calves, with its date`,
+      (await rows.count()) === 1 &&
+        /Bigger calves/.test(await rows.first().innerText()) &&
+        (await rows.first().locator('[data-taken-out-when]').count()) === 1
+    )
+  }
+  await page.goto(`${base}/milk/history`)
+  await looksRight('with signal')
+  await screenshot(page, shotDir, 'taken-out-history')
+
+  watch.bad = true
+  await context.setOffline(true)
+  await page.goto(`${base}/milk/history`)
+  await looksRight('without signal')
+  await context.setOffline(false)
+  watch.bad = false
+}
+
 async function cleanUp({ base, db, token, seed }, data) {
   if (!data) return
   const ids = COWS.map((tag) => seed.idOf[tag])
@@ -404,6 +439,7 @@ async function slice29(ctx) {
       ['use without signal', offline],
       ['milk taken out', takenOut],
       ['totals add up', totals],
+      ['milk history shows it', history],
     ]) {
       console.log(`\n── ${name}`)
       try {
