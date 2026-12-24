@@ -1,6 +1,6 @@
 # Phase 31: Milk Taken Out in Milk History
 
-> Status: AUDITED 2026-12-24 against `origin/main` 713f6c00 (see Audit outcome); plan updated. Build waits for the user's go.
+> Status: AUDITED 2026-12-24 against `origin/main` 713f6c00 (see Audit outcome); plan updated. User confirmed the decisions and said go (2026-12-24); build runs in a new session.
 > Asked by the user after Phase 29 B went live: "Why can I not see the melk uitgehaal in the milk records?"
 > Small, client-only phase. Builds on Phase 29 B (`plans/usable-milk.md`).
 
@@ -22,7 +22,7 @@ Milk taken out (Phase 29 B) shows on the milk screen, the footer, the dashboard,
 - Offline: same as the milkings. Inside the kept window (90 days) it shows from the device; older dates show the existing "only recent history on this device" note.
 - Like the milkings on this screen, the card does not refresh by itself after a sync: it reads again when a filter or the dates change, or the screen is opened again.
 
-## Decisions (recommended; confirm with the user before the build)
+## Decisions (confirmed by the user 2026-12-24)
 
 1. Card above the milkings, not mixed into the paginated cow list (mixing breaks the page counts and the sort by cow).
 2. Delete only on this screen, edit on the milk screen (matches milkings here).
@@ -121,3 +121,4 @@ Editing milk taken out from history, milk taken out in the CSV/Excel export of h
 
 - 2026-12-24: plan written after the user's question; no code yet.
 - 2026-12-24: audited against origin/main 713f6c00 (PASS WITH CHANGES); the 7 changes and notes are in this plan (see Audit outcome). Next: user confirms the 3 decisions and says go; build in a fresh worktree off origin/main.
+- 2026-12-24: user confirmed the 3 decisions and said go; build handed to a new session.
