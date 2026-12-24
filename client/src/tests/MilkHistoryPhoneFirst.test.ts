@@ -66,7 +66,13 @@ const serverRow = (id: string, over: Record<string, any> = {}) =>
 const answer = (rows: any[], total = rows.length) => ({ data: { data: rows, total } })
 const totalOf = (w: any) => w.findComponent({ name: 'PaginationBar' }).props('total')
 const cardIds = (w: any) => w.findAll('.milk-record-card').length
-const mountView = () => mount(MilkHistoryView, { global: { stubs } })
+// A view left mounted would keep reading and writing the shared test database
+const mounted: Array<{ unmount: () => void }> = []
+const mountView = () => {
+  const w = mount(MilkHistoryView, { global: { stubs } })
+  mounted.push(w)
+  return w
+}
 const noAnswer = () => Object.assign(new Error('timeout'), { code: 'ECONNABORTED' })
 const listCalls = () => api.get.mock.calls.filter(([url]) => url === '/milk-records')
 
@@ -81,10 +87,15 @@ beforeEach(async () => {
   await db.syncMeta.put({ key: 'lastPullTimestamp', value: 'x' })
   await db.animals.put({ id: 'a1', tag_number: 'T-001', name: 'Bessie' })
   api.get.mockImplementation(async (url: string) =>
-    url === '/milk-records/recorders' ? { data: [] } : answer([])
+    url === '/milk-records/recorders' || url === '/milk-taken-out' ? { data: [] } : answer([])
   )
 })
-afterEach(() => destroyListeners())
+afterEach(async () => {
+  for (const w of mounted.splice(0)) w.unmount()
+  // Reads still on their way would write into the next test's database
+  await settle()
+  destroyListeners()
+})
 
 const today = () => new Date().toISOString().slice(0, 10)
 const seed = (n: number) =>
@@ -303,5 +314,180 @@ describe('errors and the recorder dropdown', () => {
     expect(api.get.mock.calls.some(([url]) => url === '/milk-records/recorders')).toBe(false)
     await w.find('.advanced-toggle').trigger('click')
     expect(w.find('select').text()).toContain('Thandi')
+  })
+})
+
+// ── Milk taken out card (Phase 32) ────────────────────────────────────────────
+
+describe('milk taken out card', () => {
+  const takenRow = (id: string, over: Record<string, any> = {}) => ({
+    id,
+    recording_date: today(),
+    session: 'morning',
+    litres: '5.00',
+    reason: 'calves',
+    note: null,
+    recorded_by: 'u1',
+    recorded_by_name: 'Sipho',
+    created_at: '2026-12-23T05:00:00.000Z',
+    updated_at: '2026-12-23T05:00:00.000Z',
+    ...over,
+  })
+  const takenCalls = () => api.get.mock.calls.filter(([url]) => url === '/milk-taken-out')
+  const card = (w: any) => w.find('[data-taken-out-history]')
+  const total = (w: any) => card(w).find('[data-taken-out-total]').text()
+  let takenAnswer: any[]
+
+  beforeEach(() => {
+    takenAnswer = []
+    useAuthStore().user = { id: 'u1', role: 'worker', permissions: ['can_record_milk'] } as any
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/milk-taken-out') return { data: takenAnswer }
+      if (url === '/milk-records/recorders') return { data: [{ id: 'u1', full_name: 'Sipho' }] }
+      return answer([])
+    })
+  })
+
+  it('shows the total of the range and, opened, the rows newest first with date and session', async () => {
+    takenAnswer = [
+      takenRow('a', { litres: '10.00', recording_date: '2026-12-20', session: 'evening' }),
+      takenRow('b', { litres: '8.50', recording_date: '2026-12-22', session: 'morning' }),
+    ]
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    expect(total(w)).toContain('milkTakenOut.bar')
+    expect((w.vm as any).takenOut.map((r: any) => r.id)).toEqual(['b', 'a'])
+    expect(card(w).findAll('[data-taken-out-row]')).toHaveLength(0)
+    await card(w).find('[data-taken-out-bar]').trigger('click')
+    const rows = card(w).findAll('[data-taken-out-row]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('8.5 L')
+    expect(rows[0].find('[data-taken-out-when]').exists()).toBe(true)
+    // the summary bar still counts the milkings only
+    expect(w.find('.summary-bar').exists()).toBe(false)
+  })
+
+  it('no card when nothing was taken out', async () => {
+    const w = mountView()
+    await until(() => expect(takenCalls()).toHaveLength(1))
+    await settle()
+    expect(card(w).exists()).toBe(false)
+  })
+
+  it('asks the server for both dates; the session filter is sent', async () => {
+    takenAnswer = [takenRow('a')]
+    const w = mountView()
+    await until(() => expect(takenCalls()).toHaveLength(1))
+    const first = takenCalls()[0][1].params
+    expect(first.from).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(first.to).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+    await w.find('.advanced-toggle').trigger('click')
+    await w
+      .findAll('.chip')
+      .find((c) => c.text() === 'milkHistory.evening')!
+      .trigger('click')
+    await until(() => expect(takenCalls().at(-1)![1].params.session).toBe('evening'))
+  })
+
+  it('an empty From box means no limit (the start of what the device keeps)', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkTakenOut: { column: 'recording_date', from: '2026-10-01' } },
+    })
+    const w = mountView()
+    await until(() => expect(takenCalls()).toHaveLength(1))
+    ;(w.vm as any).dateFrom = ''
+    ;(w.vm as any).resetAndFetch()
+    await until(() => expect(takenCalls().at(-1)![1].params.from).toBe('2026-10-01'))
+  })
+
+  it('the recorder filter keeps only that person (the route has no such filter)', async () => {
+    takenAnswer = [takenRow('a', { recorded_by: 'u1' }), takenRow('b', { recorded_by: 'u9' })]
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    expect(total(w)).toContain('milkTakenOut.bar')
+    ;(w.vm as any).recorderFilter = 'u9'
+    await until(() => expect((w.vm as any).takenOut.map((r: any) => r.id)).toEqual(['b']))
+  })
+
+  it('hides the card for a cow, a search or Discarded only', async () => {
+    takenAnswer = [takenRow('a')]
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    ;(w.vm as any).searchQuery = 'T-001'
+    await until(() => expect(card(w).exists()).toBe(false))
+    ;(w.vm as any).searchQuery = ''
+    ;(w.vm as any).discardedOnly = true
+    await until(() => expect(card(w).exists()).toBe(false))
+    ;(w.vm as any).discardedOnly = false
+    ;(w.vm as any).animalFilter = 'a1'
+    await until(() => expect(card(w).exists()).toBe(false))
+    ;(w.vm as any).animalFilter = null
+    await until(() => expect(card(w).exists()).toBe(true))
+  })
+
+  it('delete asks first, removes the row and lowers the total; a refusal shows the error', async () => {
+    takenAnswer = [takenRow('a', { litres: '5.00' }), takenRow('b', { litres: '3.00' })]
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    await card(w).find('[data-taken-out-bar]').trigger('click')
+
+    api.delete.mockRejectedValueOnce({ response: { status: 403, data: { error: 'Nope' } } })
+    await card(w).find('[data-taken-out-delete]').trigger('click')
+    // the second dialog on the screen is the one for milk taken out
+    await w.findAllComponents({ name: 'ConfirmDialog' })[1].vm.$emit('confirm')
+    await settle()
+    expect(toastShow).toHaveBeenCalledWith(expect.any(String), 'error')
+    expect(card(w).findAll('[data-taken-out-row]')).toHaveLength(2)
+
+    api.delete.mockResolvedValue({ data: {} })
+    await card(w).find('[data-taken-out-delete]').trigger('click')
+    const dialogs = w.findAllComponents({ name: 'ConfirmDialog' })
+    await dialogs[1].vm.$emit('confirm')
+    await settle()
+    expect(card(w).findAll('[data-taken-out-row]')).toHaveLength(1)
+    expect(card(w).find('[data-taken-out-total]').text()).toContain('milkTakenOut.bar')
+  })
+
+  it("someone else's entry has no delete button for a worker", async () => {
+    takenAnswer = [takenRow('a', { recorded_by: 'u9' })]
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    await card(w).find('[data-taken-out-bar]').trigger('click')
+    expect(card(w).find('[data-taken-out-delete]').exists()).toBe(false)
+  })
+
+  it("offline: the device's rows inside the window, no request", async () => {
+    connection.value = 'offline'
+    await db.milkTakenOut.put(takenRow('a'))
+    const w = mountView()
+    await until(() => expect(card(w).exists()).toBe(true))
+    expect(takenCalls()).toHaveLength(0)
+  })
+
+  it('offline, dates before the kept window: no card, the existing note covers it', async () => {
+    connection.value = 'offline'
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: {
+        milkRecords: { column: 'recording_date', from: '2999-01-01' },
+        milkTakenOut: { column: 'recording_date', from: '2999-01-01' },
+      },
+    })
+    await db.milkTakenOut.put(takenRow('a'))
+    api.get.mockRejectedValue(noAnswer())
+    const w = mountView()
+    await until(() => expect(w.find('.offline-note').exists()).toBe(true))
+    expect(card(w).exists()).toBe(false)
+  })
+
+  it('without can_record_milk: no request for milk taken out either', async () => {
+    useAuthStore().user = { id: 'u2', role: 'worker', permissions: ['can_log_issues'] } as any
+    await db.milkTakenOut.put(takenRow('a'))
+    const w = mountView()
+    await settle()
+    expect(takenCalls()).toHaveLength(0)
+    expect(card(w).exists()).toBe(false)
   })
 })

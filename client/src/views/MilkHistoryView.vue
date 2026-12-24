@@ -122,6 +122,13 @@
         {{ t('common.notOnPhoneYet') }}
       </p>
 
+      <!-- Milk taken out: for the chosen dates, session and recorder; never with a cow filter -->
+      <MilkTakenOutHistory
+        v-if="showTakenOut && takenOut.length"
+        :rows="takenOut"
+        @delete="askDeleteTakenOut"
+      />
+
       <!-- Loading -->
       <div v-if="loading" class="empty-state">
         <span class="spinner" />
@@ -165,6 +172,16 @@
       @confirm="executeDelete"
       @cancel="deleting = null"
     />
+
+    <ConfirmDialog
+      :show="!!deletingTakenOut"
+      :message="takenOutDeleteMessage"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      :loading="deleteLoading"
+      @confirm="executeDeleteTakenOut"
+      @cancel="deletingTakenOut = null"
+    />
   </div>
 </template>
 
@@ -178,8 +195,10 @@ import PaginationBar from '../components/atoms/PaginationBar.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import ConfirmDialog from '../components/molecules/ConfirmDialog.vue'
+import MilkTakenOutHistory from '../components/organisms/MilkTakenOutHistory.vue'
 import { useAuthStore } from '../stores/auth'
 import { useMilkRecordsStore } from '../stores/milkRecords'
+import { useMilkTakenOutStore } from '../stores/milkTakenOut'
 import api from '../services/api'
 import { READ_TIMEOUT_MS, readLocalFirst, sameFarmDb, watchQueued } from '../services/offlineRead'
 import { createChangeLog } from '../utils/changeLog'
@@ -204,6 +223,7 @@ const { t } = useI18n()
 const toast = useToast()
 const authStore = useAuthStore()
 const milkStore = useMilkRecordsStore()
+const takenOutStore = useMilkTakenOutStore()
 const route = useRoute()
 
 const sessions = DERIVED_SESSIONS
@@ -245,6 +265,21 @@ const pageLitres = computed(() => {
   const sum = records.value.reduce((acc, r) => acc + Number(r.litres), 0)
   return Math.round(sum * 100) / 100
 })
+
+// Milk taken out belongs to no cow and is not discarded milk: those filters hide the card
+const showTakenOut = computed(
+  () =>
+    !animalFilter.value &&
+    !discardedOnly.value &&
+    !searchQuery.value.trim() &&
+    mayRead('can_record_milk')
+)
+// The route has no recorder filter: applied here
+const takenOut = computed(() =>
+  recorderFilter.value
+    ? takenOutStore.rangeRows.filter((r) => r.recorded_by === recorderFilter.value)
+    : takenOutStore.rangeRows
+)
 
 const advancedFilterCount = computed(() => {
   let n = 0
@@ -416,6 +451,20 @@ const deleteMessage = computed(() => {
   })
 })
 
+const deletingTakenOut = ref<any>(null)
+const takenOutDeleteMessage = computed(() => {
+  const row = deletingTakenOut.value
+  if (!row) return ''
+  return t('milkTakenOut.deleteConfirm', {
+    litres: Number(row.litres),
+    reason: t(`milkTakenOut.reasons.${row.reason}`),
+  })
+})
+
+function askDeleteTakenOut(row: any) {
+  deletingTakenOut.value = row
+}
+
 function askDelete(rec: any) {
   deleting.value = rec
 }
@@ -441,9 +490,33 @@ async function executeDelete() {
   }
 }
 
+async function fetchTakenOut() {
+  if (!showTakenOut.value) return
+  try {
+    await takenOutStore.loadRange(dateFrom.value, dateTo.value, { session: sessionFilter.value })
+  } catch (err) {
+    console.warn('[milkHistory] milk taken out not read', err)
+  }
+}
+
+async function executeDeleteTakenOut() {
+  const row = deletingTakenOut.value
+  if (!row) return
+  deleteLoading.value = true
+  try {
+    await takenOutStore.remove(row.id)
+  } catch (err) {
+    toast.show(resolveError(extractApiError(err), t), 'error')
+  } finally {
+    deletingTakenOut.value = null
+    deleteLoading.value = false
+  }
+}
+
 function resetAndFetch() {
   page.value = 1
   fetchRecords()
+  fetchTakenOut()
 }
 
 function setSessionFilter(value) {
@@ -471,6 +544,7 @@ watch(animalFilter, resetAndFetch)
 
 onMounted(() => {
   fetchRecords()
+  fetchTakenOut()
   fetchRecorders()
 })
 </script>

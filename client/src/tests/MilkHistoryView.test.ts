@@ -67,6 +67,7 @@ function makeRecord(id, overrides = {}) {
 
 function mockApiResponse(records, total) {
   api.get.mockImplementation((url) => {
+    if (url === '/milk-taken-out') return Promise.resolve({ data: [] })
     if (url === '/milk-records/recorders') {
       return Promise.resolve({ data: [{ id: 'user-1', full_name: 'Admin' }] })
     }
@@ -135,9 +136,14 @@ describe('MilkHistoryView', () => {
     mockApiResponse([makeRecord('1')], 1)
 
     const wrapper = createWrapper()
-    await flushPromises()
-
-    expect(wrapper.findAll('.milk-record-card').length).toBe(2)
+    // Wait for the state, not a fixed time (the card's own reads share the database)
+    await vi.waitFor(
+      async () => {
+        await flushVue()
+        expect(wrapper.findAll('.milk-record-card').length).toBe(2)
+      },
+      { timeout: 5000, interval: 10 }
+    )
   })
 
   it('online, shows no offline note', async () => {

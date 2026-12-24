@@ -23,38 +23,15 @@
       </p>
 
       <ul v-if="rows.length" class="taken-out-list">
-        <li v-for="row in rows" :key="row.id" class="taken-out-row" data-taken-out-row>
-          <div class="taken-out-main">
-            <span class="taken-out-litres mono">{{ Number(row.litres) }} L</span>
-            <span>{{ t(`milkTakenOut.reasons.${row.reason}`) }}</span>
-            <span v-if="row.note" class="taken-out-note">· {{ row.note }}</span>
-          </div>
-          <div class="taken-out-meta">
-            <span v-if="row.recorded_by_name">
-              {{ t('milkTakenOut.by', { name: row.recorded_by_name }) }}
-            </span>
-            <span v-if="canChange(row)" class="taken-out-actions">
-              <button
-                type="button"
-                class="icon-btn"
-                :aria-label="t('common.edit')"
-                data-taken-out-edit
-                @click="startEdit(row)"
-              >
-                <AppIcon name="edit" :size="16" />
-              </button>
-              <button
-                type="button"
-                class="icon-btn"
-                :aria-label="t('common.delete')"
-                data-taken-out-delete
-                @click="askDelete(row)"
-              >
-                <AppIcon name="trash" :size="16" />
-              </button>
-            </span>
-          </div>
-        </li>
+        <MilkTakenOutRow
+          v-for="row in rows"
+          :key="row.id"
+          :row="row"
+          :can-edit="canChange(row)"
+          :can-delete="canChange(row)"
+          @edit="startEdit"
+          @delete="askDelete"
+        />
       </ul>
       <p v-else class="taken-out-empty">{{ t('milkTakenOut.empty') }}</p>
 
@@ -167,6 +144,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../atoms/AppIcon.vue'
 import ConfirmDialog from '../molecules/ConfirmDialog.vue'
+import MilkTakenOutRow from '../molecules/MilkTakenOutRow.vue'
 import {
   TAKEN_OUT_REASONS,
   useMilkTakenOutStore,
@@ -174,6 +152,7 @@ import {
 } from '../../stores/milkTakenOut'
 import { useAuthStore } from '../../stores/auth'
 import { formatDate } from '../../utils/format'
+import { canChangeTakenOut } from '../../utils/milkTakenOut'
 import { extractApiError, resolveError } from '../../utils/apiError'
 
 const props = defineProps({
@@ -225,7 +204,7 @@ const noteError = computed(
 
 function canChange(row: any) {
   if (props.readonly) return false
-  return auth.isAdmin || (!!row.recorded_by && row.recorded_by === auth.user?.id)
+  return canChangeTakenOut(row, auth.user, auth.isAdmin)
 }
 
 function startAdd() {
@@ -349,62 +328,12 @@ defineExpose({ hasUnsaved: () => !!form.value })
   gap: 6px;
 }
 
-.taken-out-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.taken-out-main {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: baseline;
-}
-
-.taken-out-litres {
-  font-weight: 700;
-}
-
-.taken-out-note,
-.taken-out-meta,
-.taken-out-empty,
-.taken-out-hint,
-.taken-out-for {
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-}
-
 .taken-out-empty,
 .taken-out-hint,
 .taken-out-for {
   margin: 0;
-}
-
-.taken-out-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.taken-out-actions {
-  display: flex;
-}
-
-.icon-btn {
-  min-width: 44px;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: none;
   color: var(--text-secondary);
-  cursor: pointer;
+  font-size: 0.85rem;
 }
 
 .taken-out-form {

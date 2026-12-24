@@ -173,3 +173,161 @@ describe('milk taken out store', () => {
     expect(store.rows.map((r) => r.id)).toEqual(['pulled'])
   })
 })
+
+// ── Milk History: a date range (Phase 32) ─────────────────────────────────────
+
+describe('milk taken out store: a date range', () => {
+  const D1 = '2026-12-21'
+  const D2 = '2026-12-22'
+  const rangeCalls = () => api.get.mock.calls.filter(([url]) => url === '/milk-taken-out')
+  const ids = () => store.rangeRows.map((r) => r.id)
+
+  it('shows the device rows at once, newest first, then the server answer replaces them', async () => {
+    await db.milkTakenOut.bulkPut([
+      serverRow({ id: 'a', recording_date: D1, session: 'morning' }),
+      serverRow({ id: 'b', recording_date: D2, session: 'morning' }),
+      serverRow({ id: 'c', recording_date: D2, session: 'afternoon' }),
+    ])
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    const loading = store.loadRange(D1, D2)
+    await vi.waitFor(() => expect(ids()).toEqual(['c', 'b', 'a']))
+
+    release({
+      data: [
+        serverRow({ id: 'a', recording_date: D1 }),
+        serverRow({ id: 'n', recording_date: D2 }),
+      ],
+    })
+    await loading
+    // b and c were deleted elsewhere: gone from the screen and from the device
+    expect(ids()).toEqual(['n', 'a'])
+    expect((await db.milkTakenOut.toArray()).map((r) => r.id).sort()).toEqual(['a', 'n'])
+  })
+
+  it('always asks the server for both dates: empty boxes become the kept window and today', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkTakenOut: { column: 'recording_date', from: '2026-10-01' } },
+    })
+    await store.loadRange('', '')
+    const params = rangeCalls()[0][1].params
+    expect(params.from).toBe('2026-10-01')
+    expect(params.to).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(params.session).toBeUndefined()
+
+    api.get.mockClear()
+    await db.syncMeta.delete('pullWindows')
+    await store.loadRange('', D2, { session: 'evening' })
+    const second = rangeCalls()[0][1].params
+    expect(second.from).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(second).toMatchObject({ to: D2, session: 'evening' })
+  })
+
+  it('a range that starts before the kept window asks the server first and caches only the rows inside', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkTakenOut: { column: 'recording_date', from: D2 } },
+    })
+    api.get.mockResolvedValue({
+      data: [
+        serverRow({ id: 'old', recording_date: D1 }),
+        serverRow({ id: 'new', recording_date: D2 }),
+      ],
+    })
+    await store.loadRange(D1, D2)
+    expect(ids()).toEqual(['new', 'old'])
+    expect((await db.milkTakenOut.toArray()).map((r) => r.id)).toEqual(['new'])
+  })
+
+  it('before the first download finished the server answers first (nothing is "none here")', async () => {
+    await db.syncMeta.delete('lastPullTimestamp')
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D1 }))
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    const loading = store.loadRange(D1, D2)
+    await vi.waitFor(() => expect(rangeCalls()).toHaveLength(1))
+    expect(ids()).toEqual([])
+    release({ data: [serverRow({ id: 'a', recording_date: D1 })] })
+    await loading
+    expect(ids()).toEqual(['a'])
+  })
+
+  it('keeps an unsent entry the server does not know yet', async () => {
+    connection.value = 'offline'
+    await store.add(D2, 'morning', { litres: 4, reason: 'household' })
+    const id = (await db.milkTakenOut.toArray())[0].id
+    connection.value = 'online'
+    api.get.mockResolvedValue({ data: [serverRow({ id: 's1', recording_date: D1 })] })
+    await store.loadRange(D1, D2)
+    expect(ids()).toContain(id)
+    expect(ids()).toContain('s1')
+    expect(await queue()).toHaveLength(1)
+  })
+
+  it('the session filter limits both the device read and the clean-up', async () => {
+    await db.milkTakenOut.bulkPut([
+      serverRow({ id: 'm', recording_date: D1, session: 'morning' }),
+      serverRow({ id: 'e', recording_date: D1, session: 'evening' }),
+    ])
+    api.get.mockResolvedValue({
+      data: [serverRow({ id: 'e', recording_date: D1, session: 'evening' })],
+    })
+    await store.loadRange(D1, D2, { session: 'evening' })
+    expect(ids()).toEqual(['e'])
+    // the morning row is outside the asked session: not touched
+    expect(await db.milkTakenOut.get('m')).toBeDefined()
+  })
+
+  it('offline: the device rows inside the window, no request', async () => {
+    connection.value = 'offline'
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D1 }))
+    await store.loadRange(D1, D2)
+    expect(ids()).toEqual(['a'])
+    expect(rangeCalls()).toHaveLength(0)
+  })
+
+  it('delete lowers both lists; a refused delete puts the row back in both', async () => {
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D1 }))
+    api.get.mockResolvedValue({ data: [serverRow({ id: 'a', recording_date: D1 })] })
+    await store.load(D1, 'morning')
+    await store.loadRange(D1, D2)
+    expect(store.rows).toHaveLength(1)
+
+    api.delete.mockRejectedValueOnce({ response: { status: 403, data: { error: 'Nope' } } })
+    await expect(store.remove('a')).rejects.toBeTruthy()
+    expect(ids()).toEqual(['a'])
+    expect(store.rows.map((r) => r.id)).toEqual(['a'])
+
+    api.delete.mockResolvedValue({ data: {} })
+    await store.remove('a')
+    expect(ids()).toEqual([])
+    expect(store.rows).toHaveLength(0)
+  })
+
+  it('an answer read before a delete does not bring the row back', async () => {
+    await db.milkTakenOut.put(serverRow({ id: 'a', recording_date: D1 }))
+    let release!: (v: unknown) => void
+    api.get.mockImplementation(() => new Promise((r) => (release = r)))
+    api.delete.mockResolvedValue({ data: {} })
+    const loading = store.loadRange(D1, D2)
+    await vi.waitFor(() => expect(ids()).toEqual(['a']))
+    await store.remove('a')
+    release({ data: [serverRow({ id: 'a', recording_date: D1 })] })
+    await loading
+    expect(ids()).toEqual([])
+  })
+
+  it('a row shown only from the server (older than the window) can be deleted', async () => {
+    await db.syncMeta.put({
+      key: 'pullWindows',
+      value: { milkTakenOut: { column: 'recording_date', from: D2 } },
+    })
+    api.get.mockResolvedValue({ data: [serverRow({ id: 'old', recording_date: D1 })] })
+    await store.loadRange(D1, D2)
+    api.delete.mockResolvedValue({ data: {} })
+    await store.remove('old')
+    expect(api.delete).toHaveBeenCalledWith('/milk-taken-out/old', expect.anything())
+    expect(ids()).toEqual([])
+  })
+})
