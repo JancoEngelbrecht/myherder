@@ -1253,7 +1253,7 @@ When all 7 phases are complete:
 17. ✅ Single cPanel server deployment
 18. ✅ Database-migration-ready via Knex ORM
 
-### Phase 31: Milk Taken Out in Milk History — PLANNED 2026-12-24 (not audited)
+### Phase 31: Milk Taken Out in Milk History — AUDITED 2026-12-24, waits for the go
 
 **Goal:** Asked by the user (2026-12-24): milk taken out (Phase 29 B) also shows on Milk History ("Sien rekords"), as its own card above the cows' milkings, following the date, session and recorder filters, with delete for the owner or an admin. Client only: no server change, no migration, no Dexie version change.
 
