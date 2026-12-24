@@ -96,10 +96,13 @@ describe('connection state', () => {
     expect(connection.value).toBe('offline')
   })
 
-  it('pull and push carry their own 60 s timeout', async () => {
+  it('a pull has no fixed timeout (the stall guard decides, Phase 31); push keeps its own 60 s', async () => {
     api.get.mockResolvedValue(EMPTY_PULL)
     await pullChanges()
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', expect.objectContaining({ timeout: 60_000 }))
+    expect(api.get).toHaveBeenCalledWith(
+      '/sync/pull',
+      expect.objectContaining({ timeout: 0, onDownloadProgress: expect.any(Function) })
+    )
   })
 
   it('the offline event makes it offline; the online event brings it back and syncs', async () => {
