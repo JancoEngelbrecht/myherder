@@ -205,9 +205,14 @@ const dotClass = computed(() => DOT_MAP[syncStore.syncStatus] || 'synced')
 
 const weakSignal = computed(() => syncStore.connection === 'weak')
 
-// A sync is running and the farm's data is not all on this device yet: the first download
+// A sync is running and this farm has never finished a download on this device: the first
+// download (a device that has data but whose app is not saved yet is not downloading)
 const downloading = computed(
-  () => !!authStore.user?.farm_id && syncStore.isSyncing && !offlineReady.value
+  () =>
+    !!authStore.user?.farm_id &&
+    syncStore.isSyncing &&
+    !offlineReady.value &&
+    !syncStore.lastSyncTime
 )
 
 const statusText = computed(() => {

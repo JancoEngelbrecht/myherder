@@ -56,6 +56,7 @@ function run(name, group) {
     })
     child.stdout.pipe(log)
     child.stderr.pipe(log)
+    child.on('error', () => resolve({ name, code: 1 }))
     child.on('close', (code) => resolve({ name, code }))
   })
 }

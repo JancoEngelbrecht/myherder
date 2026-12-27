@@ -300,10 +300,11 @@ describe('SyncPanel — ready to work without signal', () => {
   it('says the farm’s data is still downloading while a sync runs on a device that is not ready', async () => {
     const { offlineReady } = await import('../composables/useOfflineReady')
     const { useAuthStore } = await import('../stores/auth')
-    const { isSyncing } = await import('../services/syncManager')
+    const { isSyncing, lastSyncTime } = await import('../services/syncManager')
     useAuthStore().user = { id: 'u1', farm_id: 'f1', role: 'worker', permissions: [] }
     offlineReady.value = false
     isSyncing.value = false
+    lastSyncTime.value = null
     const wrapper = mount(SyncPanel, {
       props: { show: true },
       global: { stubs: { teleport: true } },
@@ -326,7 +327,14 @@ describe('SyncPanel — ready to work without signal', () => {
     isSyncing.value = true
     await flushPromises()
     expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
+
+    // data already downloaded but the app not saved yet: a normal sync, not a download
+    offlineReady.value = false
+    lastSyncTime.value = '2026-12-20T06:00:00.000Z'
+    await flushPromises()
+    expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
     isSyncing.value = false
+    lastSyncTime.value = null
   })
 
   it('has no such line for a super admin without a farm', async () => {
