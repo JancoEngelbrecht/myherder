@@ -189,6 +189,7 @@ async function main() {
     const { chromium } = require(path.join(ROOT, 'node_modules', 'playwright'))
     browser = await chromium.launch()
     const shotDir = path.join(REPORTS, 'screens', opts.shots || '26.T')
+    fs.mkdirSync(shotDir, { recursive: true })
     await steps(opts, {
       browser,
       base,

@@ -17,6 +17,7 @@
 // farm is seeded here, not in the base seed: the other slices keep their data and timings.
 const fs = require('fs')
 const http = require('http')
+const net = require('net')
 const {
   check,
   idb,
@@ -109,6 +110,55 @@ async function deviceHolds(page, big, label) {
       `${have}`
     )
   }
+}
+
+/**
+ * A TCP relay in front of the app that sends the answers at `state.rate` bytes a second and
+ * can freeze them (`state.frozen`). The slow profile cannot stall a download that is already
+ * running (Chrome throttles per request, and what its socket has buffered keeps arriving), so
+ * the stall test slows and stops the data at the source, where nothing is buffered yet.
+ */
+async function trickleRelay(targetPort) {
+  const state = { rate: Infinity, frozen: false, port: 0 }
+  const server = net.createServer((client) => {
+    const up = net.connect(targetPort, '127.0.0.1')
+    let pending = []
+    let upDone = false
+    const flush = () => {
+      if (state.frozen) return
+      let budget = state.rate === Infinity ? Infinity : Math.ceil(state.rate / 10)
+      while (pending.length && budget > 0) {
+        const chunk = pending[0]
+        const part = chunk.length > budget ? chunk.subarray(0, budget) : chunk
+        client.write(part)
+        budget -= part.length
+        if (part.length === chunk.length) pending.shift()
+        else pending[0] = chunk.subarray(part.length)
+      }
+      if (!pending.length && upDone) client.end()
+    }
+    const timer = setInterval(flush, 100)
+    client.on('data', (d) => up.write(d))
+    up.on('data', (d) => {
+      pending.push(d)
+      flush()
+    })
+    up.on('end', () => (upDone = true))
+    const close = () => {
+      clearInterval(timer)
+      pending = []
+      client.destroy()
+      up.destroy()
+    }
+    client.on('close', close)
+    up.on('close', () => (upDone = true))
+    client.on('error', close)
+    up.on('error', close)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  state.port = server.address().port
+  state.close = () => server.close()
+  return state
 }
 
 /** Opens the sync panel, takes a picture, closes it; returns its text (for the log). */
@@ -265,31 +315,20 @@ async function bigSlowSave({ browser, base, db, shotDir }, big) {
 }
 
 async function bigStall({ browser, base }, big) {
-  const watch = collector(base)
+  const relay = await trickleRelay(Number(new URL(base).port))
+  const through = `http://localhost:${relay.port}`
+  const watch = collector(through)
   watch.bad = true
-  const phone = await freshPhone(browser, base, watch)
+  const phone = await freshPhone(browser, through, watch)
   const { page, context } = phone
-  let cdp
   try {
     const pulls = await watchPulls(page)
-    // The slow profile, set by hand here: the stall below changes the same throttle
-    cdp = await context.newCDPSession(page)
-    await cdp.send('Network.enable')
-    const throttle = (bytesPerSec) =>
-      cdp.send('Network.emulateNetworkConditions', {
-        offline: false,
-        latency: bytesPerSec < 0 ? 0 : 2000,
-        downloadThroughput: bytesPerSec,
-        uploadThroughput: bytesPerSec,
-      })
-    await throttle((20 * 1000) / 8)
-    await loginAdmin(phone, base, big.admin, { waitForSync: false })
+    relay.rate = (20 * 1000) / 8 // 20 kbit/s, like the slow profile
+    await loginAdmin(phone, through, big.admin, { waitForSync: false })
     const flowing = await waitUntil(async () => (pulls[0]?.wire ?? 0) > 20_000, 3 * 60_000, 1000)
     check('big-stall: bytes of the download are arriving', flowing, `${pulls[0]?.wire ?? 0} bytes`)
-    // The link dies: the connection stays open but 1 byte a second gets through, so the
-    // next chunk of the answer takes hours (freezing the proxy does not work: ~700 KB are
-    // already buffered on the way and keep arriving)
-    await throttle(1)
+    // The link dies: the connection stays open, nothing more comes
+    relay.frozen = true
     const first = pulls[0]
     const ended = await waitUntil(() => !!first?.endedAt, 5 * 60_000, 1000)
     const quiet = ended ? first.endedAt - first.lastAt : null
@@ -307,21 +346,15 @@ async function bigStall({ browser, base }, big) {
       await indicator(page)
     )
     // The signal comes back: the app tries again after its hold and finishes
-    await throttle(-1)
+    relay.frozen = false
+    relay.rate = Infinity
     watch.bad = false
     const finished = await waitUntil(() => downloaded(page), 6 * 60_000, 2000)
     console.log(`  big-stall: ${pulls.length} pull request(s) in all`)
     check('big-stall: the download finishes once the signal is good again', finished)
     if (finished) await deviceHolds(page, big, 'big-stall')
   } finally {
-    await cdp
-      ?.send('Network.emulateNetworkConditions', {
-        offline: false,
-        latency: 0,
-        downloadThroughput: -1,
-        uploadThroughput: -1,
-      })
-      .catch(() => {})
+    relay.close()
     problems('big-stall', watch)
     await context.close()
   }
