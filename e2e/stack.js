@@ -1,5 +1,5 @@
 // The Docker side of the production-stack test (Phase 26.T): build context, compose
-// calls, ports and teardown. Only the compose project `mh-prod-e2e` is ever touched.
+// calls, ports and teardown. Only the compose project `mh-prod-e2e-31` is ever touched.
 const { spawnSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -10,7 +10,8 @@ const BUILD = path.join(DIR, 'build')
 // Sources of an earlier version (update test), inside the repo so it finds node_modules
 const LIVE_SRC = path.join(DIR, 'live-src')
 const COMPOSE = path.join(DIR, 'docker-compose.yml')
-const PROJECT = 'mh-prod-e2e'
+// Own name per worktree: two sessions running the test must not share containers or the volume
+const PROJECT = process.env.E2E_PROJECT || 'mh-prod-e2e-31'
 const SUPER_PASSWORD = 'e2e-super-password'
 
 function run(cmd, args, opts = {}) {
