@@ -1,6 +1,6 @@
 # Phase 31: First Download on a Slow Link
 
-> Status: READY TO BUILD. Decisions answered 2026-12-24 (all three as recommended). Start with 31.T. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
+> Status: BUILT and gated (2026-12-27), review done, NOT pushed. Decisions answered 2026-12-24 (all three as recommended). Start with 31.T. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
 
 ## Why
 
@@ -101,12 +101,12 @@ Decided: SyncPanel's existing "not ready yet" line (26.4) gets a second line whi
 
 ## Progress Board
 
-| Slice | What                                                                                        | Depends on | Can run alongside | Status |
-| ----- | ------------------------------------------------------------------------------------------- | ---------- | ----------------- | ------ |
-| 31.T  | Harness: compression in front of the app + BIG farm + first-download scenario (fails today) | -          | -                 | TODO   |
-| 31.1  | Pull gives up only when it stalls                                                           | 31.T       | 31.2              | TODO   |
-| 31.2  | SyncPanel download line                                                                     | -          | 31.1              | TODO   |
-| 31.3  | Docs                                                                                        | 31.1, 31.2 | -                 | TODO   |
+| Slice | What                                                                                        | Depends on | Can run alongside | Status                          |
+| ----- | ------------------------------------------------------------------------------------------- | ---------- | ----------------- | ------------------------------- |
+| 31.T  | Harness: compression in front of the app + BIG farm + first-download scenario (fails today) | -          | -                 | DONE (9c81ec82, fixes 84331faf) |
+| 31.1  | Pull gives up only when it stalls                                                           | 31.T       | 31.2              | TODO                            |
+| 31.2  | SyncPanel download line                                                                     | -          | 31.1              | TODO                            |
+| 31.3  | Docs                                                                                        | 31.1, 31.2 | -                 | TODO                            |
 
 ## Slices
 
@@ -116,16 +116,16 @@ The test first, so it fails on today's code for the right reason.
 
 **Owns:** `docker/prod-e2e/docker-compose.yml`, `docker/prod-e2e/nginx.conf` (new), `e2e/stack.js`, `scripts/prod-e2e.js`, `e2e/seed.js`, `e2e/slice31.js` (new), `e2e/slices.js`, `e2e/slice264.js` (the `slow()` expectation only).
 
-- [ ] nginx proxy in the compose file (design B), port published from the proxy; `stack.js` waits for the proxy as well as the app.
-- [ ] Check (in the smoke run): `GET /api/sync/pull?full=1` through the stack answers with `Content-Encoding: gzip`.
-- [ ] BIG farm seeded straight into MariaDB (design C), with its own admin; check its raw full-pull size is 8.4 MB ±20%.
-- [ ] `e2e/slice31.js`, run by `npm run test:prod-e2e -- --slice 31`:
+- [x] nginx proxy in the compose file (design B), port published from the proxy; `stack.js` waits for the proxy as well as the app.
+- [x] Check (in the smoke run): `GET /api/sync/pull?full=1` through the stack answers with `Content-Encoding: gzip`.
+- [x] BIG farm seeded straight into MariaDB (design C), with its own admin; check its raw full-pull size is 8.4 MB ±20%.
+- [x] `e2e/slice31.js`, run by `npm run test:prod-e2e -- --slice 31`:
   - **big-slow:** fresh device, BIG farm, slow profile. The download finishes (time printed), the "ready" message shows once, the device holds every animal and breeding event of BIG (count against MariaDB).
   - **big-slow-save:** same, and a milking saved while the download runs. After the download and the signal back to good: the milking is on the server exactly once, queue empty, no conflicts.
   - **big-stall:** download starts on slow, then the link hangs (`link.mode = 'hang'`). The app gives up within about 30 s of the last bytes (not after the full 20 min), shows weak, and finishes the download once the signal is good again.
   - **requests:** count the `/api/sync/pull` requests the browser makes during big-slow: exactly one (no restart while bytes are still arriving).
-- [ ] `slice264.js` `slow()`: expect the download to finish (the small farm), not "not finished".
-- [ ] On today's code: big-slow, big-slow-save, big-stall and the changed `slow()` **fail** (download never finishes / gives up at 60 s). Write the numbers in the log.
+- [x] `slice264.js` `slow()`: expect the download to finish (the small farm), not "not finished".
+- [x] On today's code: big-slow, big-slow-save, big-stall and the changed `slow()` **fail** (download never finishes / gives up at 60 s). Write the numbers in the log.
 
 **Verify:** `npm run test:prod-e2e -- --smoke` green; `--slice 31` fails exactly as expected on main.
 **Commit:** `test(e2e): 31.T harness compresses like production; BIG farm first download (fails before 31.1)`
@@ -134,10 +134,10 @@ The test first, so it fails on today's code for the right reason.
 
 **Owns:** `client/src/services/syncManager.ts` (pull request only), `client/src/services/stallGuard.ts` (new), `client/src/tests/stallGuard.test.ts` (new), `client/src/tests/syncManager.test.js` (pull cases).
 
-- [ ] `stallGuard.ts` (design A): `start({ firstMs, stallMs, totalMs, parent })` returns `{ signal, onProgress, stalled(), done() }`. Parent abort forwarded by hand; every timer cleared in `done()`.
-- [ ] `pullChanges`: use it for every pull, no axios `timeout`, `done()` in a `finally`.
-- [ ] `catch`: stalled → `noteUnreachable()` and an offline-type error; parent abort / farm left → `FarmLeftError` as now.
-- [ ] Unit tests (fake timers), each must fail before the change:
+- [x] `stallGuard.ts` (design A): `start({ firstMs, stallMs, totalMs, parent })` returns `{ signal, onProgress, stalled(), done() }`. Parent abort forwarded by hand; every timer cleared in `done()`.
+- [x] `pullChanges`: use it for every pull, no axios `timeout`, `done()` in a `finally`.
+- [x] `catch`: stalled → `noteUnreachable()` and an offline-type error; parent abort / farm left → `FarmLeftError` as now.
+- [x] Unit tests (fake timers), each must fail before the change:
   - bytes keep arriving every 20 s for 5 minutes → no cancel, the pull completes;
   - no bytes for 30 s after some arrived → cancelled, connection `weak`, not `FarmLeftError`;
   - no first answer in 60 s → cancelled as no answer;
@@ -152,9 +152,9 @@ The test first, so it fails on today's code for the right reason.
 
 **Owns:** `client/src/components/molecules/SyncPanel.vue`, `client/src/stores/sync.ts` (expose "pull running" if not already), `client/src/i18n/en.json`, `client/src/i18n/af.json`, `client/src/tests/SyncPanel.test.ts`.
 
-- [ ] Reuse what SyncPanel already shows for "not ready yet" (26.4); add the line only while a pull runs and the device is not ready.
-- [ ] Text in en and af, "device"/"toestel" words only.
-- [ ] Test: line shows during a pull on a not-ready device, hides after.
+- [x] Reuse what SyncPanel already shows for "not ready yet" (26.4); add the line only while a pull runs and the device is not ready.
+- [x] Text in en and af, "device"/"toestel" words only.
+- [x] Test: line shows during a pull on a not-ready device, hides after.
 
 **Verify:** gates A + B; the big-slow scenario takes a screenshot of the panel during the download.
 **Commit:** `feat(sync): sync panel says the farm's data is still downloading`
@@ -163,7 +163,7 @@ The test first, so it fails on today's code for the right reason.
 
 **Owns:** `docs/reference/offline-sync.md`, this plan, `PLAN.md` (Phase 31 status), `MEMORY.md` status line.
 
-- [ ] offline-sync.md: pull limits (first answer, stall, whole pull) and why there is no fixed timeout; harness runs behind a compressing proxy; the BIG farm.
+- [x] offline-sync.md: pull limits (first answer, stall, whole pull) and why there is no fixed timeout; harness runs behind a compressing proxy; the BIG farm.
 - [ ] Mark the phase `(COMPLETE)` in `PLAN.md` once deployed.
 
 **Commit:** `docs(sync): pull stall limit, compressed harness`
@@ -181,3 +181,7 @@ The test first, so it fails on today's code for the right reason.
 - 2026-12-23: Measured on the live server, read-only (pull built from database reads; access log for bytes sent). Production compresses (LiteSpeed), ANGORA 8.4 MB → ~740 KB; breeding events 82%. User: plan after Phase 29.
 - 2026-12-24: Plan written against main 713f6c00.
 - 2026-12-24: User chose all three recommendations (limits 60 s / 30 s / 20 min; nginx compression in the harness, production unchanged; SyncPanel download line). Ready to build.
+- 2026-12-24: 31.T on today's code (before 31.1), numbers: BIG farm full pull 8.41 MB raw / 927 KB gzip (ANGORA 8.4 MB / 840 KB). big-slow: never finished in 741 s, 5 pull requests, each cut at 60 s with ~139 KB on the wire. big-slow-save: not finished after 742 s, 4 pull requests (the milking still arrived once). big-stall: gave up while bytes still arrived (0 s after the last bytes). 26.4 `slow()`: not finished after 241 s.
+- 2026-12-27: 31.1 + 31.2 + 31.3 built. With the build: big-slow finishes in 412 s with exactly 1 pull request, 927 KB on the wire; big-slow-save finishes in 391 s, milking once, no conflicts; big-stall gives up 30 s after the last bytes, shows weak, finishes on good signal; 26.4 `slow()` passes. Update test (unsent milk exactly once) 40/40.
+- 2026-12-27: Harness findings: (1) the slow profile (CDP throttle) cannot stall a download already running: Chrome throttles per request, and a freeze of the proxy leaves ~750 KB buffered that keeps arriving; big-stall now uses a trickle relay that slows and stops the data at the source. (2) Two worktrees running the stack shared the Docker project name and wrecked each other's runs: the project name, build folder and live-src folder are now per project (`E2E_PROJECT`, default mh-prod-e2e-31). (3) `npm run test:prod-e2e:parallel` runs the whole suite as 7 groups at once (~20 min instead of 60-90).
+- 2026-12-27: Review (auditor, diff mode): no blocker. Fixed: download line only when the farm never finished a download here; nginx client_max_body_size; parallel logs ignored. Not changed: stall timer uses wall clock, so a device that sleeps >30 s mid-download restarts (same as before, not a regression); "push keeps 60 s" is covered only by the unchanged push test in syncManager.test.ts.
