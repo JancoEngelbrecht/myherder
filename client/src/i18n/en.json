@@ -868,7 +868,7 @@
   "breeding": {
     "title": "Breeding & Reproduction",
     "hubTitle": "Breeding Hub",
-    "eventsTitle": "Breeding Events",
+    "eventsTitle": "Breeding History",
     "logTitle": "Log Breeding Event",
     "editTitle": "Edit Breeding Event",
     "reproTitle": "Reproduction",
@@ -961,7 +961,7 @@
     "showLess": "Show less",
     "notificationsTitle": "Notifications",
     "notificationsCard": "Notifications",
-    "recentEventsCard": "Recent Events",
+    "recentEventsCard": "Breeding History",
     "overdueCount": "{count} overdue",
     "upcomingCount": "{count} upcoming",
     "lastEvent": "Last: {type} — {tag}",
