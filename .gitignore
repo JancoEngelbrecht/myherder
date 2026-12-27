@@ -65,4 +65,6 @@ docker/push-e2e/build/
 # Phase 26.T production-stack test: build context and screenshots
 docker/prod-e2e/build/
 docker/prod-e2e/live-src/
+docker/prod-e2e/build-*/
+docker/prod-e2e/live-src-*/
 plans/phase-26-reports/screens/

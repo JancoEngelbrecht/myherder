@@ -9,8 +9,8 @@
 //                   and the browser made exactly one pull request;
 //  - big-slow-save: the same, and a milking saved while the download runs reaches MariaDB
 //                   exactly once, queue empty, no conflicts;
-//  - big-stall:     the link dies while the download runs (the proxy is frozen: the connection
-//                   stays open, nothing arrives); the app gives up about 30 s after the last
+//  - big-stall:     the link dies while the download runs (the connection stays open, 1 byte a
+//                   second gets through); the app gives up about 30 s after the last
 //                   bytes, shows weak, and finishes the download when the signal is back.
 //
 // The harness compresses like the live web server (nginx, docker/prod-e2e/nginx.conf). The BIG
@@ -30,7 +30,6 @@ const { newPhone, loginAdmin, collector, screenshot } = require('./browser')
 const { startProfile } = require('./profiles')
 const { countMessages, messages } = require('./slice264')
 const { avoidBoundary, phoneDate } = require('./clock')
-const stack = require('./stack')
 const { seedBig, login, ANGORA_PULL_BYTES } = require('./seed')
 
 const RUN_MS = 16 * 60_000 // longest a scenario runs (avoidBoundary keeps a milk session change out)
@@ -172,8 +171,12 @@ async function bigSlow({ browser, base, shotDir }, big) {
     await loginAdmin(phone, base, big.admin, { waitForSync: false })
     const started = Date.now()
     await page.waitForTimeout(20_000)
-    console.log(
-      `  big-slow: sync panel while downloading: ${await panelShot(page, shotDir, 'big-slow-downloading')}`
+    const panel = await panelShot(page, shotDir, 'big-slow-downloading')
+    console.log(`  big-slow: sync panel while downloading: ${panel}`)
+    check(
+      'big-slow: the sync panel says the farm’s data is downloading',
+      /Downloading the farm.s data\. Keep the app open\./.test(panel),
+      panel
     )
     const finished = await waitUntil(() => downloaded(page), DOWNLOAD_MAX_MS, 2000)
     const took = Date.now() - started
@@ -266,17 +269,27 @@ async function bigStall({ browser, base }, big) {
   watch.bad = true
   const phone = await freshPhone(browser, base, watch)
   const { page, context } = phone
-  let profile
-  let frozen = false
+  let cdp
   try {
     const pulls = await watchPulls(page)
-    profile = await startProfile(phone, 'slow', {})
+    // The slow profile, set by hand here: the stall below changes the same throttle
+    cdp = await context.newCDPSession(page)
+    await cdp.send('Network.enable')
+    const throttle = (bytesPerSec) =>
+      cdp.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: bytesPerSec < 0 ? 0 : 2000,
+        downloadThroughput: bytesPerSec,
+        uploadThroughput: bytesPerSec,
+      })
+    await throttle((20 * 1000) / 8)
     await loginAdmin(phone, base, big.admin, { waitForSync: false })
     const flowing = await waitUntil(async () => (pulls[0]?.wire ?? 0) > 20_000, 3 * 60_000, 1000)
     check('big-stall: bytes of the download are arriving', flowing, `${pulls[0]?.wire ?? 0} bytes`)
-    // The proxy freezes: the connection stays open, nothing more comes (a dead link)
-    stack.mustCompose(['pause', 'proxy'])
-    frozen = true
+    // The link dies: the connection stays open but 1 byte a second gets through, so the
+    // next chunk of the answer takes hours (freezing the proxy does not work: ~700 KB are
+    // already buffered on the way and keep arriving)
+    await throttle(1)
     const first = pulls[0]
     const ended = await waitUntil(() => !!first?.endedAt, 5 * 60_000, 1000)
     const quiet = ended ? first.endedAt - first.lastAt : null
@@ -294,18 +307,21 @@ async function bigStall({ browser, base }, big) {
       await indicator(page)
     )
     // The signal comes back: the app tries again after its hold and finishes
-    await profile.stop()
-    profile = null
-    stack.mustCompose(['unpause', 'proxy'])
-    frozen = false
+    await throttle(-1)
     watch.bad = false
     const finished = await waitUntil(() => downloaded(page), 6 * 60_000, 2000)
     console.log(`  big-stall: ${pulls.length} pull request(s) in all`)
     check('big-stall: the download finishes once the signal is good again', finished)
     if (finished) await deviceHolds(page, big, 'big-stall')
   } finally {
-    if (frozen) stack.mustCompose(['unpause', 'proxy'])
-    await profile?.stop().catch(() => {})
+    await cdp
+      ?.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      })
+      .catch(() => {})
     problems('big-stall', watch)
     await context.close()
   }

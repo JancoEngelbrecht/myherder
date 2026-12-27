@@ -15,7 +15,7 @@ services:
       - '127.0.0.1::3306'
 
   app:
-    build: ./build
+    build: ${E2E_BUILD_DIR:-./build}
     command: node dist/index.js
     depends_on:
       - db
