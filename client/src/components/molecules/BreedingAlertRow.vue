@@ -15,9 +15,11 @@
       v-if="dismissible"
       type="button"
       class="btn-secondary btn-sm-dismiss"
+      :aria-label="t('breeding.dismiss')"
       @click.stop="emit('dismiss')"
     >
-      {{ t('breeding.dismiss') }}
+      <AppIcon name="x" :size="16" class="dismiss-icon" />
+      <span class="dismiss-label">{{ t('breeding.dismiss') }}</span>
     </button>
   </div>
 </template>
@@ -120,5 +122,28 @@ const { t } = useI18n()
   min-height: 44px;
   width: auto;
   flex-shrink: 0;
+}
+
+.dismiss-icon {
+  display: none;
+}
+
+/* Phone: icon only, so every card keeps the same layout */
+@media (max-width: 600px) {
+  .btn-sm-dismiss {
+    width: 44px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dismiss-label {
+    display: none;
+  }
+
+  .dismiss-icon {
+    display: block;
+  }
 }
 </style>

@@ -114,6 +114,9 @@
           <RouterLink :to="`/breed/log?animal_id=${animalId}`" class="btn-primary action-btn">
             + {{ t('breeding.logEvent') }}
           </RouterLink>
+          <RouterLink :to="`/animals/${animalId}`" class="btn-secondary action-btn">
+            {{ t('breeding.viewProfile') }}
+          </RouterLink>
         </div>
 
         <!-- Event timeline -->
