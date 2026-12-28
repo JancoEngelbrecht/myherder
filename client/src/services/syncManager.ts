@@ -4,6 +4,7 @@ import axios from 'axios'
 import db, { ensureDeviceId, openDb } from '../db/indexedDB'
 import { farmDbName } from '../db/dbName'
 import api from './api'
+import { startStallGuard, type StallGuard } from './stallGuard'
 import { saveMilkWithdrawals } from './milkWithdrawals'
 
 // ── Reactive State ──────────────────────────────────────────────
@@ -21,8 +22,17 @@ type Connection = 'online' | 'weak' | 'offline'
 const WEAK_HOLD_MS = 120_000
 /** A health probe slower than this counts as no answer. */
 const PROBE_TIMEOUT_MS = 4000
-/** Push and pull carry a lot on a slow link: their own, longer timeout. */
+/** Push carries a lot on a slow link: its own, longer timeout. */
 const SYNC_TIMEOUT_MS = 60_000
+/**
+ * A pull gives up only when it stops making progress (Phase 31): a big first download on a
+ * slow link keeps going while bytes arrive. First answer: the server building it plus the
+ * link's latency. Stall: nothing new for this long after the last bytes. Total: stops an
+ * endless trickle.
+ */
+const PULL_FIRST_ANSWER_MS = 60_000
+const PULL_STALL_MS = 30_000
+const PULL_TOTAL_MS = 20 * 60_000
 /** A save that has no answer by then is kept on the phone (sync queue) instead. */
 const WRITE_TIMEOUT_MS = 8000
 const POLL_INTERVAL_MS = 30_000
@@ -883,6 +893,7 @@ const FRESH_TABLES_KEY = 'freshTables'
 
 async function pullChanges(fullPull = false) {
   const farm = openFarm()
+  let guard: StallGuard | null = null
   /** Call right before each write, with nothing awaited in between. */
   const stay = () => {
     if (openFarm() !== farm) throw new FarmLeftError()
@@ -909,11 +920,19 @@ async function pullChanges(fullPull = false) {
 
     stay()
     const askedAt = Date.now()
+    guard = startStallGuard({
+      firstMs: PULL_FIRST_ANSWER_MS,
+      stallMs: PULL_STALL_MS,
+      totalMs: PULL_TOTAL_MS,
+      parent: running?.controller.signal,
+    })
     const { data } = await api.get('/sync/pull', {
       params,
-      timeout: SYNC_TIMEOUT_MS,
-      signal: running?.controller.signal,
+      timeout: 0, // the guard decides when to give up
+      signal: guard.signal,
+      onDownloadProgress: guard.onProgress,
     })
+    guard.done()
     stay()
     const isFull = !!params.full || data.fullPull === true
 
@@ -1006,10 +1025,18 @@ async function pullChanges(fullPull = false) {
     if (animalsChanged) animalsVersion.value++
     if (milkChanged) milkVersion.value++
   } catch (err) {
-    // A request the app stopped itself says nothing about the signal
-    if (openFarm() !== farm || axios.isCancel(err)) throw new FarmLeftError()
+    // A farm switch cancels the request itself: that says nothing about the signal
+    if (openFarm() !== farm) throw new FarmLeftError()
+    // The guard gave up (nothing arrived): that is no answer, like a timeout
+    if (guard?.stalled()) {
+      noteUnreachable()
+      throw Object.assign(new Error('The download stalled'), { code: 'ECONNABORTED' })
+    }
+    if (axios.isCancel(err)) throw new FarmLeftError()
     if (isOfflineError(err)) noteUnreachable()
     throw err
+  } finally {
+    guard?.done()
   }
 }
 

@@ -27,7 +27,8 @@
     "knip": "knip",
     "cron:retention": "node server/cron/retention.js",
     "cron:alerts": "tsx server/cron/breedingAlerts.ts",
-    "prepare": "husky || true"
+    "prepare": "husky || true",
+    "test:prod-e2e:parallel": "node scripts/prod-e2e-parallel.js"
   },
   "engines": {
     "node": ">=18.0.0",

@@ -1,16 +1,18 @@
 // The Docker side of the production-stack test (Phase 26.T): build context, compose
-// calls, ports and teardown. Only the compose project `mh-prod-e2e` is ever touched.
+// calls, ports and teardown. Only the compose project `mh-prod-e2e-31` is ever touched.
 const { spawnSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 
 const ROOT = path.resolve(__dirname, '..')
 const DIR = path.join(ROOT, 'docker', 'prod-e2e')
-const BUILD = path.join(DIR, 'build')
 // Sources of an earlier version (update test), inside the repo so it finds node_modules
-const LIVE_SRC = path.join(DIR, 'live-src')
 const COMPOSE = path.join(DIR, 'docker-compose.yml')
-const PROJECT = 'mh-prod-e2e'
+// Own name per worktree: two sessions running the test must not share containers or the volume
+const PROJECT = process.env.E2E_PROJECT || 'mh-prod-e2e-31'
+// Build folder and earlier-version sources per project: parallel runs must not share them
+const BUILD = path.join(DIR, `build-${PROJECT}`)
+const LIVE_SRC = path.join(DIR, `live-src-${PROJECT}`)
 const SUPER_PASSWORD = 'e2e-super-password'
 
 function run(cmd, args, opts = {}) {
@@ -18,7 +20,7 @@ function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, {
     cwd: ROOT,
     encoding: 'utf8',
-    env: { ...process.env, SUPER_ADMIN_PASSWORD: SUPER_PASSWORD },
+    env: { ...process.env, SUPER_ADMIN_PASSWORD: SUPER_PASSWORD, E2E_BUILD_DIR: BUILD },
     timeout: 600000,
     ...opts,
   })
@@ -120,8 +122,8 @@ function start() {
       run1(['npx', 'knex', 'seed:run', '--env', 'production'])
     },
     startApp() {
-      mustCompose(['up', '-d', 'app'])
-      return hostPort('app', 3000)
+      mustCompose(['up', '-d', 'app', 'proxy'])
+      return hostPort('proxy', 80)
     },
   }
 }

@@ -1043,10 +1043,10 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges()
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
-      params: { windowed: 1, full: 1 },
-      timeout: 60_000,
-    })
+    expect(api.get).toHaveBeenCalledWith(
+      '/sync/pull',
+      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
+    )
   })
 
   it('calls GET /sync/pull?since=<timestamp> when lastPullTimestamp exists', async () => {
@@ -1056,10 +1056,13 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges()
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
-      params: { windowed: 1, since: '2026-01-01T00:00:00Z' },
-      timeout: 60_000,
-    })
+    expect(api.get).toHaveBeenCalledWith(
+      '/sync/pull',
+      expect.objectContaining({
+        params: { windowed: 1, since: '2026-01-01T00:00:00Z' },
+        timeout: 0,
+      })
+    )
   })
 
   it('uses full=1 when fullPull=true even if timestamp exists', async () => {
@@ -1069,10 +1072,10 @@ describe('syncManager — pullChanges', () => {
 
     await pullChanges(true)
 
-    expect(api.get).toHaveBeenCalledWith('/sync/pull', {
-      params: { windowed: 1, full: 1 },
-      timeout: 60_000,
-    })
+    expect(api.get).toHaveBeenCalledWith(
+      '/sync/pull',
+      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
+    )
   })
 
   it('bulk-upserts records into IndexedDB tables', async () => {
@@ -1615,7 +1618,7 @@ describe('syncManager — initialSync()', () => {
 
     expect(api.get).toHaveBeenCalledWith(
       '/sync/pull',
-      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 60_000 })
+      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
     )
   })
 })

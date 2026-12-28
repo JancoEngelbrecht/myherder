@@ -244,7 +244,7 @@
     "lifePhaseAuto": "Outo (van ouderdom)",
     "autoPhaseHint": "Outomaties: ’n kalf, dan ’n vers totdat ’n kalwing aangeteken word. Kies Koei as sy reeds gekalf het.",
     "autoPhaseCowWarning": "Sy is nou ’n koei. Outomaties maak haar ’n vers totdat ’n kalwing aangeteken word: sy verdwyn van die melklys en kry geen melkonttrekking by behandeling nie. Hou Koei as sy gekalf het.",
-    "fromCalvingBanner": "Registreer nageslag van geboorte geleentheid. Alle velde kan gewysig word.",
+    "fromCalvingBanner": "Registreer nageslag van geboortegebeurtenis. Alle velde kan gewysig word.",
     "offspringProgress": "Registreer Nageslag {current} van {total}",
     "saveAndNext": "Stoor & Volgende",
     "saveAndDone": "Stoor & Klaar",
@@ -638,6 +638,7 @@
     "offlineReadyLabel": "Werk sonder sein",
     "offlineReadyYes": "Reg",
     "offlineReadyNo": "Nog nie reg nie. Hou die toep oop terwyl jy sein het.",
+    "downloadingFarm": "Laai die plaas se data af. Hou die app oop.",
     "pendingCount": "Hangend ({count})",
     "panelTitle": "Sinkronisasie Status",
     "lastSync": "Laaste sinkronisasie",
@@ -868,16 +869,16 @@
   "breeding": {
     "title": "Teel & Reproduksie",
     "hubTitle": "Teel Sentrum",
-    "eventsTitle": "Teel Geleenthede",
-    "logTitle": "Aanteken Teel Geleentheid",
-    "editTitle": "Wysig Teel Geleentheid",
+    "eventsTitle": "Teelgeskiedenis",
+    "logTitle": "Aanteken Teelgebeurtenis",
+    "editTitle": "Wysig Teelgebeurtenis",
     "reproTitle": "Reproduksie",
-    "logEvent": "Aanteken Geleentheid",
+    "logEvent": "Teken Gebeurtenis Aan",
     "viewProfile": "Sien Koei se Profiel",
-    "noEvents": "Geen teel geleenthede aangeteken nie",
+    "noEvents": "Geen teelgebeurtenisse aangeteken nie",
     "recentEvents": "Onlangse Aantekeninge",
     "viewAll": "Sien alles",
-    "deleteConfirm": "Permanent verwyder hierdie teel geleentheid?",
+    "deleteConfirm": "Permanent verwyder hierdie teelgebeurtenis?",
     "needsAttention": "Benodig Aandag",
     "dismiss": "Verwerp",
     "dismissReason": "Rede (opsioneel)",
@@ -942,8 +943,8 @@
     "form": {
       "cow": "Dier",
       "cowPlaceholder": "Soek by oornommer of naam...",
-      "eventType": "Geleentheid Tipe",
-      "eventDate": "Geleentheid Datum & Tyd",
+      "eventType": "Gebeurtenis Tipe",
+      "eventDate": "Gebeurtenis Datum & Tyd",
       "sire": "Bul",
       "sire_cattle": "Bul",
       "sire_sheep": "Ram",
@@ -961,7 +962,7 @@
       "autoDatesPreview": "Outomaties berekende datums",
       "expectedCalving": "Verwagte Geboortedatum",
       "expectedCalvingHint": "Vooraf ingevul vanaf laaste inseminasie. Jy kan dit oorskryf.",
-      "dateIsNow": "Nou: verander die datum vir 'n vorige geleentheid",
+      "dateIsNow": "Nou: verander die datum vir 'n vorige gebeurtenis",
       "complications": "Komplikasies / Notas"
     },
     "pregCheckMethod": {
@@ -990,7 +991,7 @@
     "showLess": "Wys minder",
     "notificationsTitle": "Kennisgewings",
     "notificationsCard": "Kennisgewings",
-    "recentEventsCard": "Onlangse Geleenthede",
+    "recentEventsCard": "Teelgeskiedenis",
     "overdueCount": "{count} agterstallig",
     "upcomingCount": "{count} aankomend",
     "lastEvent": "Laaste: {type} — {tag}",
@@ -1117,7 +1118,7 @@
     "sectionDesc": "Aktiveer of deaktiveer app-modules",
     "breeding": {
       "name": "Teel",
-      "desc": "Teel sentrum, geleenthede en reproduksie opsporing"
+      "desc": "Teel sentrum, gebeurtenisse en reproduksie opsporing"
     },
     "milkRecording": {
       "name": "Melk Optekening",
@@ -1235,7 +1236,7 @@
       "health_issue": "Gesondheidskwessie",
       "treatment": "Behandeling",
       "milk_record": "Melkrekord",
-      "breeding_event": "Teelgeleentheid",
+      "breeding_event": "Teelgebeurtenis",
       "medication": "Medikasie",
       "milk_taken_out": "Melk Uitgehaal"
     },
