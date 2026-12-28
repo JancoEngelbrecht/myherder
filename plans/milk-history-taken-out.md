@@ -74,8 +74,8 @@ Work in a fresh worktree off `origin/main` (the main folder may hold another ses
 
 | Slice | What                                                       | Depends on | Status |
 | ----- | ---------------------------------------------------------- | ---------- | ------ |
-| C1    | Milk History card: shared row, range read, filters, delete | —          | TODO   |
-| C2    | Harness, docs, gate, review, ship                          | C1         | TODO   |
+| C1    | Milk History card: shared row, range read, filters, delete | —          | DONE (6f530856, b559298d) |
+| C2    | Harness, docs, gate, review, ship                          | C1         | built + gate done (8d63d1f7); NOT PUSHED yet |
 
 ## Slices
 
@@ -123,3 +123,6 @@ Editing milk taken out from history, milk taken out in the CSV/Excel export of h
 - 2026-12-24: audited against origin/main 713f6c00 (PASS WITH CHANGES); the 7 changes and notes are in this plan (see Audit outcome). Next: user confirms the 3 decisions and says go; build in a fresh worktree off origin/main.
 - 2026-12-24: user confirmed the 3 decisions and said go; build handed to a new session.
 - 2026-12-24: renumbered 31 → 32: Phase 31 is the slow first download, built in another session (worktree phase-31).
+- 2026-12-28: C1 + C2 built in worktree phase-32 (branch phase-32-milk-history-taken-out). One file outside the Owns list: organisms/MilkTakenOutHistory.vue (the card; the row molecule stays shared). utils/changeLog.ts got restore. No new i18n keys were needed.
+- 2026-12-28: review (auditor) found 3 problems, fixed in b559298d: offline with default dates the card never showed (default From reaches back ~114 days, kept window is 90); a read with no answer left rows of another range or farm; a refused delete left the id in the change log.
+- 2026-12-28: gate on the branch merged with origin/main bbca9d9b: lint, both typechecks, backend 1402, client 1989, test:mysql 62/62, prettier clean, knip same findings as main; prod-e2e parallel 457/458 (update-from-main group 40/40; the one failure was a jetbrains-mono font request aborted in the baseline network test; the same baseline passed 68/68 on this build and on main build, so an intermittent flake); test:weak-signal 68/68. Not pushed yet: waiting for the user to confirm the farm is not milking.

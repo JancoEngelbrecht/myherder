@@ -1,0 +1,1 @@
+function a(){let t=0;const n=new Map,o=new Map,c=(e,s)=>new Set([...e].filter(([,r])=>r>s).map(([r])=>r));return{touch:e=>void n.set(e,++t),remove:e=>void o.set(e,++t),restore:e=>void o.delete(e),mark(){const e=t;return{touched:()=>c(n,e),removed:()=>c(o,e)}}}}export{a as c};
