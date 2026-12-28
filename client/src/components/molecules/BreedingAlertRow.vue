@@ -1,16 +1,17 @@
 <template>
   <div class="alert-row" :class="{ card: !plain }" @click="emit('open')">
-    <span class="alert-cow mono">{{ tag }}</span>
-    <span v-if="name" class="alert-name">{{ name }}</span>
-    <AppIcon
-      v-if="muted"
-      name="bell-off"
-      :size="14"
-      class="muted-icon"
-      :title="t('breeding.muted')"
-    />
-    <span class="spacer" />
-    <span class="alert-badge" :class="badgeClass">{{ label }}</span>
+    <div class="alert-info">
+      <span class="alert-cow mono">{{ tag }}</span>
+      <span v-if="name" class="alert-name">{{ name }}</span>
+      <AppIcon
+        v-if="muted"
+        name="bell-off"
+        :size="14"
+        class="muted-icon"
+        :title="t('breeding.muted')"
+      />
+      <span class="alert-badge" :class="badgeClass">{{ label }}</span>
+    </div>
     <button
       v-if="dismissible"
       type="button"
@@ -51,14 +52,24 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
+/* Text on the left may wrap onto more lines; the Dismiss button stays fixed
+   on the right, centred, whatever the badge length */
 .alert-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 0.85rem;
+  cursor: pointer;
+  transition: box-shadow 0.15s;
+}
+
+.alert-info {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem 0.6rem;
-  padding: 0.65rem 0.85rem;
-  cursor: pointer;
-  transition: box-shadow 0.15s;
 }
 
 .alert-row:active {
@@ -81,16 +92,17 @@ const { t } = useI18n()
   color: var(--text-secondary);
 }
 
-.spacer {
-  flex: 1;
-}
-
+/* Pushed to the right; a long label wraps inside the pill, never past it */
 .alert-badge {
+  margin-left: auto;
+  max-width: 100%;
   font-size: 0.75rem;
   font-weight: 700;
   font-family: var(--font-mono);
+  line-height: 1.3;
   padding: 0.2rem 0.6rem;
-  border-radius: 20px;
+  border-radius: 12px;
+  overflow-wrap: break-word;
 }
 
 .alert-badge.heat {
