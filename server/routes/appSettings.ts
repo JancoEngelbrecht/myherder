@@ -8,17 +8,31 @@ const { requireAdmin } = require('../middleware/authorize')
 const tenantScope = require('../middleware/tenantScope')
 const { logAudit } = require('../services/auditService')
 const { joiMsg, validateBody } = require('../helpers/constants')
+const { PATTERN_KEYS, validatePattern } = require('../helpers/animalNumbering')
 
 const router = express.Router()
 
 // ── Validation ───────────────────────────────────────────────
 
-const VALID_KEYS = ['farm_name', 'default_language', 'milk_price_per_litre']
+const BASIC_KEYS = ['farm_name', 'default_language', 'milk_price_per_litre']
 const PUBLIC_KEYS = ['farm_name', 'default_language']
 
-const patchSchema = Joi.object(
-  Object.fromEntries(VALID_KEYS.map((k) => [k, Joi.string().max(255)]))
-).min(1)
+// Animal numbering patterns (Phase 33): '' switches a pattern off
+const patternSchema = (kind) =>
+  Joi.string()
+    .allow('')
+    .max(50)
+    .custom((value, helpers) => {
+      const code = validatePattern(value, kind)
+      return code ? helpers.message(`{{#label}} is not a valid pattern (${code})`) : value
+    })
+
+const patchSchema = Joi.object({
+  ...Object.fromEntries(BASIC_KEYS.map((k) => [k, Joi.string().max(255)])),
+  ...Object.fromEntries(
+    PATTERN_KEYS.map((k) => [k, patternSchema(k.startsWith('tag_') ? 'tag' : 'name')])
+  ),
+}).min(1)
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -36,13 +50,17 @@ async function getSettingsObject(farmId) {
 router.get('/', async (req, res, next) => {
   try {
     let farmId = null
+    let authenticated = false
 
     // Try to extract farm_id from JWT if present (authenticated callers)
     const header = req.headers.authorization
     if (header && header.startsWith('Bearer ')) {
       try {
         const decoded = jwt.verify(header.slice(7), jwtSecret)
-        if (decoded.farm_id) farmId = decoded.farm_id
+        if (decoded.farm_id) {
+          farmId = decoded.farm_id
+          authenticated = true
+        }
       } catch {
         // Invalid token — fall through to farm_code lookup
       }
@@ -59,7 +77,8 @@ router.get('/', async (req, res, next) => {
     // No farm context — return empty settings (super-admin without farm, or unauthenticated without farm_code)
     if (!farmId) return res.json({})
 
-    const keys = [...PUBLIC_KEYS, 'milk_price_per_litre']
+    // Numbering patterns only for a signed-in user, never on the login page path
+    const keys = [...PUBLIC_KEYS, 'milk_price_per_litre', ...(authenticated ? PATTERN_KEYS : [])]
     const settings = await getSettingsObject(farmId)
     const result = {}
     for (const k of keys) {

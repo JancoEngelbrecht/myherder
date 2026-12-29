@@ -299,3 +299,34 @@ describe('farm date: client copy matches server', () => {
     expect(clientAddDays(date, n)).toBe(serverAddDays(date, n))
   })
 })
+
+describe('animal numbering patterns: client copy matches server', () => {
+  const server = require('../helpers/animalNumbering')
+  const client = require('../../client/src/utils/animalNumbering')
+
+  it('uses the same setting keys', () => {
+    expect([...client.PATTERN_KEYS]).toEqual([...server.PATTERN_KEYS])
+  })
+
+  const patterns = [
+    '',
+    '{YY}{SEQ:2}',
+    'BUL-{YY}{SEQ:3}',
+    '{YYYY}/{SEQ:1}',
+    'ANG{SEQ:6}',
+    'Calf {YY}',
+    '{XX}{SEQ:2}',
+    '{SEQ:0}',
+    '{SEQ:7}',
+    '{SEQ:2}{SEQ:2}',
+    '{YY}{SEQ:2',
+    'A}{SEQ:2}',
+    'x'.repeat(51),
+    'x'.repeat(43) + '{SEQ:2}',
+  ]
+  it.each(patterns)('%s', (p) => {
+    for (const kind of ['tag', 'name']) {
+      expect(client.validatePattern(p, kind)).toBe(server.validatePattern(p, kind))
+    }
+  })
+})

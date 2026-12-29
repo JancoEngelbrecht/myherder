@@ -15,6 +15,7 @@ import {
   sync,
 } from '../services/syncManager'
 import { useFeatureFlagsStore } from './featureFlags'
+import { useFarmSettingsStore } from './farmSettings'
 import { releasePhone } from '../services/pushRelease'
 import { leaveFarm } from '../services/beforeLeaveFarm'
 
@@ -148,6 +149,9 @@ export const useAuthStore = defineStore('auth', () => {
         if (restoredPayload.role !== 'super_admin' || restoredPayload.farm_id) {
           const featureFlagsStore = useFeatureFlagsStore()
           featureFlagsStore.fetchFlags().catch(() => {})
+          useFarmSettingsStore()
+            .load()
+            .catch(() => {})
           import('./species')
             .then(({ useSpeciesStore }) => {
               useSpeciesStore()
@@ -204,6 +208,9 @@ export const useAuthStore = defineStore('auth', () => {
     if (data.user?.role === 'super_admin' && !data.user?.farm_id) return
     const featureFlagsStore = useFeatureFlagsStore()
     featureFlagsStore.fetchFlags().catch(() => {})
+    useFarmSettingsStore()
+      .load()
+      .catch(() => {})
     const { useSpeciesStore } = await import('./species')
     const speciesStore = useSpeciesStore()
     speciesStore.fetchAll().catch(() => {})

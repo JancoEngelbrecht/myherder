@@ -1268,3 +1268,9 @@ When all 7 phases are complete:
 **Goal:** Asked by the user (2026-12-24): milk taken out (Phase 29 B) also shows on Milk History ("Sien rekords"), as its own card above the cows' milkings, following the date, session and recorder filters, with delete for the owner or an admin. Client only: no server change, no migration, no Dexie version change.
 
 > Sub-plan: [plans/milk-history-taken-out.md](plans/milk-history-taken-out.md)
+
+### Phase 33: Suggested Tag and Name for New Animals — AUDITED 2026-12-29 (PASS WITH CHANGES, fixes in plan; build in a new session)
+
+**Goal:** Asked by the user (2026-12-29): each farm admin sets a numbering pattern for tags and names, per sex (e.g. ANGORA `{YY}{SEQ:2}` → 2601, bulls `BUL-{YY}{SEQ:2}` → BUL-2601, own count). The add-animal form fills in the next free number from the birth year; always editable. Uses existing `app_settings` (no migration, no Dexie change). Renumbering existing males is a later discussion.
+
+> Sub-plan: [plans/auto-animal-numbers.md](plans/auto-animal-numbers.md)

@@ -205,7 +205,8 @@
     "offspringProgress": "Register Offspring {current} of {total}",
     "saveAndNext": "Save & Next",
     "saveAndDone": "Save & Done",
-    "skipOffspring": "Skip"
+    "skipOffspring": "Skip",
+    "suggestedHint": "Suggested, you can change it"
   },
   "cowForm": {
     "titleAdd": "Add Cow",
@@ -1102,7 +1103,24 @@
     "forceSync": "Force Full Sync",
     "forceSyncDesc": "Re-download all data from the server",
     "syncingNow": "Syncing data...",
-    "lastSync": "Last sync"
+    "lastSync": "Last sync",
+    "numbering": {
+      "title": "Animal numbering",
+      "desc": "Suggests the tag and name when a new animal or calf is added. The worker can always change them. Leave a box empty to type it by hand.",
+      "help": "{'{'}YY{'}'} = birth year (26) · {'{'}YYYY{'}'} = 2026 · {'{'}SEQ:2{'}'} = next number (01, 02 …)",
+      "female": "Females",
+      "male": "Males",
+      "tagPattern": "Tag pattern",
+      "namePattern": "Name pattern",
+      "example": "Next one born in {year}: tag {tag}, name {name}",
+      "exampleTagOnly": "Next one born in {year}: tag {tag}",
+      "errors": {
+        "too_long": "At most 50 characters.",
+        "unknown_block": "Only {'{'}YY{'}'}, {'{'}YYYY{'}'} and {'{'}SEQ:1{'}'} to {'{'}SEQ:6{'}'} can be used inside braces.",
+        "seq_required": "A tag needs a number: add {'{'}SEQ:2{'}'}.",
+        "seq_once": "Use {'{'}SEQ:…{'}'} only once."
+      }
+    }
   },
   "errors": {
     "network": "No connection — please check your network",

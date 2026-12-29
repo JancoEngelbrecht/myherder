@@ -248,7 +248,8 @@
     "offspringProgress": "Registreer Nageslag {current} van {total}",
     "saveAndNext": "Stoor & Volgende",
     "saveAndDone": "Stoor & Klaar",
-    "skipOffspring": "Oorslaap"
+    "skipOffspring": "Oorslaap",
+    "suggestedHint": "Voorgestel, jy kan dit verander"
   },
   "animalDetail": {
     "info": "Inligting",
@@ -1102,7 +1103,24 @@
     "forceSync": "Forseer Volle Sinkronisasie",
     "forceSyncDesc": "Herlaai alle data van die bediener af",
     "syncingNow": "Sinkroniseer data...",
-    "lastSync": "Laaste sinkronisasie"
+    "lastSync": "Laaste sinkronisasie",
+    "numbering": {
+      "title": "Dier-nommering",
+      "desc": "Stel die merk en naam voor wanneer ’n nuwe dier of kalf bygevoeg word. Die werker kan dit altyd verander. Laat ’n blokkie leeg om dit self in te tik.",
+      "help": "{'{'}YY{'}'} = geboortejaar (26) · {'{'}YYYY{'}'} = 2026 · {'{'}SEQ:2{'}'} = volgende nommer (01, 02 …)",
+      "female": "Vroulik",
+      "male": "Manlik",
+      "tagPattern": "Merk-patroon",
+      "namePattern": "Naam-patroon",
+      "example": "Volgende een gebore in {year}: merk {tag}, naam {name}",
+      "exampleTagOnly": "Volgende een gebore in {year}: merk {tag}",
+      "errors": {
+        "too_long": "Hoogstens 50 karakters.",
+        "unknown_block": "Net {'{'}YY{'}'}, {'{'}YYYY{'}'} en {'{'}SEQ:1{'}'} tot {'{'}SEQ:6{'}'} kan tussen hakies gebruik word.",
+        "seq_required": "’n Merk het ’n nommer nodig: voeg {'{'}SEQ:2{'}'} by.",
+        "seq_once": "Gebruik {'{'}SEQ:…{'}'} net een keer."
+      }
+    }
   },
   "errors": {
     "network": "Geen verbinding — kyk asseblief jou netwerk na",

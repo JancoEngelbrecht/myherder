@@ -166,6 +166,8 @@
         <p v-if="settingsSaved" class="saved-feedback">{{ t('settings.appSettingsSaved') }}</p>
       </section>
 
+      <AnimalNumberingSettings />
+
       <section class="section">
         <h2 class="section-label">{{ t('featureFlags.sectionTitle') }}</h2>
         <p class="section-desc">{{ t('featureFlags.sectionDesc') }}</p>
@@ -231,8 +233,10 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
+import AnimalNumberingSettings from '../../components/organisms/AnimalNumberingSettings.vue'
 import { initialSync, lastSyncTime as syncLastTime } from '../../services/syncManager'
 import { useFeatureFlagsStore } from '../../stores/featureFlags'
+import { useFarmSettingsStore } from '../../stores/farmSettings'
 import { useToast } from '../../composables/useToast'
 import api from '../../services/api'
 
@@ -270,15 +274,14 @@ const milkPrice = ref('')
 const settingsSaved = ref(false)
 let saveTimeout = null
 
+// One read of /settings for this screen; the numbering section reads the same store
+const farmSettings = useFarmSettingsStore()
 onMounted(async () => {
-  try {
-    const { data } = await api.get('/settings')
-    farmName.value = data.farm_name || ''
-    defaultLang.value = data.default_language || 'en'
-    milkPrice.value = data.milk_price_per_litre || ''
-  } catch {
-    // silently ignore — settings are optional
-  }
+  await farmSettings.load()
+  const data = farmSettings.settings
+  farmName.value = data.farm_name || ''
+  defaultLang.value = data.default_language || 'en'
+  milkPrice.value = data.milk_price_per_litre || ''
 })
 
 async function saveAppSettings() {
