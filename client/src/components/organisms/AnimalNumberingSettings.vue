@@ -1,6 +1,5 @@
 <template>
   <section class="numbering" data-animal-numbering>
-    <h2 class="section-label">{{ t('settings.numbering.title') }}</h2>
     <p class="hint">{{ t('settings.numbering.desc') }}</p>
     <p class="hint mono">{{ t('settings.numbering.help') }}</p>
 
@@ -138,11 +137,6 @@ onUnmounted(() => clearTimeout(savedTimer))
 <style scoped>
 .numbering {
   margin-bottom: 24px;
-}
-
-.section-label {
-  display: block;
-  margin-bottom: 12px;
 }
 
 .hint {

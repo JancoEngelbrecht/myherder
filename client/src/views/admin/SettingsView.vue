@@ -71,6 +71,19 @@
             </span>
           </RouterLink>
 
+          <RouterLink to="/admin/reference-generator" class="settings-item">
+            <span class="settings-icon">
+              <AppIcon name="tag" :size="20" :stroke-width="1.5" />
+            </span>
+            <div class="settings-info">
+              <span class="settings-name">{{ t('settings.numbering.title') }}</span>
+              <span class="settings-desc">{{ t('settings.numbering.listDesc') }}</span>
+            </div>
+            <span class="settings-arrow">
+              <AppIcon name="chevron-right" :size="16" :stroke-width="2" />
+            </span>
+          </RouterLink>
+
           <RouterLink to="/admin/herd" class="settings-item">
             <span class="settings-icon">
               <AppIcon name="layers" :size="20" :stroke-width="1.5" />
@@ -166,8 +179,6 @@
         <p v-if="settingsSaved" class="saved-feedback">{{ t('settings.appSettingsSaved') }}</p>
       </section>
 
-      <AnimalNumberingSettings />
-
       <section class="section">
         <h2 class="section-label">{{ t('featureFlags.sectionTitle') }}</h2>
         <p class="section-desc">{{ t('featureFlags.sectionDesc') }}</p>
@@ -233,7 +244,6 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import AppIcon from '../../components/atoms/AppIcon.vue'
-import AnimalNumberingSettings from '../../components/organisms/AnimalNumberingSettings.vue'
 import { initialSync, lastSyncTime as syncLastTime } from '../../services/syncManager'
 import { useFeatureFlagsStore } from '../../stores/featureFlags'
 import { useFarmSettingsStore } from '../../stores/farmSettings'
@@ -274,7 +284,7 @@ const milkPrice = ref('')
 const settingsSaved = ref(false)
 let saveTimeout = null
 
-// One read of /settings for this screen; the numbering section reads the same store
+// Read through the farm settings store (also keeps the copy for offline use)
 const farmSettings = useFarmSettingsStore()
 onMounted(async () => {
   await farmSettings.load()

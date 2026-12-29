@@ -132,6 +132,17 @@ describe('SettingsView', () => {
     expect(row.text()).toContain('settings.breedingAlertsDesc')
   })
 
+  it('links to the reference generator screen, not the numbering boxes themselves', async () => {
+    const wrapper = mountComponent()
+    await flushPromises()
+
+    const row = wrapper.find('[to="/admin/reference-generator"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('settings.numbering.title')
+    expect(row.text()).toContain('settings.numbering.listDesc')
+    expect(wrapper.find('[data-animal-numbering]').exists()).toBe(false)
+  })
+
   it('hides the breeding alerts row when breeding is off', async () => {
     useFeatureFlagsStore().flags.breeding = false
     const wrapper = mountComponent()

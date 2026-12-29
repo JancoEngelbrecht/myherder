@@ -344,6 +344,12 @@ const routes: RouteRecordRaw[] = [
     meta: { form: true, requiresAuth: true, requiresAdmin: true, requiresModule: 'breeding' },
   },
   {
+    path: '/admin/reference-generator',
+    name: 'reference-generator',
+    component: () => import('../views/admin/ReferenceGeneratorView.vue'),
+    meta: { form: true, requiresAuth: true, requiresAdmin: true },
+  },
+  {
     path: '/admin/herd',
     name: 'herd-management',
     component: () => import('../views/admin/HerdManagement.vue'),

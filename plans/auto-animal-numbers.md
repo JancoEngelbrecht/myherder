@@ -217,3 +217,4 @@ Also added: an out-of-scope list (bulk add), and form tests to update for the ne
   4. Taken tags are remembered for the life of the form, and the device's own taken check also offers the next number.
   - (The first `/code-review` ran in the main folder on another session's changes: DateInput, the dismiss button, AnimalReproView. Not Phase 33, left alone.)
 - 2026-12-29: merged with main c41dd87a (Phase 34; clientParity conflict, both blocks kept), dist rebuilt, update e2e (`--update-from origin/main`) 40/40. Pushed 608ec16d. First deploy run failed at the upload (SSH timeout GitHub→host, nothing changed on the server), re-run succeeded. Live index hash matches the build.
+- 2026-12-29 (user, after deploy): the numbering section moved out of the Settings page into its own screen **Reference generator** (`/admin/reference-generator`, `ReferenceGeneratorView.vue`), opened from a row in the Settings list (admin tools), like Breeding alerts.

@@ -1104,7 +1104,7 @@
     "syncingNow": "Sinkroniseer data...",
     "lastSync": "Laaste sinkronisasie",
     "numbering": {
-      "title": "Dier-nommering",
+      "title": "Verwysingsgenerator",
       "desc": "Stel die merk en naam voor wanneer ’n nuwe dier of kalf bygevoeg word. Die werker kan dit altyd verander. Laat ’n blokkie leeg om dit self in te tik.",
       "help": "{'{'}YY{'}'} = geboortejaar (26) · {'{'}YYYY{'}'} = 2026 · {'{'}SEQ:2{'}'} = volgende nommer (01, 02 …)",
       "female": "Vroulik",
@@ -1118,7 +1118,8 @@
         "unknown_block": "Net {'{'}YY{'}'}, {'{'}YYYY{'}'} en {'{'}SEQ:1{'}'} tot {'{'}SEQ:6{'}'} kan tussen hakies gebruik word.",
         "seq_required": "’n Merk het ’n nommer nodig: voeg {'{'}SEQ:2{'}'} by.",
         "seq_once": "Gebruik {'{'}SEQ:…{'}'} net een keer."
-      }
+      },
+      "listDesc": "Outomatiese merk en naam vir nuwe diere"
     }
   },
   "errors": {
