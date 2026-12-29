@@ -50,6 +50,7 @@ beforeEach(async () => {
   await db('sync_tombstones').del()
   await db('push_deliveries').del()
   await db('push_subscriptions').del()
+  await db('app_devices').del()
   await db('audit_log').del()
   await db('users').del()
   await db('farms').del()
@@ -163,6 +164,33 @@ describe('retention cron — push_deliveries', () => {
     const result = await runRetentionWithDb(db)
     expect(result.deliveriesDeleted).toBe(2)
     expect(await db('push_deliveries')).toHaveLength(1)
+  })
+})
+
+describe('retention cron — app_devices', () => {
+  it('deletes devices not seen for 180 days and keeps the rest', async () => {
+    const { ADMIN_ID } = require('./helpers/setup')
+    for (const seen of [daysAgo(181), daysAgo(179), daysAgo(1)]) {
+      await db('app_devices').insert({
+        id: randomUUID(),
+        farm_id: DEFAULT_FARM_ID,
+        user_id: ADMIN_ID,
+        device_id: randomUUID(),
+        app_version: 'v1',
+        first_seen_at: daysAgo(200),
+        last_seen_at: seen,
+      })
+    }
+
+    const dry = await runRetentionWithDb(db, { dryRun: true })
+    expect(dry.devicesDeleted).toBe(1)
+    expect(await db('app_devices')).toHaveLength(3)
+
+    const result = await runRetentionWithDb(db)
+    expect(result.devicesDeleted).toBe(1)
+    const left = await db('app_devices')
+    expect(left).toHaveLength(2)
+    expect(left.every((r) => r.last_seen_at > daysAgo(180))).toBe(true)
   })
 })
 
