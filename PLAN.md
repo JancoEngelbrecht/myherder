@@ -1280,3 +1280,9 @@ When all 7 phases are complete:
 **Goal:** Asked by the user (2026-12-29): each farm admin sets a numbering pattern for tags and names, per sex (e.g. ANGORA `{YY}{SEQ:2}` → 2601, bulls `BUL-{YY}{SEQ:2}` → BUL-2601, own count). The add-animal form fills in the next free number from the birth year; always editable. Uses existing `app_settings` (no migration, no Dexie change). Renumbering existing males is a later discussion.
 
 > Sub-plan: [plans/auto-animal-numbers.md](plans/auto-animal-numbers.md) (COMPLETE)
+
+### Phase 35: See Each User's Devices and App Version — PLANNED 2026-12-29
+
+**Goal:** Asked by the user (2026-12-29) after Kirslee's device seemed behind: every build gets a version, the app sends it with each sync, and admins see per user which devices they use (e.g. "Android · Chrome", installed or browser tab), which version each runs and whether it is behind. Super admins see it across farms in System Health; Profile shows the version so a farmer can read it out. Migration 054 (`app_devices`), no Dexie change. Also fixes pulls being logged as device `unknown`.
+
+> Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md)
