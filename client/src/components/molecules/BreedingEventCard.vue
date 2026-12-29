@@ -29,8 +29,8 @@
       </span>
     </div>
 
-    <!-- Body: auto-dates + notes -->
-    <div v-if="hasAutoDates || event.notes" class="card-body">
+    <!-- Body: auto-dates + linked calves + notes -->
+    <div v-if="hasAutoDates || hasCalves || event.notes" class="card-body">
       <dl v-if="hasAutoDates" class="auto-dates">
         <div v-if="event.expected_next_heat" class="date-row">
           <dt><AppIcon name="flame" :size="14" />{{ t('breeding.dates.nextHeat') }}</dt>
@@ -45,6 +45,26 @@
           <dd class="mono">{{ formatDate(event.expected_calving) }}</dd>
         </div>
       </dl>
+
+      <!-- Calves registered from this birth event: tap a tag to open the calf -->
+      <div v-if="hasCalves" class="linked-calves" @click.stop>
+        <span class="linked-calves-label">
+          <AppIcon name="baby" :size="14" />{{ calves.length > 1 ? youngPlural : youngSingular }}
+        </span>
+        <button
+          v-for="calf in calves"
+          :key="calf.id"
+          type="button"
+          class="chip calf-chip"
+          :aria-label="`${youngSingular} ${calf.tag_number}`"
+          @click="router.push(`/animals/${calf.id}`)"
+        >
+          <span class="mono">{{ calf.tag_number }}</span>
+          <span v-if="sexMark(calf.sex)" class="calf-sex" :title="t(`sex.${calf.sex}`)">
+            {{ sexMark(calf.sex) }}
+          </span>
+        </button>
+      </div>
 
       <p v-if="event.notes" class="event-notes">{{ event.notes }}</p>
     </div>
@@ -80,12 +100,19 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../atoms/AppIcon.vue'
 import { getEventType } from '../../config/breedingEventTypes'
 import { formatDate } from '../../utils/format'
+import { useSpeciesTerms } from '../../composables/useSpeciesTerms'
 
 const { t } = useI18n()
 const router = useRouter()
+const { youngSingular, youngPlural } = useSpeciesTerms()
 
 const props = defineProps({
   event: { type: Object, required: true },
+  /** Calves registered from this event ({ id, tag_number, sex }), see useCalvesByEvent */
+  calves: {
+    type: Array as () => { id: string; tag_number: string; sex: string | null }[],
+    default: () => [],
+  },
   showCow: { type: Boolean, default: true },
   showDelete: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
@@ -156,6 +183,14 @@ const hasAutoDates = computed(
     props.event.expected_preg_check ||
     props.event.expected_calving
 )
+
+const hasCalves = computed(() => props.calves.length > 0)
+
+function sexMark(sex: string | null) {
+  if (sex === 'male') return '♂'
+  if (sex === 'female') return '♀'
+  return ''
+}
 
 function navigateToEvent() {
   if (props.showCow && props.event.animal_id) {
@@ -375,6 +410,43 @@ function navigateToEvent() {
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
+}
+
+.linked-calves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.8125rem;
+}
+
+.linked-calves-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.linked-calves-label :deep(svg) {
+  color: var(--text-muted);
+}
+
+/* Global .chip (style.css), tinted with the card's category colour */
+.calf-chip {
+  padding: 4px 10px;
+  min-height: 32px;
+  background: var(--cat-bg);
+  color: var(--cat-fg);
+  border-color: color-mix(in srgb, var(--cat) 30%, transparent);
+}
+
+.calf-chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.calf-sex {
+  font-weight: 700;
 }
 
 .event-notes {

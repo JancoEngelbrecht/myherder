@@ -128,6 +128,7 @@
               v-for="ev in animalEvents"
               :key="ev.id"
               :event="ev"
+              :calves="calvesFor(ev)"
               :show-cow="false"
               :show-delete="authStore.isAdmin"
               @edit="goToEdit"
@@ -171,6 +172,7 @@ import { useAnimalsStore, type AnimalView } from '../stores/animals'
 import { useAuthStore } from '../stores/auth'
 import { useBreedTypesStore } from '../stores/breedTypes'
 import { useToast } from '../composables/useToast'
+import { useCalvesByEvent } from '../composables/useCalvesByEvent'
 import { extractApiError, resolveError } from '../utils/apiError'
 import { formatDate } from '../utils/format'
 import { lastPregnancyEndMs } from '../config/breedingEventTypes'
@@ -184,6 +186,7 @@ const animalsStore = useAnimalsStore()
 const authStore = useAuthStore()
 const breedTypesStore = useBreedTypesStore()
 const toast = useToast()
+const { calvesFor, loadCalves } = useCalvesByEvent()
 
 const animalId = computed(() => route.params.id as string)
 const animalEvents = ref([])
@@ -343,6 +346,7 @@ async function doDelete() {
 
 onMounted(async () => {
   loading.value = true
+  loadCalves()
   if (!breedTypesStore.hasData) breedTypesStore.fetchActive().catch(() => {})
   // Side by side: she and her events each show as soon as the phone (or the server) has them
   // (a later answer must not be overwritten by the first one's late arrival here)

@@ -118,6 +118,7 @@
           v-for="ev in breedingStore.events"
           :key="ev.id"
           :event="ev"
+          :calves="calvesFor(ev)"
           :show-cow="true"
           :show-delete="authStore.isAdmin"
           :compact="true"
@@ -174,12 +175,14 @@ import DateInput from '../components/molecules/DateInput.vue'
 import { useBreedingEventsStore } from '../stores/breedingEvents'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useCalvesByEvent } from '../composables/useCalvesByEvent'
 import { extractApiError, resolveError } from '../utils/apiError'
 
 const { t } = useI18n()
 const router = useRouter()
 const breedingStore = useBreedingEventsStore()
 const toast = useToast()
+const { calvesFor, loadCalves } = useCalvesByEvent()
 const authStore = useAuthStore()
 
 // Pagination
@@ -289,6 +292,7 @@ async function doDelete() {
 
 onMounted(() => {
   fetchEvents()
+  loadCalves()
 })
 </script>
 
