@@ -1275,7 +1275,7 @@ When all 7 phases are complete:
 
 > Sub-plan: [plans/milk-history-taken-out.md](plans/milk-history-taken-out.md)
 
-### Phase 33: Suggested Tag and Name for New Animals — BUILT 2026-12-29, gate done, review pending, not pushed
+### Phase 33: Suggested Tag and Name for New Animals — BUILT + REVIEWED 2026-12-29 (4 review fixes in b1426981), deploy pending
 
 **Goal:** Asked by the user (2026-12-29): each farm admin sets a numbering pattern for tags and names, per sex (e.g. ANGORA `{YY}{SEQ:2}` → 2601, bulls `BUL-{YY}{SEQ:2}` → BUL-2601, own count). The add-animal form fills in the next free number from the birth year; always editable. Uses existing `app_settings` (no migration, no Dexie change). Renumbering existing males is a later discussion.
 
