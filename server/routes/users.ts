@@ -8,6 +8,7 @@ const authenticate = require('../middleware/auth')
 const { requireAdmin } = require('../middleware/authorize')
 const tenantScope = require('../middleware/tenantScope')
 const { logAudit } = require('../services/auditService')
+const { listDevices } = require('../services/appDevices')
 const { joiMsg, validateBody, validateQuery } = require('../helpers/constants')
 
 const router = express.Router()
@@ -107,6 +108,17 @@ router.get('/', async (req, res, next) => {
 
     const rows = await query
     res.json(rows.map(sanitizeUser))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/users/devices — which devices this farm's users sync from, and their app
+// version (Phase 35). Before /:id, which would take "devices" as an id.
+router.get('/devices', async (req, res, next) => {
+  try {
+    if (!req.farmId) return res.json({ current_version: null, devices: [] })
+    res.json(await listDevices({ farmId: req.farmId }))
   } catch (err) {
     next(err)
   }

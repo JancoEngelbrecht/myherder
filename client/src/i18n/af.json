@@ -2332,5 +2332,19 @@
     "time": "Tyd",
     "timeTooLate": "Tyd kan nie na {time} wees nie",
     "timeTooEarly": "Tyd kan nie voor {time} wees nie"
+  },
+  "devices": {
+    "title": "Toestelle",
+    "upToDate": "Op datum",
+    "behind": "Agter",
+    "old": "Ou weergawe",
+    "installed": "Geïnstalleerde toep",
+    "browser": "Blaaier-oortjie",
+    "lastSeen": "Laas gesien",
+    "none": "Nog geen toestelle nie",
+    "unknownDevice": "Onbekende toestel",
+    "systemTitle": "Toestelle agter",
+    "systemHint": "Toestelle met 'n ouer weergawe, alle plase. Nuutste: {v}",
+    "allUpToDate": "Alle toestelle is op datum."
   }
 }

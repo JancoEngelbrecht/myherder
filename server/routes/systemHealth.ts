@@ -7,6 +7,9 @@ const { isProduction } = require('../config/env')
 const { getStats, getRecentErrors } = require('../helpers/requestStats')
 const authenticate = require('../middleware/auth')
 const requireSuperAdmin = require('../middleware/requireSuperAdmin')
+const Joi = require('joi')
+const { listDevices } = require('../services/appDevices')
+const { joiMsg, validateQuery } = require('../helpers/constants')
 
 const execFileAsync = promisify(execFile)
 
@@ -164,6 +167,23 @@ router.get('/health', async (_req, res, next) => {
       last_5xx_error: last5xxError,
       thresholds,
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+const devicesQuerySchema = Joi.object({
+  farm_id: Joi.string().uuid().optional(),
+  status: Joi.string().valid('behind', 'old').optional(),
+})
+
+// GET /api/system/devices — every farm's devices and app versions (Phase 35), newest
+// first, at most 500. ?farm_id= one farm, ?status=behind|old only those.
+router.get('/devices', async (req, res, next) => {
+  try {
+    const { error, value } = validateQuery(devicesQuerySchema, req.query)
+    if (error) return res.status(400).json({ error: joiMsg(error) })
+    res.json(await listDevices({ farmId: value.farm_id, status: value.status, withNames: true }))
   } catch (err) {
     next(err)
   }

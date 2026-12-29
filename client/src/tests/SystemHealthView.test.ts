@@ -120,3 +120,62 @@ describe('SystemHealthView — load failure', () => {
     expect(wrapper.find('.error-item').exists()).toBe(false)
   })
 })
+
+// Phase 35: devices on an older version, across farms
+describe('SystemHealthView — devices card', () => {
+  const device = (status: string, username: string) => ({
+    user_id: username,
+    device_id: `d-${username}`,
+    platform: 'Windows',
+    browser: 'Edge 131',
+    installed: false,
+    app_version: status === 'old' ? null : 'v1',
+    status,
+    first_seen_at: '2026-12-28T10:00:00.000Z',
+    last_seen_at: '2026-12-29T10:00:00.000Z',
+    farm_id: 'f1',
+    farm_name: 'Angora',
+    username,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('lists behind and old devices, not the up-to-date ones', async () => {
+    mockGet.mockImplementation((url) =>
+      url === '/system/devices'
+        ? Promise.resolve({
+            data: {
+              current_version: 'v2',
+              devices: [
+                device('behind', 'kirslee'),
+                device('old', 'sipho'),
+                device('current', 'ann'),
+              ],
+            },
+          })
+        : Promise.resolve({ data: makeHealth() })
+    )
+    const wrapper = mount(SystemHealthView, { global: { stubs } })
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/system/devices')
+    const card = wrapper.find('[data-testid="devices-card"]')
+    expect(card.exists()).toBe(true)
+    const who = card.findAll('.device-who').map((w) => w.text())
+    expect(who).toEqual(['Angora · @kirslee', 'Angora · @sipho'])
+  })
+
+  it('a failed device list leaves the health numbers on screen', async () => {
+    mockGet.mockImplementation((url) =>
+      url === '/system/devices'
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve({ data: makeHealth() })
+    )
+    const wrapper = mount(SystemHealthView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="devices-card"]').exists()).toBe(false)
+    expect(wrapper.find('.info-card').exists()).toBe(true)
+  })
+})

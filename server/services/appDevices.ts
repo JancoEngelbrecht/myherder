@@ -14,6 +14,7 @@
 const db = require('../config/database')
 import { randomUUID, createHash } from 'crypto'
 const { parseUserAgent } = require('../helpers/deviceLabel')
+const { currentAppVersion, versionStatus } = require('../helpers/appVersion')
 
 const THROTTLE_MS = 5 * 60 * 1000
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -92,4 +93,72 @@ async function recordDevice(req: any, ownDeviceId?: string | null): Promise<void
   }
 }
 
-module.exports = { recordDevice, headerDeviceId, LEGACY_PREFIX, THROTTLE_MS }
+// ── Reading ──────────────────────────────────────────────────────
+
+const LIST_CAP = 500
+// Read before the legacy rows are hidden; the list itself is capped at LIST_CAP
+const READ_CAP = 5000
+
+interface ListOptions {
+  farmId?: string | null
+  status?: 'behind' | 'old'
+  withNames?: boolean
+}
+
+/**
+ * Devices newest first, with their status against the newest build. Users that are
+ * deleted are left out. A legacy row (an old app, no device id) is hidden once the
+ * same user has a tracked device seen later: that is most likely the same device.
+ */
+async function listDevices({ farmId, status, withNames = false }: ListOptions = {}) {
+  const current = currentAppVersion()
+
+  const query = db('app_devices as d')
+    .join('users as u', 'u.id', 'd.user_id')
+    .whereNull('u.deleted_at')
+    .select(
+      'd.farm_id',
+      'd.user_id',
+      'd.device_id',
+      'd.platform',
+      'd.browser',
+      'd.installed',
+      'd.app_version',
+      'd.first_seen_at',
+      'd.last_seen_at'
+    )
+    .orderBy('d.last_seen_at', 'desc')
+    .limit(READ_CAP)
+  if (farmId) query.where('d.farm_id', farmId)
+  if (withNames) {
+    query.join('farms as f', 'f.id', 'd.farm_id').select('f.name as farm_name', 'u.username')
+  }
+  const rows = await query
+
+  // Newest tracked sighting per farm + user (rows are newest first)
+  const newestTracked = new Map<string, string>()
+  for (const row of rows) {
+    const key = `${row.farm_id}|${row.user_id}`
+    if (!row.device_id.startsWith(LEGACY_PREFIX) && !newestTracked.has(key)) {
+      newestTracked.set(key, row.last_seen_at)
+    }
+  }
+
+  const devices = rows
+    .filter((row) => {
+      if (!row.device_id.startsWith(LEGACY_PREFIX)) return true
+      const tracked = newestTracked.get(`${row.farm_id}|${row.user_id}`)
+      return !tracked || tracked <= row.last_seen_at
+    })
+    .map((row) => ({
+      ...row,
+      installed: Boolean(row.installed),
+      status: versionStatus(row.app_version, current),
+    }))
+    .filter((row) => !status || row.status === status)
+    .slice(0, LIST_CAP)
+
+  return { current_version: current, devices }
+}
+
+module.exports = { recordDevice, headerDeviceId, listDevices, LEGACY_PREFIX, THROTTLE_MS }

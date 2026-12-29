@@ -5,8 +5,16 @@ const path = require('path')
 const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
-const { ADMIN_ID, DEFAULT_FARM_ID, seedUsers } = require('./helpers/setup')
-const { adminToken } = require('./helpers/tokens')
+const {
+  ADMIN_ID,
+  WORKER_ID,
+  DEFAULT_FARM_ID,
+  seedUsers,
+  seedFarm,
+  seedFarmUser,
+  tokenForFarm,
+} = require('./helpers/setup')
+const { adminToken, workerToken, superAdminToken, SUPER_ADMIN_ID } = require('./helpers/tokens')
 const { parseUserAgent } = require('../helpers/deviceLabel')
 const { currentAppVersion, versionStatus } = require('../helpers/appVersion')
 
@@ -191,5 +199,144 @@ describe('parseUserAgent', () => {
     [undefined, null, null],
   ])('%s', (ua, platform, browser) => {
     expect(parseUserAgent(ua)).toEqual({ platform, browser })
+  })
+})
+
+// ─── Lists (Slice 2) ────────────────────────────────────────────────────────
+
+describe('device lists', () => {
+  const CURRENT = '2026-12-29.1442-bbbbbbb'
+  let versionDir: string
+  let otherFarmId: string
+  let otherAdminId: string
+  let goneUserId: string
+
+  async function device(overrides: Record<string, unknown>) {
+    const now = new Date().toISOString()
+    await db('app_devices').insert({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      device_id: randomUUID(),
+      app_version: CURRENT,
+      platform: 'Android 14',
+      browser: 'Chrome 131',
+      installed: true,
+      first_seen_at: now,
+      last_seen_at: now,
+      ...overrides,
+    })
+  }
+
+  beforeAll(async () => {
+    versionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'appver-'))
+    const file = path.join(versionDir, 'version.json')
+    fs.writeFileSync(file, JSON.stringify({ version: CURRENT }))
+    process.env.APP_VERSION_FILE = file
+    otherFarmId = await seedFarm(db, 'OTHER', 'Other Farm')
+    otherAdminId = await seedFarmUser(db, otherFarmId, { username: 'other_admin' })
+    goneUserId = await seedFarmUser(db, DEFAULT_FARM_ID, { username: 'gone', role: 'worker' })
+    await db('users').where('id', goneUserId).update({ deleted_at: new Date().toISOString() })
+    await db('users').insert({
+      id: SUPER_ADMIN_ID,
+      farm_id: DEFAULT_FARM_ID,
+      username: 'super_admin',
+      full_name: 'Super Admin',
+      role: 'super_admin',
+      permissions: '[]',
+      language: 'en',
+      is_active: true,
+      failed_attempts: 0,
+      token_version: 0,
+    })
+  })
+
+  afterAll(() => {
+    delete process.env.APP_VERSION_FILE
+    fs.rmSync(versionDir, { recursive: true, force: true })
+  })
+
+  it("GET /api/users/devices lists this farm's devices with their status", async () => {
+    await device({ device_id: 'a1111111-1111-4111-8111-111111111111' })
+    await device({ user_id: WORKER_ID, app_version: '2026-12-01.0900-aaaaaaa' })
+    await device({ user_id: WORKER_ID, app_version: null, device_id: 'legacy-0000000000000001' })
+    await device({ farm_id: otherFarmId, user_id: otherAdminId })
+    await device({ user_id: goneUserId })
+
+    const res = await request(app).get('/api/users/devices').set('Authorization', adminToken())
+    expect(res.status).toBe(200)
+    expect(res.body.current_version).toBe(CURRENT)
+    // Other farm and the deleted user are left out
+    expect(res.body.devices).toHaveLength(3)
+    expect(res.body.devices.every((d) => d.user_id !== otherAdminId)).toBe(true)
+    expect(res.body.devices.every((d) => d.user_id !== goneUserId)).toBe(true)
+    const statuses = res.body.devices.map((d) => d.status).sort()
+    expect(statuses).toEqual(['behind', 'current', 'old'])
+    const mine = res.body.devices.find((d) => d.user_id === ADMIN_ID)
+    expect(mine).toMatchObject({ installed: true, platform: 'Android 14', browser: 'Chrome 131' })
+    expect(mine).toHaveProperty('first_seen_at')
+    expect(mine).toHaveProperty('last_seen_at')
+  })
+
+  it('hides a legacy row once the same user has a tracked device seen later', async () => {
+    const earlier = new Date(Date.now() - 3600_000).toISOString()
+    const later = new Date().toISOString()
+    await device({ device_id: 'legacy-0000000000000002', app_version: null, last_seen_at: earlier })
+    await device({ last_seen_at: later })
+    // A worker whose legacy row is newer than the tracked one keeps it
+    await device({ user_id: WORKER_ID, last_seen_at: earlier })
+    await device({
+      user_id: WORKER_ID,
+      device_id: 'legacy-0000000000000003',
+      app_version: null,
+      last_seen_at: later,
+    })
+
+    const res = await request(app).get('/api/users/devices').set('Authorization', adminToken())
+    const ids = res.body.devices.map((d) => d.device_id)
+    expect(ids).not.toContain('legacy-0000000000000002')
+    expect(ids).toContain('legacy-0000000000000003')
+    expect(res.body.devices).toHaveLength(3)
+  })
+
+  it('a worker gets 403 on the farm list', async () => {
+    const res = await request(app).get('/api/users/devices').set('Authorization', workerToken())
+    expect(res.status).toBe(403)
+  })
+
+  it('super admin lists devices across farms, filtered by status', async () => {
+    await device({ app_version: '2026-12-01.0900-aaaaaaa' })
+    await device({ farm_id: otherFarmId, user_id: otherAdminId, app_version: 'older' })
+    await device({ farm_id: otherFarmId, user_id: otherAdminId })
+
+    const res = await request(app)
+      .get('/api/system/devices?status=behind')
+      .set('Authorization', superAdminToken())
+    expect(res.status).toBe(200)
+    expect(res.body.devices).toHaveLength(2)
+    expect(res.body.devices.every((d) => d.status === 'behind')).toBe(true)
+    const other = res.body.devices.find((d) => d.farm_id === otherFarmId)
+    expect(other).toMatchObject({ farm_name: 'Other Farm', username: 'other_admin' })
+
+    const one = await request(app)
+      .get(`/api/system/devices?farm_id=${otherFarmId}`)
+      .set('Authorization', superAdminToken())
+    expect(one.body.devices).toHaveLength(2)
+  })
+
+  it('rejects an unknown status filter', async () => {
+    const res = await request(app)
+      .get('/api/system/devices?status=ahead')
+      .set('Authorization', superAdminToken())
+    expect(res.status).toBe(400)
+  })
+
+  it('a farm admin gets 403 on the cross-farm list', async () => {
+    const res = await request(app).get('/api/system/devices').set('Authorization', adminToken())
+    expect(res.status).toBe(403)
+    const other = await request(app)
+      .get('/api/system/devices')
+      .set('Authorization', tokenForFarm(otherFarmId, otherAdminId))
+    expect(other.status).toBe(403)
   })
 })

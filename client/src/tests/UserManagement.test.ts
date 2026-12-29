@@ -268,3 +268,57 @@ describe('UserManagement', () => {
     expect(wrapper.find('.form-error').text()).toBe('Username already exists')
   })
 })
+
+// Phase 35: each user's devices, with whether they run the newest build
+describe('UserManagement — devices', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGet.mockImplementation((url) =>
+      url === '/users/devices'
+        ? Promise.resolve({
+            data: {
+              current_version: 'v2',
+              devices: [
+                {
+                  user_id: 'u2',
+                  device_id: 'd1',
+                  platform: 'Android 14',
+                  browser: 'Chrome 131',
+                  installed: true,
+                  app_version: 'v1',
+                  status: 'behind',
+                  first_seen_at: '2026-12-28T10:00:00.000Z',
+                  last_seen_at: '2026-12-29T10:00:00.000Z',
+                },
+              ],
+            },
+          })
+        : Promise.resolve({ data: MOCK_USERS })
+    )
+  })
+
+  it("shows a user's devices under their card", async () => {
+    const wrapper = mountComponent()
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/users/devices')
+    const cards = wrapper.findAll('.user-card')
+    const sipho = cards[1]
+    expect(sipho.find('.user-devices summary').text()).toBe('devices.title (1)')
+    expect(sipho.find('.device-name').text()).toBe('Android 14 · Chrome 131')
+    expect(sipho.find('.badge[data-status="behind"]').exists()).toBe(true)
+    expect(cards[0].find('.user-devices summary').text()).toBe('devices.title (0)')
+  })
+
+  it('leaves the section out when the list cannot be loaded', async () => {
+    mockGet.mockImplementation((url) =>
+      url === '/users/devices'
+        ? Promise.reject(new Error('offline'))
+        : Promise.resolve({ data: MOCK_USERS })
+    )
+    const wrapper = mountComponent()
+    await flushPromises()
+    expect(wrapper.findAll('.user-card')).toHaveLength(3)
+    expect(wrapper.find('.user-devices').exists()).toBe(false)
+  })
+})

@@ -199,6 +199,18 @@
           </template>
         </div>
 
+        <!-- Devices on an older version, all farms (Phase 35) -->
+        <div v-if="devicesLoaded" class="card metric-card" data-testid="devices-card">
+          <div class="metric-header">
+            <h3 class="section-label">{{ t('devices.systemTitle') }}</h3>
+          </div>
+          <p v-if="currentVersion" class="devices-hint">
+            {{ t('devices.systemHint', { v: currentVersion }) }}
+          </p>
+          <DeviceList v-if="staleDevices.length" :devices="staleDevices" show-user />
+          <p v-else class="unavailable">{{ t('devices.allUpToDate') }}</p>
+        </div>
+
         <!-- Refresh -->
         <button class="btn-secondary refresh-btn" :disabled="loading" @click="load">
           {{ t('systemHealth.refresh') }}
@@ -218,6 +230,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../services/api'
 import AppHeader from '../../components/organisms/AppHeader.vue'
+import DeviceList, { type DeviceRow } from '../../components/molecules/DeviceList.vue'
 import { useToast } from '../../composables/useToast'
 import { extractApiError, resolveError } from '../../utils/apiError'
 
@@ -251,8 +264,28 @@ function formatDate(iso) {
   return new Date(iso).toLocaleString()
 }
 
+const devices = ref<DeviceRow[]>([])
+const devicesLoaded = ref(false)
+const currentVersion = ref<string | null>(null)
+const staleDevices = computed(() =>
+  devices.value.filter((d) => d.status === 'behind' || d.status === 'old')
+)
+
+/** Its own request: a failure leaves the card out, never the health numbers. */
+async function loadDevices() {
+  try {
+    const { data } = await api.get('/system/devices')
+    devices.value = Array.isArray(data?.devices) ? data.devices : []
+    currentVersion.value = data?.current_version ?? null
+    devicesLoaded.value = true
+  } catch {
+    devicesLoaded.value = false
+  }
+}
+
 async function load() {
   loading.value = true
+  loadDevices()
   try {
     const res = await api.get('/system/health')
     health.value = res.data
@@ -268,6 +301,13 @@ onMounted(load)
 </script>
 
 <style scoped>
+.devices-hint {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
 .info-card {
   margin-bottom: 12px;
 }

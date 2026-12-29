@@ -198,6 +198,12 @@
                 })
               }}
             </div>
+            <details v-if="devicesLoaded" class="user-devices">
+              <summary>
+                {{ t('devices.title') }} ({{ devicesByUser[user.id]?.length ?? 0 }})
+              </summary>
+              <DeviceList :devices="devicesByUser[user.id] ?? []" />
+            </details>
             <div class="user-actions">
               <button class="btn-secondary btn-sm" @click="openEdit(user)">
                 {{ t('common.edit') }}
@@ -269,6 +275,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../../components/organisms/AppHeader.vue'
 import ConfirmDialog from '../../components/molecules/ConfirmDialog.vue'
+import DeviceList, { type DeviceRow } from '../../components/molecules/DeviceList.vue'
 import { useAuthStore } from '../../stores/auth'
 import api from '../../services/api'
 import { extractApiError, resolveError } from '../../utils/apiError'
@@ -320,7 +327,29 @@ const isEditingSelf = computed(
   () => formMode.value === 'edit' && editingUser.value?.id === currentUserId.value
 )
 
-onMounted(() => fetchUsers())
+// Phase 35: which devices each user syncs from, and whether they run the newest build
+const devices = ref<DeviceRow[]>([])
+const devicesLoaded = ref(false)
+const devicesByUser = computed(() => {
+  const groups: Record<string, DeviceRow[]> = {}
+  for (const d of devices.value) (groups[d.user_id] ??= []).push(d)
+  return groups
+})
+
+async function fetchDevices() {
+  try {
+    const { data } = await api.get('/users/devices')
+    devices.value = Array.isArray(data?.devices) ? data.devices : []
+    devicesLoaded.value = true
+  } catch {
+    // No list rather than a wrong "No devices yet"
+  }
+}
+
+onMounted(() => {
+  fetchUsers()
+  fetchDevices()
+})
 
 async function fetchUsers() {
   loading.value = true
@@ -636,6 +665,19 @@ async function executeToggle() {
 .user-meta {
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.user-devices {
+  margin-top: 8px;
+}
+
+.user-devices summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 4px 0;
+  min-height: 32px;
 }
 
 .user-actions {

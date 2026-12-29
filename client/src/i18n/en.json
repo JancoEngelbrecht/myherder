@@ -2332,5 +2332,19 @@
     "time": "Time",
     "timeTooLate": "Time can't be after {time}",
     "timeTooEarly": "Time can't be before {time}"
+  },
+  "devices": {
+    "title": "Devices",
+    "upToDate": "Up to date",
+    "behind": "Behind",
+    "old": "Old version",
+    "installed": "Installed app",
+    "browser": "Browser tab",
+    "lastSeen": "Last seen",
+    "none": "No devices yet",
+    "unknownDevice": "Unknown device",
+    "systemTitle": "Devices behind",
+    "systemHint": "Devices on an older version, all farms. Newest: {v}",
+    "allUpToDate": "Every device is up to date."
   }
 }
