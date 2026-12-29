@@ -1281,7 +1281,7 @@ When all 7 phases are complete:
 
 > Sub-plan: [plans/auto-animal-numbers.md](plans/auto-animal-numbers.md) (COMPLETE)
 
-### Phase 35: See Each User's Devices and App Version — PLANNED 2026-12-29
+### Phase 35: See Each User's Devices and App Version — BUILT 2026-12-29, review pending
 
 **Goal:** Asked by the user (2026-12-29) after Kirslee's device seemed behind: every build gets a version, the app sends it with each sync, and admins see per user which devices they use (e.g. "Android · Chrome", installed or browser tab), which version each runs and whether it is behind. Super admins see it across farms in System Health; Profile shows the version so a farmer can read it out. Migration 054 (`app_devices`), no Dexie change. Also fixes pulls being logged as device `unknown`.
 
