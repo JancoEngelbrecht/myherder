@@ -1,5 +1,5 @@
 import axios from 'axios'
-import db, { closeDb } from '../db/indexedDB'
+import db, { closeDb, currentDbGeneration, ensureDeviceId } from '../db/indexedDB'
 import { useToast } from '../composables/useToast'
 import i18n from '../i18n/index'
 
@@ -8,13 +8,77 @@ const api = axios.create({
   timeout: 15000,
 })
 
-// Request interceptor: inject token
+// ── Phase 35: which app version and device this is ──────────────
+// The server records them on every sync, so admins can see who runs an old build.
+
+const APP_HEADERS = ['X-App-Version', 'X-Device-Id', 'X-App-Installed'] as const
+
+/** The open farm database's deviceId, tagged with the database it came from. */
+let deviceIdCache: { generation: number; id: string } | null = null
+let deviceIdLoading: number | null = null
+
+/**
+ * The deviceId when it is already in memory for the current database, else null.
+ * Never waits on IndexedDB: a missing id starts a load in the background and this
+ * request goes out without it.
+ */
+function cachedDeviceId(): string | null {
+  const generation = currentDbGeneration()
+  if (deviceIdCache?.generation === generation) return deviceIdCache.id
+  // A closed database (before login, after logout) is never opened from here
+  if (deviceIdLoading !== generation && db.isOpen()) {
+    deviceIdLoading = generation
+    ensureDeviceId()
+      .then((id) => {
+        if (typeof id === 'string' && currentDbGeneration() === generation) {
+          deviceIdCache = { generation, id }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (deviceIdLoading === generation) deviceIdLoading = null
+      })
+  }
+  return null
+}
+
+function isInstalled(): boolean {
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    (navigator as { standalone?: boolean }).standalone === true
+  )
+}
+
+/** Adds the app headers. Any error drops them: the request itself always goes out. */
+function addAppHeaders(headers: { [key: string]: any }) {
+  try {
+    headers['X-App-Version'] = __APP_VERSION__
+    const deviceId = cachedDeviceId()
+    if (deviceId) headers['X-Device-Id'] = deviceId
+    headers['X-App-Installed'] = isInstalled() ? '1' : '0'
+  } catch {
+    try {
+      for (const name of APP_HEADERS) delete headers[name]
+    } catch {
+      /* the request goes out as it is */
+    }
+  }
+}
+
+/** Tests only: forget the cached deviceId. */
+export function resetDeviceIdCache() {
+  deviceIdCache = null
+  deviceIdLoading = null
+}
+
+// Request interceptor: inject token, then the app headers
 api.interceptors.request.use((config) => {
   // Import lazily to avoid circular deps
   const token = localStorage.getItem('auth_token')
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  addAppHeaders(config.headers)
   return config
 })
 

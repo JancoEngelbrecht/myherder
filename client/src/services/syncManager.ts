@@ -918,6 +918,12 @@ async function pullChanges(fullPull = false) {
     const freshTables: string[] = (await db.syncMeta.get(FRESH_TABLES_KEY))?.value ?? []
     if (!params.full && freshTables.length > 0) params.fresh = freshTables.join(',')
 
+    // So the server logs this pull against the device (Phase 35). Unreadable: pull without it
+    const deviceId = await Promise.resolve()
+      .then(() => ensureDeviceId())
+      .catch(() => null)
+    if (typeof deviceId === 'string') params.deviceId = deviceId
+
     stay()
     const askedAt = Date.now()
     guard = startStallGuard({

@@ -541,6 +541,7 @@ router.delete('/:id', async (req, res, next) => {
         // Breeding alerts: deliveries and mutes before the subscriptions/animals they reference
         await trx('push_deliveries').where('farm_id', farm.id).del()
         await trx('push_subscriptions').where('farm_id', farm.id).del()
+        await trx('app_devices').where('farm_id', farm.id).del()
         await trx('breeding_alert_mutes').where('farm_id', farm.id).del()
         await trx('breeding_alert_settings').where('farm_id', farm.id).del()
         await trx('health_issue_comments').where('farm_id', farm.id).del()

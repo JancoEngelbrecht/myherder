@@ -5,6 +5,7 @@ const authenticate = require('../middleware/auth')
 const tenantScope = require('../middleware/tenantScope')
 const db = require('../config/database')
 const { processChange, pullData, logSync } = require('../services/syncService')
+const { recordDevice, headerDeviceId } = require('../services/appDevices')
 const { PUSH_ENTITIES } = require('../services/writes')
 const { joiMsg, validateBody, validateQuery } = require('../helpers/constants')
 
@@ -99,6 +100,7 @@ router.post('/push', syncPushLimiter, authenticate, tenantScope, async (req, res
 
     try {
       await logSync(req.user.id, deviceId, 'push', changes.length, status, null, req.farmId)
+      await recordDevice(req, deviceId)
     } catch (e) {
       console.error('[sync] logSync failed:', e.message)
     }
@@ -125,9 +127,10 @@ router.get('/pull', authenticate, tenantScope, async (req, res, next) => {
       .filter(([key]) => !['syncedAt', 'deleted', 'species', 'farmSpecies'].includes(key))
       .reduce((sum, [, records]) => sum + (Array.isArray(records) ? records.length : 0), 0)
 
-    const deviceId = value.deviceId || 'unknown'
+    const deviceId = value.deviceId || headerDeviceId(req) || 'unknown'
     try {
       await logSync(req.user.id, deviceId, 'pull', totalRecords, 'success', null, req.farmId)
+      await recordDevice(req, value.deviceId)
     } catch (e) {
       console.error('[sync] logSync failed:', e.message)
     }

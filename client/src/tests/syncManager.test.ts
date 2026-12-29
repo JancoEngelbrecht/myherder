@@ -1045,7 +1045,10 @@ describe('syncManager — pullChanges', () => {
 
     expect(api.get).toHaveBeenCalledWith(
       '/sync/pull',
-      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
+      expect.objectContaining({
+        params: { windowed: 1, full: 1, deviceId: expect.any(String) },
+        timeout: 0,
+      })
     )
   })
 
@@ -1059,7 +1062,7 @@ describe('syncManager — pullChanges', () => {
     expect(api.get).toHaveBeenCalledWith(
       '/sync/pull',
       expect.objectContaining({
-        params: { windowed: 1, since: '2026-01-01T00:00:00Z' },
+        params: { windowed: 1, since: '2026-01-01T00:00:00Z', deviceId: expect.any(String) },
         timeout: 0,
       })
     )
@@ -1074,8 +1077,44 @@ describe('syncManager — pullChanges', () => {
 
     expect(api.get).toHaveBeenCalledWith(
       '/sync/pull',
-      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
+      expect.objectContaining({
+        params: { windowed: 1, full: 1, deviceId: expect.any(String) },
+        timeout: 0,
+      })
     )
+  })
+
+  // Phase 35: the server logs the pull against this device, not "unknown"
+  it('sends this device id with the pull', async () => {
+    const deviceId = await ensureDeviceId()
+    api.get.mockResolvedValue({ data: { syncedAt: '2026-01-01T12:00:00Z' } })
+
+    await pullChanges()
+
+    expect(api.get.mock.calls[0][1].params.deviceId).toBe(deviceId)
+  })
+
+  // Phase 35 safety rule 2: an unreadable device id never stops a pull
+  it('pulls and saves without deviceId when it cannot be read', async () => {
+    const table = Object.getPrototypeOf(db.syncMeta)
+    const realGet = table.get
+    const spy = vi.spyOn(table, 'get').mockImplementation(function (this: unknown, key: unknown) {
+      if (key === 'deviceId') return Promise.reject(new Error('IndexedDB broke'))
+      return realGet.call(this, key)
+    })
+    api.get.mockResolvedValue({
+      data: { animals: [{ id: 'cow-1', name: 'Bessie' }], syncedAt: '2026-01-01T12:00:00Z' },
+    })
+
+    try {
+      await pullChanges()
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get.mock.calls[0][1].params).not.toHaveProperty('deviceId')
+    expect(await db.animals.get('cow-1')).toMatchObject({ name: 'Bessie' })
   })
 
   it('bulk-upserts records into IndexedDB tables', async () => {
@@ -1618,7 +1657,10 @@ describe('syncManager — initialSync()', () => {
 
     expect(api.get).toHaveBeenCalledWith(
       '/sync/pull',
-      expect.objectContaining({ params: { windowed: 1, full: 1 }, timeout: 0 })
+      expect.objectContaining({
+        params: { windowed: 1, full: 1, deviceId: expect.any(String) },
+        timeout: 0,
+      })
     )
   })
 })

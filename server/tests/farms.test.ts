@@ -532,6 +532,16 @@ describe('DELETE /api/farms/:id — hard delete', () => {
       created_at: now,
       updated_at: now,
     })
+    // Phase 35: a device the farm's user synced from (FK to farms and users)
+    await db('app_devices').insert({
+      id: randomUUID(),
+      farm_id: targetFarmId,
+      user_id: targetUserId,
+      device_id: randomUUID(),
+      app_version: 'v1',
+      first_seen_at: now,
+      last_seen_at: now,
+    })
     await db('audit_log').insert({
       id: randomUUID(),
       farm_id: targetFarmId,
@@ -585,6 +595,7 @@ describe('DELETE /api/farms/:id — hard delete', () => {
       'push_deliveries',
       'breeding_alert_settings',
       'breeding_alert_mutes',
+      'app_devices',
     ]) {
       expect(await db(table).where('farm_id', targetFarmId).first()).toBeUndefined()
     }

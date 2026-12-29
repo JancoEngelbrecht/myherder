@@ -1279,6 +1279,7 @@
     "roleAdmin": "Admin",
     "roleWorker": "Worker",
     "roleSuperAdmin": "Super Admin",
+    "appVersion": "App version {v}",
     "push": {
       "title": "Breeding alerts on this device",
       "statusOn": "On: this device gets breeding alerts.",

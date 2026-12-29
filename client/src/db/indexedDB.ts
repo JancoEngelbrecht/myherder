@@ -48,10 +48,21 @@ type AppDb = Dexie & { [K in keyof typeof CURRENT_SCHEMA]: Table<any, any> }
 
 // ── DB Instance ────────────────────────────────────────────────
 
+/**
+ * Raised whenever the database behind `db` may hold a different deviceId: a new
+ * instance (farm switch, recovery) or a close (logout deletes it). api.ts keeps the
+ * deviceId in memory and reloads it when this changes.
+ */
+let dbGeneration = 0
 let db = createDb('myherder_db')
 let currentDbName = 'myherder_db'
 
+function currentDbGeneration(): number {
+  return dbGeneration
+}
+
 function createDb(dbName: string): AppDb {
+  dbGeneration++
   const instance = new Dexie(dbName) as AppDb
   // Keep v7 as baseline (matches previously deployed version)
   instance.version(7).stores(SCHEMA_V13)
@@ -132,6 +143,7 @@ async function closeDb() {
   if (db.isOpen()) {
     db.close()
   }
+  dbGeneration++
   // Delete farm-scoped DB to prevent stale data exposure; keep default DB
   if (currentDbName !== 'myherder_db' && unsynced === 0) {
     try {
@@ -209,4 +221,12 @@ const dbProxy = new Proxy({} as AppDb, {
 })
 
 export default dbProxy
-export { initDb, closeDb, ensureDeviceId, openDb, dbRecovered, clearRecoveredFlag }
+export {
+  initDb,
+  closeDb,
+  ensureDeviceId,
+  openDb,
+  dbRecovered,
+  clearRecoveredFlag,
+  currentDbGeneration,
+}

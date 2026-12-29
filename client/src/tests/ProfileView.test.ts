@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
 import ProfileView from '../views/ProfileView.vue'
 import { useAuthStore } from '../stores/auth'
 
@@ -158,5 +159,22 @@ describe('ProfileView', () => {
     await wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('cancel')
     expect(wrapper.find('.confirm-dialog').attributes('data-show')).toBe('false')
     expect(mockRouter.push).not.toHaveBeenCalled()
+  })
+
+  // Phase 35: a farmer can read the version out
+  it('shows the app version at the bottom', () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: 'en',
+      messages: { en: { profile: { appVersion: 'App version {v}' } } },
+    })
+    const authStore = useAuthStore()
+    authStore.user = { id: 1, username: 'w', role: 'worker', permissions: [] } as any
+    const wrapper = mount(ProfileView, {
+      global: { plugins: [i18n], stubs: { ...stubs, ConfirmDialog: true } },
+    })
+    expect(wrapper.find('[data-testid="app-version"]').text()).toBe(
+      `App version ${__APP_VERSION__}`
+    )
   })
 })

@@ -1279,6 +1279,7 @@
     "roleAdmin": "Admin",
     "roleWorker": "Werker",
     "roleSuperAdmin": "Super Admin",
+    "appVersion": "Toep-weergawe {v}",
     "push": {
       "title": "Teelwaarskuwings op hierdie toestel",
       "statusOn": "Aan: hierdie toestel kry teelwaarskuwings.",

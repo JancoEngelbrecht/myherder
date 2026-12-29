@@ -59,6 +59,10 @@
           </div>
         </button>
       </div>
+
+      <p class="app-version" data-testid="app-version">
+        {{ t('profile.appVersion', { v: appVersion }) }}
+      </p>
     </div>
 
     <ConfirmDialog
@@ -100,6 +104,8 @@ const ownPendingCount = computed(() => syncStore.pendingCount - syncStore.waitin
 
 const initials = computed(() => getInitials(authStore.user))
 const hasFarmContext = computed(() => !!authStore.user?.farm_id)
+// So a farmer can read it out when something doesn't work (Phase 35)
+const appVersion = __APP_VERSION__
 
 async function handleLogout() {
   await authStore.logout()
@@ -108,6 +114,14 @@ async function handleLogout() {
 </script>
 
 <style scoped>
+.app-version {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  user-select: all;
+}
+
 .profile-header {
   display: flex;
   flex-direction: column;

@@ -88,7 +88,7 @@ module.exports = [
       parser: tsParser,
       ecmaVersion: 2022,
       sourceType: 'module',
-      globals: { ...globals.browser, ...globals.es2022 },
+      globals: { ...globals.browser, ...globals.es2022, __APP_VERSION__: 'readonly' },
     },
     rules: {
       ...js.configs.recommended.rules,
@@ -109,7 +109,7 @@ module.exports = [
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      globals: { ...globals.browser, ...globals.es2022 },
+      globals: { ...globals.browser, ...globals.es2022, __APP_VERSION__: 'readonly' },
     },
     rules: {
       ...js.configs.recommended.rules,
@@ -132,7 +132,7 @@ module.exports = [
         sourceType: 'module',
         extraFileExtensions: ['.vue'],
       },
-      globals: { ...globals.browser, ...globals.es2022 },
+      globals: { ...globals.browser, ...globals.es2022, __APP_VERSION__: 'readonly' },
     },
     plugins: { vue: pluginVue, '@typescript-eslint': tsPlugin },
     rules: {
