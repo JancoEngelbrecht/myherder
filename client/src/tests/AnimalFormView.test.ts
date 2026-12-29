@@ -5,11 +5,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
-let mockRouteParams = {}
+let mockRouteParams: { id?: string } = {}
 let mockRouteQuery = {}
 let mockRoutePath = '/animals/new'
 // Animals on the phone, for the taken-tag check (db.animals.filter)
 let mockHerd: any[] = []
+// syncMeta 'lastPullTimestamp': the phone finished its first download
+let mockLastPull: string | null = '2026-12-01T00:00:00Z'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -66,6 +68,11 @@ vi.mock('../db/indexedDB', () => ({
   default: {
     animals: {
       filter: vi.fn((fn) => ({ first: () => Promise.resolve(mockHerd.find(fn)) })),
+      where: vi.fn(() => ({
+        equals: (sex) => ({
+          toArray: () => Promise.resolve(mockHerd.filter((a) => a.sex === sex)),
+        }),
+      })),
       toArray: vi.fn().mockResolvedValue([]),
       bulkPut: vi.fn(),
       put: vi.fn(),
@@ -81,6 +88,9 @@ vi.mock('../db/indexedDB', () => ({
     },
     featureFlags: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn(), bulkPut: vi.fn() },
     syncQueue: { toArray: vi.fn().mockResolvedValue([]) },
+    syncMeta: {
+      get: vi.fn(() => Promise.resolve(mockLastPull ? { value: mockLastPull } : undefined)),
+    },
   },
 }))
 
@@ -175,6 +185,8 @@ beforeEach(() => {
   mockRouteQuery = {}
   mockRoutePath = '/animals/new'
   mockHerd = []
+  mockLastPull = '2026-12-01T00:00:00Z'
+  localStorage.clear()
 })
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -185,8 +197,22 @@ describe('AnimalFormView', () => {
     await flushPromises()
 
     expect(wrapper.find('.animal-form').exists()).toBe(true)
-    const tagInput = wrapper.find('input[type="text"]')
+    const tagInput = wrapper.find('#animal-tag')
     expect((tagInput.element as any).value).toBe('')
+  })
+
+  it('asks for sex first: neither button is chosen on a new animal', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    const firstGroup = wrapper.find('.animal-form .form-group')
+    expect(firstGroup.find('.sex-toggle').exists()).toBe(true)
+    expect(wrapper.findAll('.sex-btn.active')).toHaveLength(0)
+    await wrapper.find('#animal-tag').setValue('T-1')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('animalForm.validationSex')
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('renders edit form pre-filled with animal data when route id present', async () => {
@@ -196,7 +222,7 @@ describe('AnimalFormView', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    const tagInput = wrapper.find('input[type="text"]')
+    const tagInput = wrapper.find('#animal-tag')
     expect((tagInput.element as any).value).toBe('TAG-001')
   })
 
@@ -273,6 +299,7 @@ describe('AnimalFormView', () => {
     it('a new female on Auto gets the plain hint', async () => {
       const wrapper = createWrapper()
       await flushPromises()
+      await wrapper.findAll('.sex-btn')[0].trigger('click')
       expect(hint(wrapper).text()).toBe('animalForm.autoPhaseHint')
       expect(hint(wrapper).classes()).not.toContain('warn')
     })
@@ -332,8 +359,8 @@ describe('AnimalFormView', () => {
     await flushPromises()
 
     // Fill required fields
-    const tagInput = wrapper.find('input[type="text"]')
-    await tagInput.setValue('TAG-NEW')
+    await wrapper.findAll('.sex-btn')[0].trigger('click')
+    await wrapper.find('#animal-tag').setValue('TAG-NEW')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
@@ -439,8 +466,8 @@ describe('AnimalFormView — offspring mode', () => {
     const wrapper = createWrapper()
     await flushPromises()
 
-    const tagInput = wrapper.find('input[type="text"]')
-    await tagInput.setValue('LAMB-01')
+    await wrapper.findAll('.sex-btn')[0].trigger('click')
+    await wrapper.find('#animal-tag').setValue('LAMB-01')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
@@ -472,7 +499,8 @@ describe('AnimalFormView — a taken tag is caught before saving', () => {
   async function submitTag(tag: string) {
     const wrapper = createWrapper({ global: { stubs: tagStubs } })
     await flushPromises()
-    await wrapper.find('input[type="text"]').setValue(tag)
+    if (!mockRouteParams.id) await wrapper.findAll('.sex-btn')[0].trigger('click')
+    await wrapper.find('#animal-tag').setValue(tag)
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     return wrapper
@@ -551,5 +579,158 @@ describe('AnimalFormView — a taken tag is caught before saving', () => {
     const wrapper = await submitTag('NEW-1')
     expect(wrapper.find('.tag-owner-link').exists()).toBe(false)
     expect(wrapper.find('.error-box').text()).toBe('Something else')
+  })
+})
+
+// ── Suggested tag and name (Phase 33) ────────────────────────────────────────
+
+describe('AnimalFormView — suggested tag and name', () => {
+  const ANGORA = {
+    tag_pattern_female: '{YY}{SEQ:2}',
+    name_pattern_female: '{YY}{SEQ:3}',
+    tag_pattern_male: 'BUL-{YY}{SEQ:2}',
+    name_pattern_male: 'BUL-{YY}{SEQ:3}',
+  }
+  const HERD = [
+    { id: 'a1', sex: 'female', tag_number: '2601' },
+    { id: 'a2', sex: 'female', tag_number: '2602' },
+    { id: 'a3', sex: 'male', tag_number: 'BUL-2601' },
+  ]
+  const value = (w, sel) => (w.find(sel).element as HTMLInputElement).value
+  const female = (w) => w.findAll('.sex-btn')[0].trigger('click')
+  const male = (w) => w.findAll('.sex-btn')[1].trigger('click')
+
+  beforeEach(() => {
+    localStorage.setItem('farm_id', 'farm-1')
+    localStorage.setItem('farm_settings:farm-1', JSON.stringify(ANGORA))
+    mockHerd = [...HERD]
+  })
+
+  async function newForm(query = {}) {
+    mockRouteQuery = query
+    const wrapper = createWrapper()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('fills the next heifer number, then the bull number on Male (own count)', async () => {
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2603')
+    expect(value(wrapper, '#animal-name')).toBe('26003')
+    expect(wrapper.find('[data-tag-suggested]').exists()).toBe(true)
+
+    await male(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('BUL-2602')
+    expect(value(wrapper, '#animal-name')).toBe('BUL-26002')
+  })
+
+  it('suggests nothing until sex is chosen', async () => {
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('')
+  })
+
+  it('never overwrites what the worker typed', async () => {
+    const wrapper = await newForm()
+    await wrapper.find('#animal-tag').setValue('MY-TAG')
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('MY-TAG')
+    expect(value(wrapper, '#animal-name')).toBe('26003')
+    expect(wrapper.find('[data-tag-suggested]').exists()).toBe(false)
+  })
+
+  it('suggests nothing before the first download is done (offline after it works)', async () => {
+    mockLastPull = null
+    const wrapper = await newForm({ dob: '2026-03-04' })
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('')
+  })
+
+  it('farms without patterns see no change', async () => {
+    localStorage.removeItem('farm_settings:farm-1')
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('')
+  })
+
+  it('twin heifers get numbers in a row', async () => {
+    api.post.mockImplementation((_url, body) => {
+      mockHerd.push({ id: 'new', sex: body.sex, tag_number: body.tag_number })
+      return Promise.resolve({ data: { id: 'new', ...body } })
+    })
+    const wrapper = await newForm({
+      birth_event_id: 'birth-1',
+      offspring_total: '2',
+      offspring_index: '1',
+      dob: '2026-03-04',
+    })
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2603')
+
+    await wrapper.findAll('.btn-primary')[0].trigger('click') // Save & next
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(value(wrapper, '#animal-tag')).toBe('')
+
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2604')
+    expect(value(wrapper, '#animal-name')).toBe('26004')
+  })
+
+  it('keeps a tag that came with the old calving link', async () => {
+    const wrapper = await newForm({
+      from_calving: 'true',
+      tag_number: 'X-9',
+      sex: 'female',
+      dob: '2026-03-04',
+    })
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('X-9')
+  })
+
+  it('never suggests on the edit form', async () => {
+    mockRouteParams = { id: 'animal-1' }
+    mockRoutePath = '/animals/animal-1/edit'
+    const wrapper = createWrapper()
+    await flushPromises()
+    await male(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('TAG-001')
+    expect(value(wrapper, '#animal-name')).toBe('Bessie')
+  })
+
+  it('offers the next number when the server says the suggested one is taken', async () => {
+    api.post.mockRejectedValue({
+      message: 'Tag number already in use',
+      response: {
+        status: 409,
+        data: {
+          code: 'TAG_TAKEN',
+          existing: { id: 'other', tag_number: '2603', status: 'active' },
+        },
+      },
+    })
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.form-error').text()).toBe('animalForm.tagTaken')
+    expect(value(wrapper, '#animal-tag')).toBe('2604')
   })
 })

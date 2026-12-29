@@ -314,6 +314,17 @@ export const useAnimalsStore = defineStore('animals', () => {
     }
   }
 
+  /** Tags of this farm's animals of one sex on the device (dead and sold too), for the number suggestion. */
+  async function tagsForSex(sex: string): Promise<string[]> {
+    try {
+      const rows = await db.animals.where('sex').equals(sex).toArray()
+      return rows.filter((a) => !a.deleted_at && a.tag_number).map((a) => String(a.tag_number))
+    } catch (e) {
+      console.warn('[animals] herd read for number suggestion unavailable', e)
+      return []
+    }
+  }
+
   /**
    * One animal for a screen that is about to edit it: the server's copy when it answers
    * (the clash base of the edit), else the phone's. The phone's copy is never refreshed
@@ -562,6 +573,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     fetchOne,
     fetchForView,
     findTagOwner,
+    tagsForSex,
     create,
     update,
     remove,

@@ -72,8 +72,8 @@ Sync endpoints: `offline-sync.md`. Breeding, alerts, life phase: `breeding.md`. 
 - `POST /api/users` — admin only; create user with `{ username, full_name, role, pin?, password?, permissions[], language }`
 - `PATCH /api/users/:id` — admin only; update user fields. Cannot change own role
 - `DELETE /api/users/:id` — admin only; soft-deactivates (sets `is_active: false`). Cannot deactivate self
-- `GET /api/settings` — **public** (no auth); returns key-value object `{ farm_name, default_language }`
-- `PATCH /api/settings` — admin only; upserts settings `{ farm_name?, default_language? }`
+- `GET /api/settings` — **public** (no auth); returns key-value object `{ farm_name, default_language, milk_price_per_litre }`. Farm from the JWT, else `?farm_code` (login page). With a JWT (any role) it also returns the four animal numbering patterns `tag_pattern_female`, `name_pattern_female`, `tag_pattern_male`, `name_pattern_male` (Phase 33); never on the `farm_code` path
+- `PATCH /api/settings` — admin only; upserts settings `{ farm_name?, default_language?, milk_price_per_litre?, tag_pattern_*?, name_pattern_*? }`. A pattern is `''` (off) or max 50 chars of text plus the blocks `{YY}`, `{YYYY}`, `{SEQ:1}`–`{SEQ:6}`; a tag pattern needs exactly one `{SEQ:n}`, a name pattern at most one. Invalid → 400. Rules in `server/helpers/animalNumbering.ts`, mirrored by `client/src/utils/animalNumbering.ts` (parity test)
 - `GET /api/export` — admin only; JSON dump of all tables (hashes stripped)
 - `GET /api/reports/*` — admin only; all endpoints require `from` (YYYY-MM-DD), `to` (YYYY-MM-DD), optional `format` (pdf|xlsx, default pdf). Returns binary file with Content-Disposition attachment header. A report with no rows shows "No records in this period." instead of its TOTAL row.
   - `GET /api/reports/treatment-history` — all treatments with medications, costs, vet visits, linked health issues

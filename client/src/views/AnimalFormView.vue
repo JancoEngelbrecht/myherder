@@ -27,51 +27,7 @@
       </div>
 
       <form class="animal-form" @submit.prevent="handleSubmit">
-        <!-- Tag Number -->
-        <div class="form-group">
-          <label class="form-label">{{ t('animalForm.tagNumber') }} *</label>
-          <input
-            v-model="form.tag_number"
-            type="text"
-            class="form-input"
-            :class="{ error: errors.tag_number }"
-            :placeholder="t('animalForm.tagPlaceholder')"
-            required
-          />
-          <span v-if="errors.tag_number" class="form-error">{{ errors.tag_number }}</span>
-          <router-link v-if="tagOwner" :to="`/animals/${tagOwner.id}`" class="tag-owner-link">
-            {{ t('animalForm.openTagOwner', { tag: tagOwner.tag_number }) }}
-          </router-link>
-        </div>
-
-        <!-- Name -->
-        <div class="form-group">
-          <label class="form-label">{{ t('animalForm.name') }}</label>
-          <input
-            v-model="form.name"
-            type="text"
-            class="form-input"
-            :placeholder="t('animalForm.namePlaceholder')"
-          />
-        </div>
-
-        <!-- Breed Type — filtered to farm's species -->
-        <div class="form-group">
-          <label class="form-label">{{ t('animalForm.breed') }}</label>
-          <select v-model="form.breed_type_id" class="form-select">
-            <option :value="null">{{ t('animalForm.selectBreed') }}</option>
-            <option v-for="bt in speciesFilteredBreeds" :key="bt.id" :value="bt.id">
-              {{ bt.name }}
-            </option>
-          </select>
-        </div>
-
-        <!-- DOB -->
-        <div class="form-group">
-          <label class="form-label" for="animal-dob">{{ t('animalForm.dob') }}</label>
-          <DateInput id="animal-dob" v-model="form.dob" />
-        </div>
-
+        <!-- Sex first, then date of birth: they pick the suggested tag and name -->
         <!-- Sex toggle -->
         <div class="form-group">
           <label class="form-label">{{ t('animalForm.sex') }} *</label>
@@ -94,6 +50,56 @@
             </button>
           </div>
           <span v-if="errors.sex" class="form-error">{{ errors.sex }}</span>
+        </div>
+
+        <!-- DOB -->
+        <div class="form-group">
+          <label class="form-label" for="animal-dob">{{ t('animalForm.dob') }}</label>
+          <DateInput id="animal-dob" v-model="form.dob" />
+        </div>
+
+        <!-- Tag Number -->
+        <div class="form-group">
+          <label class="form-label" for="animal-tag">{{ t('animalForm.tagNumber') }} *</label>
+          <input
+            id="animal-tag"
+            v-model="form.tag_number"
+            type="text"
+            class="form-input"
+            :class="{ error: errors.tag_number }"
+            :placeholder="t('animalForm.tagPlaceholder')"
+            required
+          />
+          <span v-if="errors.tag_number" class="form-error">{{ errors.tag_number }}</span>
+          <span v-else-if="tagIsSuggested" class="phase-hint" data-tag-suggested>
+            {{ t('animalForm.suggestedHint') }}
+          </span>
+          <router-link v-if="tagOwner" :to="`/animals/${tagOwner.id}`" class="tag-owner-link">
+            {{ t('animalForm.openTagOwner', { tag: tagOwner.tag_number }) }}
+          </router-link>
+        </div>
+
+        <!-- Name -->
+        <div class="form-group">
+          <label class="form-label" for="animal-name">{{ t('animalForm.name') }}</label>
+          <input
+            id="animal-name"
+            v-model="form.name"
+            type="text"
+            class="form-input"
+            :placeholder="t('animalForm.namePlaceholder')"
+          />
+        </div>
+
+        <!-- Breed Type — filtered to farm's species -->
+        <div class="form-group">
+          <label class="form-label">{{ t('animalForm.breed') }}</label>
+          <select v-model="form.breed_type_id" class="form-select">
+            <option :value="null">{{ t('animalForm.selectBreed') }}</option>
+            <option v-for="bt in speciesFilteredBreeds" :key="bt.id" :value="bt.id">
+              {{ bt.name }}
+            </option>
+          </select>
         </div>
 
         <!-- Male-only fields -->
@@ -257,6 +263,7 @@ import AppIcon from '../components/atoms/AppIcon.vue'
 import AnimalSearchDropdown from '../components/molecules/AnimalSearchDropdown.vue'
 import DateInput from '../components/molecules/DateInput.vue'
 import { extractApiError, resolveError } from '../utils/apiError'
+import { useNumberSuggestion } from '../composables/useNumberSuggestion'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -306,7 +313,8 @@ const form = reactive({
   name: '',
   breed_type_id: null,
   dob: '',
-  sex: 'female',
+  // Blank on a new animal: the worker taps Female or Male (the suggested number depends on it)
+  sex: '',
   status: 'active',
   notes: '',
   sire_id: null,
@@ -317,6 +325,10 @@ const form = reactive({
 })
 
 const errors = reactive<Record<string, string>>({})
+
+// Phase 33: next tag and name from the farm's numbering patterns (new animals only)
+const numberSuggestion = useNumberSuggestion(form, () => !isEdit.value)
+const { tagIsSuggested } = numberSuggestion
 
 // Species-filtered breed list
 const speciesFilteredBreeds = computed(() => breedTypesStore.activeTypes)
@@ -459,10 +471,11 @@ async function handleSubmit() {
           const q = { ...route.query, offspring_index: String(offspringIndex.value + 1) }
           form.tag_number = ''
           form.name = ''
-          form.sex = 'female'
+          form.sex = ''
           form.notes = ''
           form.life_phase_override = null
           await router.replace({ path: '/animals/new', query: q })
+          numberSuggestion.refresh()
         } else {
           // Save & Done — navigate to dam detail
           const damId = route.query.dam_id
@@ -475,8 +488,11 @@ async function handleSubmit() {
   } catch (err) {
     // The server knows the tag is taken (this phone's herd didn't have the animal yet)
     const body = (err as any)?.response?.data
-    if (body?.code === 'TAG_TAKEN' && body.existing?.id) showTagTaken(body.existing)
-    else apiError.value = resolveError(extractApiError(err), t)
+    if (body?.code === 'TAG_TAKEN' && body.existing?.id) {
+      showTagTaken(body.existing)
+      // Two devices offered the same number: offer the next one (the error names the taken tag)
+      numberSuggestion.refresh([body.existing.tag_number])
+    } else apiError.value = resolveError(extractApiError(err), t)
   } finally {
     saving.value = false
   }

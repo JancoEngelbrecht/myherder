@@ -49,3 +49,12 @@ CSS custom properties defined in `client/src/style.css`:
 ## Milk History: milk taken out (Phase 32)
 
 Milk History (`views/MilkHistoryView.vue`) shows a collapsed **"Milk taken out: 23 L (4)"** card (`organisms/MilkTakenOutHistory.vue`) above the cows' milkings; opened, each entry newest first with date, session, reason, note, who (`molecules/MilkTakenOutRow.vue`, `show-when`). Delete only (ConfirmDialog, `milkTakenOut.deleteConfirm`), for the entry's recorder or an admin (`canChangeTakenOut` in `utils/milkTakenOut.ts`, also used by the milk screen); edits stay on the milk screen. The card follows the dates (an empty box = no limit: the start of the kept window / today), the session and the recorder (applied on the device: the route has no recorder filter). A cow, a search or Discarded only hide it (milk taken out belongs to no cow and is not discarded milk), and so does a worker without `can_record_milk`. It carries its own total for the whole range; the summary bar stays the milkings' "given" litres. Like the milkings it reads again when a filter or the dates change, not after a sync. Data: store `loadRange` (see offline-sync.md). Never call this milk "withdrawal": that is the medicine word.
+
+## Suggested tag and name for new animals (Phase 33)
+
+- Farm admin sets four patterns in Settings → Animal numbering (`organisms/AnimalNumberingSettings.vue`), with a live example.
+- `stores/farmSettings.ts` reads `/api/settings` for **every** user on login, app start and farm switch (`auth.ts`), and keeps it in `localStorage` under `farm_settings:<farm_id>`, so a worker's device has the patterns offline. `ensureKept()` reads the kept copy without a request.
+- `utils/animalNumbering.ts` (pure): `suggest({ patterns, sex, dob, tags })`. The next number = highest number in the tags matching the tag pattern for that sex and **birth year**, + 1; the name uses the same number. Females and males count separately. Tags of another shape are ignored.
+- `composables/useNumberSuggestion.ts` on the new-animal form (`AnimalFormView`): runs when sex or date of birth changes, after "Save & next calf", and after a `TAG_TAKEN` (skipping the taken tag). Reads tags via `animalsStore.tagsForSex()` (device herd, dead and sold included). Fills a box only if empty or still holding its last suggestion. Nothing before the device's first download (`phoneFinishedPull()`), nothing on edit.
+- Form order on a new animal: Sex (starts blank, required) → Date of birth → Tag → Name.
+- Not used by bulk add in Herd Management.

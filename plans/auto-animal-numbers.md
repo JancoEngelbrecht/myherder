@@ -1,16 +1,16 @@
 # Phase 33: Suggested Tag and Name for New Animals
 
-> Status: AUDITED 2026-12-29 (PASS WITH CHANGES, all changes written in, see Audit outcome). User approved the fixes; build runs in a new session. Branch `phase-33-auto-tags` (worktree `myherder.worktrees/phase-33`, off `origin/main` 77f34388).
+> Status: BUILT 2026-12-29 on branch `phase-33-auto-tags` (not pushed). Gate done; /code-review next, in a separate session. Audited 2026-12-29 (PASS WITH CHANGES, all changes written in). Branch `phase-33-auto-tags` (worktree `myherder.worktrees/phase-33`, off `origin/main` 77f34388).
 > Asked by the user: workers type the tag and name by hand for every calf. Each farm should set its own numbering recipe, and the form should fill in the next number.
 > Renumbering the existing males (BUL-) is **out of scope**. The user wants to discuss it after this phase is built.
 
 ## Progress board
 
-| Slice | What                                                 | Status  | Claimed by | Last update |
-| ----- | ---------------------------------------------------- | ------- | ---------- | ----------- |
-| 1     | Admin sets the numbering recipe, sees a live example | PLANNED |            |             |
-| 2     | Add form fills in tag and name, offline too          | PLANNED |            |             |
-| Close | Docs, gate, then /code-review in a separate session  | PLANNED |            |             |
+| Slice | What                                                 | Status                    | Claimed by   | Last update |
+| ----- | ---------------------------------------------------- | ------------------------- | ------------ | ----------- |
+| 1     | Admin sets the numbering recipe, sees a live example | BUILT                     | main session | 2026-12-29  |
+| 2     | Add form fills in tag and name, offline too          | BUILT                     | main session | 2026-12-29  |
+| Close | Docs, gate, then /code-review in a separate session  | GATE DONE, review pending | main session | 2026-12-29  |
 
 **Claim protocol:** before starting a slice, put your session name and the date in "Claimed by" and commit that line. Edit only the slice's **Owns** files and their tests. Never touch `server/services/writes/**`, `offlineWrite.ts`, `offlineCrud.ts` or the Dexie schema: this phase needs none of them. Log every finished slice at the bottom.
 
@@ -206,3 +206,7 @@ Also added: an out-of-scope list (bulk add), and form tests to update for the ne
 
 - 2026-12-29: plan written after the user answered the 9 questions.
 - 2026-12-29: audited (PASS WITH CHANGES); user chose sex blank and approved all fixes; plan updated.
+- 2026-12-29: user said "implement plan" in the same session; built both slices.
+  - Slice 1 (commit 10aa61ab): server validation is a small server copy (`server/helpers/animalNumbering.ts`) plus a parity block. A route requiring a client file would not be in `dist/` in production. The numbering section is its own organism (`AnimalNumberingSettings.vue`, global `.card`), because SettingsView's styles are scoped. SettingsView now reads `/settings` once, through the store. Literal braces in i18n are escaped as `{'{'}`.
+  - Slice 2: tag and name inputs got ids (`#animal-tag`, `#animal-name`). The composable is tested through `AnimalFormView.test.ts` (9 new tests: ANGORA numbers, own bull count, no sex, typed text kept, first download not done, no patterns, twins, old calving link, edit, TAG_TAKEN → next number). There is no separate composable test file.
+  - Gate: lint (one warning already on main, in sync.ts), typecheck server + client, jest 1427, vitest 2024, `test:mysql` 62/62 files (run with `TZ=UTC`, one run at a time), knip and format (nothing new).
