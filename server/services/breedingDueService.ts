@@ -36,11 +36,30 @@ const DEFAULT_DAYS_AHEAD = {
   dry_off: 14,
   calving: 14,
   overdue: 30,
-  heifer_ready: 30,
+  heifer_ready: 30, // kept for the settings shape; late heifers have no window
 }
 
-const SERVICE_EVENTS = ['ai_insemination', 'bull_service']
-const AVG_MONTH_DAYS = 30.44
+/** Age at which an uncalved heifer that is not confirmed pregnant counts as late. */
+const LATE_HEIFER_MONTHS = 18
+
+/**
+ * When a heifer born on `dob` turns LATE_HEIFER_MONTHS (calendar months, the day
+ * clamped to the month's end) and her age in whole months on `today`.
+ * Mirrored in client/src/utils/breedingUpcoming.ts (clientParity test).
+ */
+function lateHeiferDates(dob, today) {
+  const [y, m, d] = String(dob).slice(0, 10).split('-').map(Number)
+  const [ty, tm, td] = String(today).slice(0, 10).split('-').map(Number)
+  const total = m - 1 + LATE_HEIFER_MONTHS
+  const ly = y + Math.floor(total / 12)
+  const lm = (total % 12) + 1
+  const ld = Math.min(d, new Date(Date.UTC(ly, lm, 0)).getUTCDate())
+  const pad = (n) => String(n).padStart(2, '0')
+  return {
+    late_since: `${ly}-${pad(lm)}-${pad(ld)}`,
+    age_months: (ty - y) * 12 + (tm - m) - (td < d ? 1 : 0),
+  }
+}
 
 function breedingQuery(db, farmId) {
   return db('breeding_events as be')
@@ -109,11 +128,12 @@ function latestPerCow(rows, dateField) {
 }
 
 /**
- * Females (cattle) at or near breeding age that have never been served. Phase
- * `cow` (has calved) never qualifies; a first insemination/service ends it.
- * Needs a date of birth: without one there is no breeding age to reach.
+ * Late heifers (alert type heifer_ready): uncalved female cattle LATE_HEIFER_MONTHS
+ * or older that are not confirmed pregnant (status not pregnant or dry). A recorded
+ * service doesn't count: only a positive check (status pregnant) or a calving (phase
+ * cow) takes her off. Needs a date of birth. No window: everyone that is late is listed.
  */
-async function heifersReadyQuery(db, farmId, today, daysAhead) {
+async function heifersReadyQuery(db, farmId, today) {
   const rows = await db('animals as a')
     .leftJoin('breed_types as bt', 'a.breed_type_id', 'bt.id')
     .leftJoin('species as sp', 'a.species_id', 'sp.id')
@@ -121,16 +141,9 @@ async function heifersReadyQuery(db, farmId, today, daysAhead) {
     .whereNull('a.deleted_at')
     .where('a.sex', 'female')
     .whereNotNull('a.dob')
-    .whereNotIn('a.status', ['sold', 'dead'])
+    .whereNotIn('a.status', ['sold', 'dead', 'pregnant', 'dry'])
     .where((w) => w.whereNull('sp.code').orWhere('sp.code', 'cattle'))
     .where((w) => w.whereNull('a.life_phase_override').orWhere('a.life_phase_override', 'heifer'))
-    .whereNotExists(function () {
-      this.select(db.raw('1'))
-        .from('breeding_events as svc')
-        .whereRaw('svc.animal_id = a.id')
-        .whereRaw('svc.farm_id = a.farm_id')
-        .whereIn('svc.event_type', SERVICE_EVENTS)
-    })
     .select(
       'a.id',
       'a.tag_number',
@@ -143,14 +156,11 @@ async function heifersReadyQuery(db, farmId, today, daysAhead) {
       'bt.calf_max_months'
     )
 
-  const horizon = new Date(`${addDays(today, daysAhead)}T00:00:00Z`).getTime()
   const items = []
   for (const row of rows) {
-    const dob = new Date(`${String(row.dob).slice(0, 10)}T00:00:00Z`).getTime()
-    const breedingAge = row.heifer_min_months ?? 15
-    const readyMs = dob + breedingAge * AVG_MONTH_DAYS * 86400 * 1000
-    if (readyMs > horizon) continue
-    // Same phase rule as the animal screens: only calves and heifers qualify
+    const { late_since, age_months } = lateHeiferDates(row.dob, today)
+    if (late_since > today) continue
+    // Same phase rule as the animal screens: only calves and heifers (never calved)
     const phase = computeLifePhase(row, row)
     if (phase !== 'calf' && phase !== 'heifer') continue
     items.push({
@@ -160,11 +170,13 @@ async function heifersReadyQuery(db, farmId, today, daysAhead) {
       animal_name: row.name,
       animal_status: row.status,
       dob: String(row.dob).slice(0, 10),
-      ready_date: new Date(readyMs).toISOString().slice(0, 10),
+      late_since,
+      age_months,
       alert_type: 'heifer_ready',
     })
   }
-  return items.sort((a, b) => a.ready_date.localeCompare(b.ready_date))
+  // Longest late first
+  return items.sort((a, b) => a.late_since.localeCompare(b.late_since))
 }
 
 /**
@@ -253,9 +265,7 @@ async function getDueByType(db, farmId, { today, daysAhead = {}, types = ALERT_T
     pregChecks: latestPerCow(pregChecks, 'expected_preg_check').map(parseRow),
     dryOffs: latestPerCow(dryOffs, 'expected_dry_off').map(parseRow),
     needsAttention,
-    heifersReady: want.has('heifer_ready')
-      ? await heifersReadyQuery(db, farmId, today, days.heifer_ready)
-      : [],
+    heifersReady: want.has('heifer_ready') ? await heifersReadyQuery(db, farmId, today) : [],
   }
 }
 
@@ -333,4 +343,6 @@ module.exports = {
   ALERT_TYPES,
   RESULT_KEY,
   DEFAULT_DAYS_AHEAD,
+  LATE_HEIFER_MONTHS,
+  lateHeiferDates,
 }

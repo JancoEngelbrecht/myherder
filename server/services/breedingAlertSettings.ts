@@ -10,7 +10,11 @@ function defaultSettings() {
   return {
     enabled: true,
     types: Object.fromEntries(
-      ALERT_TYPES.map((type) => [type, { enabled: true, days_ahead: DEFAULT_DAYS_AHEAD[type] }])
+      // Late heifers are off until an admin switches them on (Phase 34)
+      ALERT_TYPES.map((type) => [
+        type,
+        { enabled: type !== 'heifer_ready', days_ahead: DEFAULT_DAYS_AHEAD[type] },
+      ])
     ),
     send_times: ['06:00'],
     send_days: [...ALL_DAYS],

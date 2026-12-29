@@ -21,7 +21,12 @@
           <div class="settings-info">
             <span class="settings-name">{{ t(`settings.alerts.types.${type}`) }}</span>
             <span class="settings-desc type-desc">{{ t(`settings.alerts.typeDesc.${type}`) }}</span>
-            <label class="settings-desc days-label" :for="`alert-days-${type}`">
+            <!-- Late heifers have no window (days_ahead is still sent: the server needs it) -->
+            <label
+              v-if="type !== 'heifer_ready'"
+              class="settings-desc days-label"
+              :for="`alert-days-${type}`"
+            >
               {{
                 type === 'overdue' ? t('settings.alerts.daysBack') : t('settings.alerts.daysAhead')
               }}

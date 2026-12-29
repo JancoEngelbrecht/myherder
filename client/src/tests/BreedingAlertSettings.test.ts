@@ -51,6 +51,16 @@ describe('BreedingAlertSettings', () => {
     expect(descs).toContain('settings.alerts.typeDesc.heifer_ready')
   })
 
+  it('late heifers have no days field, but saving still sends their days_ahead', async () => {
+    const wrapper = await mountLoaded()
+    expect(wrapper.find('#alert-days-heifer_ready').exists()).toBe(false)
+    expect(wrapper.find('#alert-days-heat').exists()).toBe(true)
+    await wrapper.find('.save-btn').trigger('click')
+    await flushPromises()
+    const body = mockedApi.put.mock.calls[0][1]
+    expect(body.types.heifer_ready).toEqual({ enabled: true, days_ahead: 7 })
+  })
+
   it('offers send times in 15-minute steps only', async () => {
     const wrapper = await mountLoaded()
     const options = wrapper.findAll('.time-input option').map((o) => o.text())

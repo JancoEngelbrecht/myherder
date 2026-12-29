@@ -254,16 +254,21 @@ describe('content', () => {
     expect(sent().map((s) => s.payload.type)).toEqual(['heat'])
   })
 
-  it('lists a heifer ready to breed under its own type', async () => {
-    const dob = new Date(Date.UTC(2025, 8, 1)).toISOString().slice(0, 10) // ~15.5 months old
+  it('late heifers: nothing by default, listed under their own type once switched on', async () => {
     await db('animals').insert({
       id: randomUUID(),
       farm_id: DEFAULT_FARM_ID,
       tag_number: 'HF1',
       sex: 'female',
       status: 'active',
-      dob,
+      dob: '2025-05-01', // 19 months old on 2026-12-16
     })
+    await runBreedingAlerts(db, { now: SIX_AM })
+    expect(sent()).toHaveLength(0)
+
+    const settings = defaultSettings()
+    settings.types.heifer_ready.enabled = true
+    await saveSettings(db, DEFAULT_FARM_ID, settings)
     await runBreedingAlerts(db, { now: SIX_AM })
     expect(sent().map((s) => [s.payload.type, s.payload.body])).toEqual([['heifer_ready', 'HF1']])
   })

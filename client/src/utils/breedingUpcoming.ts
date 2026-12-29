@@ -15,11 +15,30 @@ const DEFAULT_WINDOWS = {
   dry_off: 14,
   calving: 14,
   overdue: 30,
-  heifer_ready: 30,
+  heifer_ready: 30, // kept for the settings shape; late heifers have no window
 }
 export type AlertWindows = Partial<Record<keyof typeof DEFAULT_WINDOWS, number>>
-const BREEDING_AGE_DEFAULT = 15
-const AVG_MONTH_MS = 30.44 * DAY_MS
+/** Age at which an uncalved heifer that is not confirmed pregnant counts as late (server LATE_HEIFER_MONTHS). */
+export const LATE_HEIFER_MONTHS = 18
+
+/**
+ * When a heifer born on `dob` turns LATE_HEIFER_MONTHS (calendar months, the day
+ * clamped to the month's end) and her age in whole months on `today`.
+ * Mirrors the server's lateHeiferDates (breedingDueService.ts, clientParity test).
+ */
+export function lateHeiferDates(dob: string, today: string) {
+  const [y, m, d] = String(dob).slice(0, 10).split('-').map(Number)
+  const [ty, tm, td] = String(today).slice(0, 10).split('-').map(Number)
+  const total = m - 1 + LATE_HEIFER_MONTHS
+  const ly = y + Math.floor(total / 12)
+  const lm = (total % 12) + 1
+  const ld = Math.min(d, new Date(Date.UTC(ly, lm, 0)).getUTCDate())
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return {
+    late_since: `${ly}-${pad(lm)}-${pad(ld)}`,
+    age_months: (ty - y) * 12 + (tm - m) - (td < d ? 1 : 0),
+  }
+}
 /** Whole days from `from` to `to` (both YYYY-MM-DD), as the server's daysBetween. */
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
@@ -42,7 +61,7 @@ function latestPerCow(arr: any[], field: string): any[] {
 }
 
 interface DeriveOptions {
-  /** Cached breed types: the breeding age of each breed (heifers ready to breed) */
+  /** Cached breed types: each breed's ages, for the life phase */
   breedTypes?: any[]
   /** 'cattle' | 'sheep' | … of an animal; animals without species count as cattle */
   speciesCodeFor?: (animal: any) => string | null
@@ -50,6 +69,8 @@ interface DeriveOptions {
   mutes?: any[]
   /** The farm's own alert windows (its alert settings); the server's defaults when not given */
   windows?: AlertWindows
+  /** The farm switched late heifers on (its alert settings); off when not known */
+  heifersOn?: boolean
 }
 
 // Result key of each alert type, as the server's RESULT_KEY
@@ -75,36 +96,28 @@ function flagMuted(result: Record<string, any[]>, mutes: any[]) {
 }
 
 /**
- * Offline mirror of the server's heifersReady: uncalved female cattle that have
- * never been served and reach their breed's breeding age within the window.
+ * Offline mirror of the server's heifersReady (late heifers): uncalved female cattle
+ * LATE_HEIFER_MONTHS or older, not confirmed pregnant (status not pregnant or dry).
+ * A recorded service doesn't count. Empty when the farm has them switched off.
  */
 function deriveHeifersReady(
-  events: any[],
   animals: any[],
   today: string,
-  { breedTypes = [], speciesCodeFor }: DeriveOptions,
-  windowDays: number
+  { breedTypes = [], speciesCodeFor, heifersOn = false }: DeriveOptions
 ) {
-  const served = new Set(
-    events
-      .filter((e) => e.event_type === 'ai_insemination' || e.event_type === 'bull_service')
-      .map((e) => e.animal_id)
-  )
+  if (!heifersOn) return []
   const breedById = new Map(breedTypes.map((b) => [b.id, b]))
-  const horizon = Date.parse(`${addDays(today, windowDays)}T00:00:00Z`)
   const items: any[] = []
   for (const a of animals) {
-    if (a.deleted_at || a.sex !== 'female' || !a.dob || served.has(a.id)) continue
-    if (a.status === 'sold' || a.status === 'dead') continue
+    if (a.deleted_at || a.sex !== 'female' || !a.dob) continue
+    if (['sold', 'dead', 'pregnant', 'dry'].includes(a.status)) continue
     if (a.life_phase_override && a.life_phase_override !== 'heifer') continue
     const code = (a.species_id && speciesCodeFor ? speciesCodeFor(a) : null) ?? 'cattle'
     if (code !== 'cattle') continue
-    const breed = breedById.get(a.breed_type_id)
-    const breedingAge = breed?.heifer_min_months ?? BREEDING_AGE_DEFAULT
-    const readyMs = Date.parse(String(a.dob).slice(0, 10)) + breedingAge * AVG_MONTH_MS
-    if (readyMs > horizon) continue
+    const { late_since, age_months } = lateHeiferDates(a.dob, today)
+    if (late_since > today) continue
     // Same phase rule as the server and the animal screens: only calves and heifers
-    const phase = computeLifePhase(a, breed ?? null)
+    const phase = computeLifePhase(a, breedById.get(a.breed_type_id) ?? null)
     if (phase !== 'calf' && phase !== 'heifer') continue
     items.push({
       id: a.id,
@@ -113,11 +126,13 @@ function deriveHeifersReady(
       animal_name: a.name ?? null,
       animal_status: a.status,
       dob: String(a.dob).slice(0, 10),
-      ready_date: new Date(readyMs).toISOString().slice(0, 10),
+      late_since,
+      age_months,
       alert_type: 'heifer_ready',
     })
   }
-  return items.sort((a, b) => a.ready_date.localeCompare(b.ready_date))
+  // Longest late first, as the server
+  return items.sort((a, b) => a.late_since.localeCompare(b.late_since))
 }
 
 /**
@@ -162,7 +177,7 @@ export function deriveUpcoming(
     pregChecks: [],
     dryOffs: [],
     needsAttention: [],
-    heifersReady: deriveHeifersReady(events, animals, today, options, windows.heifer_ready),
+    heifersReady: deriveHeifersReady(animals, today, options),
   } as {
     heats: any[]
     calvings: any[]

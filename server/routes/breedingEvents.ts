@@ -65,7 +65,11 @@ router.get('/upcoming', authorize('can_log_breeding'), async (req, res, next) =>
     const daysAhead = Object.fromEntries(
       ALERT_TYPES.map((type) => [type, settings.types[type].days_ahead])
     )
-    const due = await getDueByType(db, req.farmId, { today: farmClock().date, daysAhead })
+    // Late heifers are listed only when the farm switched them on
+    const types = ALERT_TYPES.filter(
+      (type) => type !== 'heifer_ready' || settings.types[type].enabled
+    )
+    const due = await getDueByType(db, req.farmId, { today: farmClock().date, daysAhead, types })
     res.json(flagMuted(due, await loadMuted(db, req.farmId)))
   } catch (err) {
     next(err)

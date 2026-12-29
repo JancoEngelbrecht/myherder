@@ -304,7 +304,7 @@ describe('BreedingNotificationsView', () => {
       expect(rows[1].find('.muted-icon').exists()).toBe(false)
     })
 
-    it('lists heifers ready to breed with a filter chip, and ?type=heifer_ready opens it', async () => {
+    it('lists late heifers with a filter chip, and ?type=heifer_ready opens it', async () => {
       mockRoute.query = { type: 'heifer_ready' }
       seedUpcoming(store, {
         heifersReady: [
@@ -312,7 +312,8 @@ describe('BreedingNotificationsView', () => {
             id: 'f1',
             animal_id: 'f1',
             tag_number: 'F001',
-            ready_date: '2026-01-01',
+            late_since: '2026-01-01',
+            age_months: 19,
             alert_type: 'heifer_ready',
           },
         ],
@@ -322,7 +323,7 @@ describe('BreedingNotificationsView', () => {
       expect(wrapper.findAll('.chip')[5].classes()).toContain('active')
       expect(wrapper.findAll('.chip')[5].text()).toContain('1')
       expect(wrapper.text()).toContain('F001')
-      expect(wrapper.text()).toContain('breeding.alert.heiferReady')
+      expect(wrapper.text()).toContain('breeding.alert.heiferLate')
     })
   })
 
