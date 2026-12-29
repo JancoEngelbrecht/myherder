@@ -1,6 +1,6 @@
 # Phase 33: Suggested Tag and Name for New Animals
 
-> Status: BUILT 2026-12-29 on branch `phase-33-auto-tags` (not pushed). Gate done; /code-review next, in a separate session. Audited 2026-12-29 (PASS WITH CHANGES, all changes written in). Branch `phase-33-auto-tags` (worktree `myherder.worktrees/phase-33`, off `origin/main` 77f34388).
+> Status: DEPLOYED 2026-12-29 (main 608ec16d). Reviewed, 4 fixes; update e2e 40/40. Audited 2026-12-29 (PASS WITH CHANGES, all changes written in). Branch `phase-33-auto-tags` (worktree `myherder.worktrees/phase-33`, off `origin/main` 77f34388).
 > Asked by the user: workers type the tag and name by hand for every calf. Each farm should set its own numbering recipe, and the form should fill in the next number.
 > Renumbering the existing males (BUL-) is **out of scope**. The user wants to discuss it after this phase is built.
 
@@ -216,3 +216,4 @@ Also added: an out-of-scope list (bulk add), and form tests to update for the ne
   3. An answer without pattern keys (login not accepted) keeps the device's saved patterns.
   4. Taken tags are remembered for the life of the form, and the device's own taken check also offers the next number.
   - (The first `/code-review` ran in the main folder on another session's changes: DateInput, the dismiss button, AnimalReproView. Not Phase 33, left alone.)
+- 2026-12-29: merged with main c41dd87a (Phase 34; clientParity conflict, both blocks kept), dist rebuilt, update e2e (`--update-from origin/main`) 40/40. Pushed 608ec16d. First deploy run failed at the upload (SSH timeout GitHub→host, nothing changed on the server), re-run succeeded. Live index hash matches the build.
