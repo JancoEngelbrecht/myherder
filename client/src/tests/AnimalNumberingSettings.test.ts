@@ -76,4 +76,26 @@ describe('AnimalNumberingSettings', () => {
     await flushPromises()
     expect(mockPatch).not.toHaveBeenCalled()
   })
+
+  it('a settings reload coming back does not wipe a box the admin is typing in', async () => {
+    const wrapper = await mountWith({ tag_pattern_female: '{YY}{SEQ:2}' })
+    const male = wrapper.find('[data-pattern="tag_pattern_male"]')
+    await male.setValue('BUL-{YY}{SEQ:2}')
+
+    // A slow read (e.g. after saving another box) lands now
+    mockGet.mockResolvedValue({ data: { tag_pattern_female: '{YYYY}{SEQ:3}' } })
+    await useFarmSettingsStore().load()
+    await flushPromises()
+
+    expect((male.element as HTMLInputElement).value).toBe('BUL-{YY}{SEQ:2}')
+    const female = wrapper.find('[data-pattern="tag_pattern_female"]').element as HTMLInputElement
+    expect(female.value).toBe('{YYYY}{SEQ:3}')
+
+    await male.trigger('blur')
+    await flushPromises()
+    expect(mockPatch).toHaveBeenCalledWith(
+      '/settings',
+      expect.objectContaining({ tag_pattern_male: 'BUL-{YY}{SEQ:2}' })
+    )
+  })
 })

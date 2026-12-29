@@ -35,7 +35,13 @@ export const useFarmSettingsStore = defineStore('farmSettings', () => {
       const { data } = await api.get('/settings')
       // Farm switched while the request was out: drop the stale answer
       if (farmId !== localStorage.getItem('farm_id')) return
-      settings.value = data && typeof data === 'object' ? data : {}
+      const next: Record<string, string> = data && typeof data === 'object' ? { ...data } : {}
+      // An answer without the patterns (server didn't accept the login): keep the device's copy
+      if (!PATTERN_KEYS.some((k) => k in next)) {
+        for (const k of PATTERN_KEYS)
+          if (settings.value[k] !== undefined) next[k] = settings.value[k]
+      }
+      settings.value = next
       if (farmId) localStorage.setItem(keyFor(farmId), JSON.stringify(settings.value))
     } catch {
       // Offline or weak signal: the kept copy stays

@@ -63,4 +63,29 @@ describe('farmSettings store', () => {
     expect(store.patterns.tag_pattern_female).toBe('A{SEQ:1}')
     expect(mockGet).not.toHaveBeenCalled()
   })
+
+  it('keeps the device patterns when the answer has none (login not accepted)', async () => {
+    localStorage.setItem(
+      'farm_settings:farm-1',
+      JSON.stringify({ tag_pattern_female: '{YY}{SEQ:2}', farm_name: 'Old' })
+    )
+    mockGet.mockResolvedValue({ data: { farm_name: 'Angora' } })
+    const store = useFarmSettingsStore()
+    await store.load()
+    expect(store.patterns.tag_pattern_female).toBe('{YY}{SEQ:2}')
+    expect(store.settings.farm_name).toBe('Angora')
+    const kept = JSON.parse(localStorage.getItem('farm_settings:farm-1')!)
+    expect(kept.tag_pattern_female).toBe('{YY}{SEQ:2}')
+  })
+
+  it('a pattern cleared on the server is cleared on the device', async () => {
+    localStorage.setItem(
+      'farm_settings:farm-1',
+      JSON.stringify({ tag_pattern_female: '{YY}{SEQ:2}' })
+    )
+    mockGet.mockResolvedValue({ data: { tag_pattern_female: '' } })
+    const store = useFarmSettingsStore()
+    await store.load()
+    expect(store.patterns.tag_pattern_female).toBe('')
+  })
 })

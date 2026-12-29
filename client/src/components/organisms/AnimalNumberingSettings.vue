@@ -77,12 +77,18 @@ const saved = ref(false)
 let savedTimer: ReturnType<typeof setTimeout> | undefined
 let lastSaved = ''
 
-// Fill the boxes from the farm's settings (the store is loaded by the parent view)
+// Fill the boxes from the farm's settings (the store is loaded by the parent view).
+// A box the admin changed since it was filled is left alone: a slow save or read
+// coming back must not wipe what is being typed.
+const filled: Record<string, string> = {}
 watch(
   () => farmSettings.patterns,
   (p) => {
-    for (const k of PATTERN_KEYS) form[k] = p[k] ?? ''
-    lastSaved = JSON.stringify(form)
+    for (const k of PATTERN_KEYS) {
+      if (filled[k] === undefined || form[k] === filled[k]) form[k] = p[k] ?? ''
+      filled[k] = p[k] ?? ''
+    }
+    lastSaved = JSON.stringify(Object.fromEntries(PATTERN_KEYS.map((k) => [k, filled[k]])))
   },
   { immediate: true }
 )

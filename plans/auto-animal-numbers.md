@@ -209,4 +209,10 @@ Also added: an out-of-scope list (bulk add), and form tests to update for the ne
 - 2026-12-29: user said "implement plan" in the same session; built both slices.
   - Slice 1 (commit 10aa61ab): server validation is a small server copy (`server/helpers/animalNumbering.ts`) plus a parity block. A route requiring a client file would not be in `dist/` in production. The numbering section is its own organism (`AnimalNumberingSettings.vue`, global `.card`), because SettingsView's styles are scoped. SettingsView now reads `/settings` once, through the store. Literal braces in i18n are escaped as `{'{'}`.
   - Slice 2: tag and name inputs got ids (`#animal-tag`, `#animal-name`). The composable is tested through `AnimalFormView.test.ts` (9 new tests: ANGORA numbers, own bull count, no sex, typed text kept, first download not done, no patterns, twins, old calving link, edit, TAG_TAKEN → next number). There is no separate composable test file.
-  - Gate: lint (one warning already on main, in sync.ts), typecheck server + client, jest 1427, vitest 2024, `test:mysql` 62/62 files (run with `TZ=UTC`, one run at a time), knip and format (nothing new).
+  - Gate: lint (one warning already on main, in sync.ts), typecheck server + client, jest 1427, vitest 2030 (after review fixes), `test:mysql` 62/62 files (run with `TZ=UTC`, one run at a time), knip and format (nothing new).
+- 2026-12-29: `/code-review` on the branch found 4 problems, all fixed with tests:
+  1. Next number from **all** tags (both sexes), so a shared pattern never offers a cow's tag to a bull. Different patterns still count separately. `tagsForSex` replaced by `allTags`.
+  2. The settings section refills only boxes the admin hasn't changed, so a slow save or read can't wipe typing.
+  3. An answer without pattern keys (login not accepted) keeps the device's saved patterns.
+  4. Taken tags are remembered for the life of the form, and the device's own taken check also offers the next number.
+  - (The first `/code-review` ran in the main folder on another session's changes: DateInput, the dismiss button, AnimalReproView. Not Phase 33, left alone.)

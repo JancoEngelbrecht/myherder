@@ -68,12 +68,7 @@ vi.mock('../db/indexedDB', () => ({
   default: {
     animals: {
       filter: vi.fn((fn) => ({ first: () => Promise.resolve(mockHerd.find(fn)) })),
-      where: vi.fn(() => ({
-        equals: (sex) => ({
-          toArray: () => Promise.resolve(mockHerd.filter((a) => a.sex === sex)),
-        }),
-      })),
-      toArray: vi.fn().mockResolvedValue([]),
+      toArray: vi.fn(() => Promise.resolve(mockHerd)),
       bulkPut: vi.fn(),
       put: vi.fn(),
       get: vi.fn(),
@@ -731,6 +726,55 @@ describe('AnimalFormView — suggested tag and name', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('.form-error').text()).toBe('animalForm.tagTaken')
+    expect(value(wrapper, '#animal-tag')).toBe('2604')
+  })
+
+  it("a male never gets a cow's tag when both sexes share one pattern", async () => {
+    localStorage.setItem(
+      'farm_settings:farm-1',
+      JSON.stringify({ tag_pattern_female: '{YY}{SEQ:2}', tag_pattern_male: '{YY}{SEQ:2}' })
+    )
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await male(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2603')
+  })
+
+  it('the device check finding the suggested tag taken offers the next one', async () => {
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2603')
+
+    // A sync brought in another device's 2603 meanwhile
+    mockHerd.push({ id: 'other', sex: 'female', tag_number: '2603', status: 'active' })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.find('.form-error').text()).toBe('animalForm.tagTaken')
+    expect(value(wrapper, '#animal-tag')).toBe('2604')
+  })
+
+  it('a tag the server called taken is not offered again after a date change', async () => {
+    api.post.mockRejectedValue({
+      message: 'taken',
+      response: {
+        status: 409,
+        data: { code: 'TAG_TAKEN', existing: { id: 'o', tag_number: '2603', status: 'active' } },
+      },
+    })
+    const wrapper = await newForm()
+    await wrapper.find('#animal-dob').setValue('04/03/2026')
+    await female(wrapper)
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(value(wrapper, '#animal-tag')).toBe('2604')
+
+    await wrapper.find('#animal-dob').setValue('05/03/2026')
+    await flushPromises()
     expect(value(wrapper, '#animal-tag')).toBe('2604')
   })
 })

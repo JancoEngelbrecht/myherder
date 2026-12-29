@@ -314,10 +314,13 @@ export const useAnimalsStore = defineStore('animals', () => {
     }
   }
 
-  /** Tags of this farm's animals of one sex on the device (dead and sold too), for the number suggestion. */
-  async function tagsForSex(sex: string): Promise<string[]> {
+  /**
+   * Every tag of this farm's animals on the device (both sexes, dead and sold too), for the
+   * number suggestion: tags are unique across the farm, whatever the sex.
+   */
+  async function allTags(): Promise<string[]> {
     try {
-      const rows = await db.animals.where('sex').equals(sex).toArray()
+      const rows = await db.animals.toArray()
       return rows.filter((a) => !a.deleted_at && a.tag_number).map((a) => String(a.tag_number))
     } catch (e) {
       console.warn('[animals] herd read for number suggestion unavailable', e)
@@ -573,7 +576,7 @@ export const useAnimalsStore = defineStore('animals', () => {
     fetchOne,
     fetchForView,
     findTagOwner,
-    tagsForSex,
+    allTags,
     create,
     update,
     remove,

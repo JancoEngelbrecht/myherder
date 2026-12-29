@@ -432,7 +432,11 @@ async function tagIsTaken(): Promise<boolean> {
     tag,
     isEdit.value ? (route.params.id as string) : undefined
   )
-  if (owner) showTagTaken(owner)
+  if (owner) {
+    showTagTaken(owner)
+    // The suggested number was taken meanwhile (e.g. a sync brought it in): offer the next one
+    numberSuggestion.refresh([owner.tag_number])
+  }
   return !!owner
 }
 

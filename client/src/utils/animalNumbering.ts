@@ -88,7 +88,7 @@ export interface SuggestInput {
   patterns: NumberPatterns
   sex: string
   dob: string
-  /** Tags of the farm's animals of this sex (not soft-deleted). */
+  /** Tags of all the farm's animals, both sexes (not soft-deleted): a tag is unique farm-wide. */
   tags: string[]
 }
 

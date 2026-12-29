@@ -23,19 +23,24 @@ export function useNumberSuggestion(form: NumberedForm, enabled: () => boolean) 
   // What this composable last put in each box ('' = nothing)
   const lastTag = ref('')
   const lastName = ref('')
+  // Tags found taken while this form is open that the device's herd may not have yet
+  const taken = new Set<string>()
   let run = 0
 
   const tagIsSuggested = computed(() => !!lastTag.value && form.tag_number === lastTag.value)
 
-  /** `alsoTaken`: tags known to be taken that the device's herd may not have yet. */
+  /** `alsoTaken`: tags found taken (kept for the life of the form). */
   async function refresh(alsoTaken: string[] = []) {
     if (!enabled()) return
+    for (const tag of alsoTaken) if (tag) taken.add(tag)
     const mine = ++run
     const { sex, dob } = form
     farmSettings.ensureKept()
     let next: { tag: string | null; name: string | null } = { tag: null, name: null }
     if ((sex === 'female' || sex === 'male') && dob && (await phoneFinishedPull())) {
-      const tags = [...(await animalsStore.tagsForSex(sex)), ...alsoTaken]
+      // All tags, both sexes: a tag is unique across the farm. Each pattern only
+      // matches its own shape, so females and males still count separately.
+      const tags = [...(await animalsStore.allTags()), ...taken]
       next = suggest({ patterns: farmSettings.patterns, sex, dob, tags })
     }
     // A newer change (sex, date) started another run meanwhile
