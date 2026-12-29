@@ -322,6 +322,16 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
 
   // syncMeta: the farm's alert windows (days ahead per alert type), kept for the phone's own list
   const WINDOWS_KEY = 'breedingAlertWindows'
+  // syncMeta: whether the farm has late heifers switched on (Phase 34); not known = off
+  const HEIFERS_ON_KEY = 'breedingHeifersOn'
+
+  async function readHeifersOn(): Promise<boolean> {
+    try {
+      return (await db.syncMeta.get(HEIFERS_ON_KEY))?.value === true
+    } catch {
+      return false
+    }
+  }
 
   async function readWindows(): Promise<AlertWindows> {
     try {
@@ -342,6 +352,10 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
         if (Number.isInteger(rule?.days_ahead)) windows[type] = rule.days_ahead
       }
       await db.syncMeta.put({ key: WINDOWS_KEY, value: windows })
+      await db.syncMeta.put({
+        key: HEIFERS_ON_KEY,
+        value: data?.types?.heifer_ready?.enabled === true,
+      })
     } catch (e) {
       console.warn('[breedingEvents] alert windows not refreshed', e)
     }
@@ -358,17 +372,19 @@ export const useBreedingEventsStore = defineStore('breedingEvents', () => {
 
   /** The same rules as the server over the phone's events and animals, with the farm's windows. */
   async function deriveFromPhone() {
-    const [events, animals, breedTypes, mutes, windows] = await Promise.all([
+    const [events, animals, breedTypes, mutes, windows, heifersOn] = await Promise.all([
       db.breedingEvents.toArray(),
       db.animals.toArray(),
       db.breedTypes.toArray(),
       db.breedingAlertMutes.toArray(),
       readWindows(),
+      readHeifersOn(),
     ])
     return deriveUpcoming(events, animals, Date.now(), {
       breedTypes,
       mutes,
       windows,
+      heifersOn,
       speciesCodeFor: (a) => useSpeciesStore().speciesCodeFor(a),
     })
   }

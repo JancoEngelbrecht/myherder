@@ -113,6 +113,10 @@ const stubs = {
     props: ['event', 'showCow', 'showDelete'],
   },
   ConfirmDialog: true,
+  AlertMuteToggles: {
+    template: '<div class="mute-types">{{ types.join(",") }}</div>',
+    props: ['animalId', 'types'],
+  },
 }
 
 describe('AnimalReproView', () => {
@@ -405,6 +409,35 @@ describe('AnimalReproView', () => {
     it('no days-to-calving once the cow is no longer pregnant', async () => {
       const wrapper = await mountWith(MOCK_EVENTS, { ...MOCK_ANIMAL, status: 'active' })
       expect(wrapper.find('.banner-sub').exists()).toBe(false)
+    })
+  })
+
+  describe('Phase 34: late heifer mute switch', () => {
+    async function muteTypesFor(events: any[], status: string) {
+      const breedingStore = useBreedingEventsStore()
+      vi.spyOn(breedingStore, 'fetchForCow').mockResolvedValue(events)
+      const animalsStore = useAnimalsStore()
+      vi.spyOn(animalsStore, 'fetchForView').mockResolvedValue({
+        animal: { ...MOCK_ANIMAL, status },
+        state: 'found',
+      })
+      vi.spyOn(useBreedTypesStore(), 'fetchActive').mockResolvedValue()
+      const wrapper = mount(AnimalReproView, { global: { stubs } })
+      await flushPromises()
+      return wrapper.find('.mute-types').text().split(',')
+    }
+    const ev = (event_type: string) => ({
+      id: event_type,
+      animal_id: 'animal-1',
+      event_type,
+      event_date: '2026-10-01T08:00:00.000Z',
+    })
+
+    it('stays after a service; goes once she is pregnant, dry or has calved', async () => {
+      expect(await muteTypesFor([ev('bull_service')], 'active')).toContain('heifer_ready')
+      expect(await muteTypesFor([ev('bull_service')], 'pregnant')).not.toContain('heifer_ready')
+      expect(await muteTypesFor([ev('bull_service')], 'dry')).not.toContain('heifer_ready')
+      expect(await muteTypesFor([ev('calving')], 'active')).not.toContain('heifer_ready')
     })
   })
 })

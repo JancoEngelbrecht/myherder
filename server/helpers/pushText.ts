@@ -20,7 +20,7 @@ const ALERT_TITLES = {
     dry_off: ['{n} dry-off due', '{n} dry-offs due'],
     calving: ['{n} calving due', '{n} calvings due'],
     overdue: ['{n} overdue breeding item', '{n} overdue breeding items'],
-    heifer_ready: ['{n} heifer ready to breed', '{n} heifers ready to breed'],
+    heifer_ready: ['{n} late heifer, not pregnant', '{n} late heifers, not pregnant'],
   },
   af: {
     heat: ['{n} op hitte', '{n} op hitte'],
@@ -28,7 +28,7 @@ const ALERT_TITLES = {
     dry_off: ['{n} moet drooggemaak word', '{n} moet drooggemaak word'],
     calving: ['{n} gaan kalf', '{n} gaan kalf'],
     overdue: ['{n} teeltaak te laat', '{n} teeltake te laat'],
-    heifer_ready: ['{n} vers reg om te dek', '{n} verse reg om te dek'],
+    heifer_ready: ['{n} vers laat, nie dragtig nie', '{n} verse laat, nie dragtig nie'],
   },
 }
 

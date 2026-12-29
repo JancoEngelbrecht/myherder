@@ -197,7 +197,7 @@
           </div>
         </section>
 
-        <!-- Heifers ready to breed (no event behind them: no Dismiss) -->
+        <!-- Late heifers (no event behind them: no Dismiss) -->
         <section v-if="timeFilteredHeifers.length" class="section">
           <div class="alert-group">
             <h3 class="group-label">
@@ -209,7 +209,7 @@
               :tag="ev.tag_number"
               :name="ev.animal_name"
               :muted="ev.muted"
-              :label="heiferLabel(ev.ready_date)"
+              :label="heiferLabel(ev)"
               badge-class="heifer"
               @open="goToRepro(ev.animal_id)"
             />
@@ -411,7 +411,7 @@ const timeFilteredDryOffs = computed(() =>
   breedingStore.upcoming.dryOffs.filter((i) => isInTimeRange(i.expected_dry_off))
 )
 const timeFilteredHeifers = computed(() =>
-  breedingStore.upcoming.heifersReady.filter((i) => isInTimeRange(i.ready_date))
+  breedingStore.upcoming.heifersReady.filter((i) => isInTimeRange(i.late_since))
 )
 
 // ── Counts (reflect active time filter) ─────────────────────────────────────
@@ -459,7 +459,7 @@ function countForTimeRange(range) {
   const c = u.calvings.filter((i) => matchesTimeRange(i.expected_calving, range)).length
   const p = u.pregChecks.filter((i) => matchesTimeRange(i.expected_preg_check, range)).length
   const d = u.dryOffs.filter((i) => matchesTimeRange(i.expected_dry_off, range)).length
-  const f = u.heifersReady.filter((i) => matchesTimeRange(i.ready_date, range)).length
+  const f = u.heifersReady.filter((i) => matchesTimeRange(i.late_since, range)).length
   return att + h + c + p + d + f
 }
 
@@ -519,7 +519,8 @@ const categoryConfig = {
     isDryOff: true,
   },
   heifersReady: {
-    dateField: 'ready_date',
+    // Late since this date: shows under Anytime and Today, as overdue items do
+    dateField: 'late_since',
     alertType: 'heifer_ready',
     badgeClass: 'heifer',
     isDryOff: false,
@@ -552,7 +553,7 @@ const filteredItems = computed(() => {
       _badgeClass: cfg.badgeClass,
       _label:
         cfg.alertType === 'heifer_ready'
-          ? heiferLabel(i.ready_date)
+          ? heiferLabel(i)
           : cfg.alertType === 'heat'
             ? heatLabel(i)
             : alertLabel(i[cfg.dateField]),
@@ -598,16 +599,9 @@ function alertLabel(dateStr) {
   return `${diff}d`
 }
 
-// Past or today: she is old enough now; ahead: days until breeding age
-function heiferLabel(dateStr) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const d = new Date(dateStr)
-  d.setHours(0, 0, 0, 0)
-  const diff = Math.round((d.getTime() - today.getTime()) / 86400000)
-  return diff <= 0
-    ? t('breeding.alert.heiferReady')
-    : t('breeding.alert.heiferReadyIn', { days: diff })
+// Late heifer: her age, and that she is not confirmed pregnant
+function heiferLabel(item) {
+  return t('breeding.alert.heiferLate', { months: item.age_months })
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────

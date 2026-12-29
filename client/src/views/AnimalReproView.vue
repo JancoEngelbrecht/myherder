@@ -253,14 +253,13 @@ const hasKeyDates = computed(() => {
 
 const isPregnant = computed(() => animal.value?.status === 'pregnant')
 
-// "Ready to breed" only matters until her first service
+// "Late heifer" only matters until she is confirmed pregnant (or dry) or has calved
 const muteTypes = computed(() =>
   ALERT_TYPES.filter(
     (type) =>
       type !== 'heifer_ready' ||
-      !animalEvents.value.some((e) =>
-        ['ai_insemination', 'bull_service', 'calving'].includes(e.event_type)
-      )
+      (!['pregnant', 'dry'].includes(animal.value?.status) &&
+        !animalEvents.value.some((e) => e.event_type === 'calving'))
   )
 )
 

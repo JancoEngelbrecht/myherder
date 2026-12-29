@@ -412,6 +412,29 @@ describe('alerts, phone first', () => {
     expect(store.upcoming.heats).toEqual([])
   })
 
+  it('late heifers (phase 34): off until the farm settings say on, then listed from the phone', async () => {
+    await markPulled()
+    const late = animal('h1', { dob: addDays(today(), -600) }) // ~19.7 months
+    await phoneHas([], [late])
+
+    // Settings never fetched: off
+    await store.fetchUpcoming()
+    expect(store.upcoming.heifersReady).toEqual([])
+
+    // The farm has them on: the phone remembers it and lists her
+    api.get.mockImplementation((url: string) =>
+      url === '/breeding-alerts/settings'
+        ? Promise.resolve({ data: { types: { heifer_ready: { enabled: true, days_ahead: 30 } } } })
+        : new Promise(() => {})
+    )
+    await store.fetchUpcoming()
+    await vi.waitFor(async () =>
+      expect((await db.syncMeta.get('breedingHeifersOn'))?.value).toBe(true)
+    )
+    await store.fetchUpcoming()
+    expect(store.upcoming.heifersReady.map((h: any) => h.animal_id)).toEqual(['h1'])
+  })
+
   it('a dismiss queued while weak leaves the list at once', async () => {
     await markPulled()
     await phoneHas([withHeat('h1', 'a1', 2)])

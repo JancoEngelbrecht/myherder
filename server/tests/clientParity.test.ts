@@ -330,3 +330,22 @@ describe('animal numbering patterns: client copy matches server', () => {
     }
   })
 })
+
+describe('late heifers: client copy matches server (phase 34)', () => {
+  const server = require('../services/breedingDueService')
+  const client = require('../../client/src/utils/breedingUpcoming')
+
+  it('same age', () => {
+    expect(client.LATE_HEIFER_MONTHS).toBe(server.LATE_HEIFER_MONTHS)
+  })
+
+  it.each([
+    ['2025-01-15', '2026-07-15'],
+    ['2025-01-15', '2026-07-14'],
+    ['2024-08-31', '2026-02-27'],
+    ['2024-06-30', '2026-12-29'],
+    ['2023-02-28', '2026-12-29'],
+  ])('dob %s on %s', (dob, today) => {
+    expect(client.lateHeiferDates(dob, today)).toEqual(server.lateHeiferDates(dob, today))
+  })
+})

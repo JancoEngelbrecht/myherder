@@ -43,6 +43,14 @@ describe('GET /api/breeding-alerts/settings', () => {
     ])
   })
 
+  it('late heifers are off by default, every other type on', async () => {
+    const { types } = (await get()).body
+    expect(types.heifer_ready.enabled).toBe(false)
+    for (const type of ['heat', 'preg_check', 'dry_off', 'calving', 'overdue']) {
+      expect(types[type].enabled).toBe(true)
+    }
+  })
+
   it('a worker with can_log_breeding can read, one without cannot', async () => {
     expect((await get(workerToken())).status).toBe(200)
     expect((await get(await workerTokenWith(['can_record_milk']))).status).toBe(403)
@@ -119,5 +127,22 @@ describe('tenant isolation', () => {
     const res = await get(tokenForFarm(farmB, adminB))
     expect(res.body).toEqual(defaultSettings())
     expect(res.body.enabled).toBe(true)
+  })
+})
+
+describe('migration 053: late heifers switched off', () => {
+  const migration = require('../migrations/053_late_heifers_off')
+
+  it('switches heifer_ready off on a farm that saved it on, leaves the rest', async () => {
+    const saved = defaultSettings()
+    saved.types.heifer_ready.enabled = true
+    saved.types.heat = { enabled: false, days_ahead: 3 }
+    await put(saved)
+    await migration.up(db)
+    await migration.up(db) // safe to run twice
+    const { types } = (await get()).body
+    expect(types.heifer_ready.enabled).toBe(false)
+    expect(types.heat).toEqual({ enabled: false, days_ahead: 3 })
+    expect(types.calving.enabled).toBe(true)
   })
 })

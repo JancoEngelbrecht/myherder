@@ -906,7 +906,7 @@
       "calvings": "Binnekort Kalf",
       "pregChecks": "Dragtigheidstoetse",
       "dryOffs": "Droogmaak Nodig",
-      "heifersReady": "Verse Gereed vir Teling",
+      "heifersReady": "Laat Verse",
       "none": "Geen aankomende waarskuwings nie"
     },
     "alert": {
@@ -919,8 +919,7 @@
       "overduePregCheck": "Agterstallige Dragtigheidstoets",
       "overdueCalving": "Agterstallige Kalf",
       "overdueDryOff": "Agterstallige Droogmaak",
-      "heiferReady": "Gereed vir teling",
-      "heiferReadyIn": "Teelouderdom oor {days}d",
+      "heiferLate": "{months} maande, nie dragtig bevestig nie",
       "heatToday": "Hits vandag",
       "heatDay2": "Hits: dag 2",
       "calvingDaysLate": "Kalf {days} dae laat"
@@ -1002,7 +1001,7 @@
     "filterCalvings": "Kalwings",
     "filterPregChecks": "Drag. Toetse",
     "filterDryOffs": "Droogmaak",
-    "filterHeifers": "Verse",
+    "filterHeifers": "Laat verse",
     "muted": "Waarskuwings is af vir hierdie dier",
     "alertMutes": {
       "title": "Waarskuwings vir hierdie dier",
@@ -1012,7 +1011,7 @@
       "dry_off": "Droogmaak",
       "calving": "Kalwing",
       "overdue": "Agterstallige items",
-      "heifer_ready": "Gereed vir teling"
+      "heifer_ready": "Laat vers"
     },
     "filterAnytime": "Enige Tyd",
     "filterToday": "Vandag",
@@ -1056,7 +1055,7 @@
         "dry_off": "Droogmaak",
         "calving": "Gaan kalf",
         "overdue": "Te laat",
-        "heifer_ready": "Verse reg om te dek"
+        "heifer_ready": "Laat verse"
       },
       "typeDesc": {
         "heat": "Koeie wat binnekort op hitte kom.",
@@ -1064,7 +1063,7 @@
         "dry_off": "Koeie wat binnekort drooggemaak moet word.",
         "calving": "Koeie wat binnekort gaan kalf.",
         "overdue": "Werk wat al moes gebeur het, maar nog nie aangeteken is nie.",
-        "heifer_ready": "Verse wat oud genoeg is om te dek of te insemineer."
+        "heifer_ready": "Verse van 18 maande of ouer wat nie dragtig bevestig is nie. Laat die veearts hulle skandeer."
       },
       "daysAhead": "Dae vooraf",
       "daysBack": "Dae terug",

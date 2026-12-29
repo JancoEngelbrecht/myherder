@@ -1,12 +1,13 @@
-// Phase 20D Foundation: the shared "what is due" query — heifers ready to breed
+// Phase 20D Foundation: the shared "what is due" query; Phase 34: late heifers
 const { randomUUID } = require('crypto')
 const request = require('supertest')
 const app = require('../app')
 const db = require('../config/database')
 const { seedUsers, ADMIN_ID, DEFAULT_FARM_ID } = require('./helpers/setup')
 const { adminToken } = require('./helpers/tokens')
-const { getDueByType } = require('../services/breedingDueService')
-const { farmClock, addDays } = require('../helpers/farmTime')
+const { getDueByType, lateHeiferDates } = require('../services/breedingDueService')
+const { saveSettings, defaultSettings } = require('../services/breedingAlertSettings')
+const { farmClock } = require('../helpers/farmTime')
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -16,9 +17,19 @@ beforeAll(async () => {
 afterAll(() => db.destroy())
 
 const today = () => farmClock().date
-/** dob that puts the 15-month breeding age `daysFromNow` days away */
-const dobWithBreedingAgeIn = (months: number, daysFromNow: number) =>
-  addDays(today(), daysFromNow - Math.round(months * 30.44))
+/** dob of a heifer `months` old today (calendar months) */
+const dobMonthsAgo = (months: number) => {
+  const [y, m, d] = today().split('-').map(Number)
+  const total = y * 12 + (m - 1) - months
+  const day = Math.min(d, 28)
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+async function setHeifersOn(on: boolean) {
+  const settings = defaultSettings()
+  settings.types.heifer_ready.enabled = on
+  await saveSettings(db, DEFAULT_FARM_ID, settings)
+}
 
 async function createAnimal(overrides = {}) {
   const id = randomUUID()
@@ -55,37 +66,49 @@ async function heifersReady() {
   return res.body.heifersReady.map((h) => h.animal_id)
 }
 
-describe('heifersReady', () => {
-  it('lists a heifer at breeding age that has not been served', async () => {
-    const id = await createAnimal({ dob: dobWithBreedingAgeIn(15, -10) })
-    expect(await heifersReady()).toContain(id)
+describe('late heifers (heifersReady)', () => {
+  beforeAll(() => setHeifersOn(true))
+
+  it('lists an unserved heifer of 18 months, not one of 17', async () => {
+    const late = await createAnimal({ dob: dobMonthsAgo(18) })
+    const young = await createAnimal({ dob: dobMonthsAgo(17) })
+    const list = await heifersReady()
+    expect(list).toContain(late)
+    expect(list).not.toContain(young)
   })
 
-  it('lists a calf that reaches breeding age within the look-ahead window', async () => {
-    const soon = await createAnimal({ dob: dobWithBreedingAgeIn(15, 20) })
-    const later = await createAnimal({ dob: dobWithBreedingAgeIn(15, 90) })
-    const ready = await heifersReady()
-    expect(ready).toContain(soon)
-    expect(ready).not.toContain(later)
+  it('carries her age and the day she became late', async () => {
+    const dob = dobMonthsAgo(20)
+    const id = await createAnimal({ dob })
+    const res = await request(app)
+      .get('/api/breeding-events/upcoming')
+      .set('Authorization', adminToken())
+    const item = res.body.heifersReady.find((h) => h.animal_id === id)
+    expect(item).toMatchObject({ alert_type: 'heifer_ready', age_months: 20 })
+    expect(item.late_since).toBe(lateHeiferDates(dob, today()).late_since)
+    expect(item.ready_date).toBeUndefined()
   })
 
-  it('drops off once a first insemination is logged', async () => {
-    const id = await createAnimal({ dob: dobWithBreedingAgeIn(15, -30) })
-    expect(await heifersReady()).toContain(id)
-    await addEvent(id, 'ai_insemination')
-    expect(await heifersReady()).not.toContain(id)
+  it('a recorded service does not take her off; pregnant, dry or calved does', async () => {
+    const served = await createAnimal({ dob: dobMonthsAgo(19) })
+    await addEvent(served, 'bull_service')
+    const pregnant = await createAnimal({ dob: dobMonthsAgo(19), status: 'pregnant' })
+    const dry = await createAnimal({ dob: dobMonthsAgo(19), status: 'dry' })
+    const calved = await createAnimal({ dob: dobMonthsAgo(30), life_phase_override: 'cow' })
+    const list = await heifersReady()
+    expect(list).toContain(served)
+    for (const id of [pregnant, dry, calved]) expect(list).not.toContain(id)
   })
 
-  it('never lists a cow, a male, or a sold animal', async () => {
-    const dob = dobWithBreedingAgeIn(15, -200)
-    const cow = await createAnimal({ dob, life_phase_override: 'cow' })
+  it('never lists a male or a sold animal', async () => {
+    const dob = dobMonthsAgo(24)
     const bull = await createAnimal({ dob, sex: 'male' })
     const sold = await createAnimal({ dob, status: 'sold' })
-    const ready = await heifersReady()
-    for (const id of [cow, bull, sold]) expect(ready).not.toContain(id)
+    const list = await heifersReady()
+    for (const id of [bull, sold]) expect(list).not.toContain(id)
   })
 
-  it("respects the breed's own breeding age", async () => {
+  it('the breed age does not matter: 18 months for every breed', async () => {
     const breedId = randomUUID()
     await db('breed_types').insert({
       id: breedId,
@@ -94,23 +117,36 @@ describe('heifersReady', () => {
       name: 'Early maturing',
       heifer_min_months: 13,
     })
-    // 14 months old: past a 13-month breed's age, a calf for the 15-month default
-    const dob = addDays(today(), -Math.round(14 * 30.44))
-    const early = await createAnimal({ dob, breed_type_id: breedId })
-    const standard = await createAnimal({ dob })
-    const ready = await heifersReady()
-    expect(ready).toContain(early)
-    expect(ready).not.toContain(standard)
+    const early = await createAnimal({ dob: dobMonthsAgo(14), breed_type_id: breedId })
+    expect(await heifersReady()).not.toContain(early)
   })
 
-  it('getDueByType honours a per-type window and a type filter', async () => {
-    const id = await createAnimal({ dob: dobWithBreedingAgeIn(15, 20) })
-    const narrow = await getDueByType(db, DEFAULT_FARM_ID, {
-      today: today(),
-      daysAhead: { heifer_ready: 5 },
-      types: ['heifer_ready'],
+  it('switched off: /upcoming lists none', async () => {
+    const id = await createAnimal({ dob: dobMonthsAgo(22) })
+    await setHeifersOn(false)
+    expect(await heifersReady()).toEqual([])
+    await setHeifersOn(true)
+    expect(await heifersReady()).toContain(id)
+  })
+
+  it('getDueByType honours a type filter', async () => {
+    const id = await createAnimal({ dob: dobMonthsAgo(19) })
+    const due = await getDueByType(db, DEFAULT_FARM_ID, { today: today(), types: ['heifer_ready'] })
+    expect(due.heifersReady.map((h) => h.animal_id)).toContain(id)
+    expect(due.heats).toEqual([])
+  })
+})
+
+describe('lateHeiferDates', () => {
+  it('adds 18 calendar months, clamping the day to the month end', () => {
+    expect(lateHeiferDates('2025-01-15', '2026-07-15')).toEqual({
+      late_since: '2026-07-15',
+      age_months: 18,
     })
-    expect(narrow.heifersReady.map((h) => h.animal_id)).not.toContain(id)
-    expect(narrow.heats).toEqual([])
+    expect(lateHeiferDates('2024-08-31', '2026-02-27')).toEqual({
+      late_since: '2026-02-28',
+      age_months: 17,
+    })
+    expect(lateHeiferDates('2025-01-15', '2026-07-14').age_months).toBe(17)
   })
 })

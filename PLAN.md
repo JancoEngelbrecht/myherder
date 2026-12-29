@@ -1190,6 +1190,12 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 **Deliverable:** On the harness's slow profile (20 kbit/s), a fresh device downloads a farm the size of ANGORA in one attempt and becomes ready to work offline; a milking saved meanwhile arrives exactly once.
 
+### Phase 34: Late Heifers (replaces "Ready to breed") — BUILT 2026-12-29 (review and deploy pending)
+
+The "heifers ready to breed" alert becomes "late heifers": 18+ months old and not confirmed pregnant. It is off by default.
+
+> Sub-plan: [plans/late-heifers.md](plans/late-heifers.md)
+
 ---
 
 ## Key Library Choices

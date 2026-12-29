@@ -220,19 +220,19 @@ describe('useBreedingEventsStore', () => {
       expect(result.needsAttention).toEqual([])
     })
 
-    it('heifers ready: the window starts from the farm date', () => {
-      // breeding age 15 months from dob 2025-09-16 = ~2026-12-16: ready within 30 days
+    it('late heifers: 18 months counted from the farm date', () => {
+      // NIGHT is 2026-12-16 in South Africa, still 2026-12-15 in UTC
       const heifer = {
         id: 'f',
         tag_number: 'F',
         status: 'active',
         sex: 'female',
-        dob: '2025-09-17',
+        dob: '2025-06-16',
       }
-      const result = deriveUpcoming([], [heifer], NIGHT)
+      const result = deriveUpcoming([], [heifer], NIGHT, { heifersOn: true })
       expect(result.heifersReady.map((h) => h.animal_id)).toEqual(['f'])
       const overrideCow = { ...heifer, id: 'g', life_phase_override: 'cow' }
-      expect(deriveUpcoming([], [overrideCow], NIGHT).heifersReady).toEqual([])
+      expect(deriveUpcoming([], [overrideCow], NIGHT, { heifersOn: true }).heifersReady).toEqual([])
     })
   })
 
@@ -273,9 +273,8 @@ describe('useBreedingEventsStore', () => {
     })
   })
 
-  describe('offline heifers ready to breed', () => {
-    const dobMonthsAgo = (months: number) =>
-      new Date(Date.now() - months * 30.44 * 86400000).toISOString().slice(0, 10)
+  describe('offline late heifers', () => {
+    const NOW = Date.parse('2026-12-29T08:00:00.000Z')
     const heifer = (id: string, dob: string, extra = {}) => ({
       id,
       tag_number: id,
@@ -284,35 +283,52 @@ describe('useBreedingEventsStore', () => {
       dob,
       ...extra,
     })
+    const ids = (r: any) => r.heifersReady.map((h: any) => h.animal_id).sort()
 
-    it('lists an unserved heifer at breeding age, not one served, a cow or a young calf', () => {
+    it('18 months and not confirmed pregnant: a service does not count, pregnant/dry/calved does', () => {
       const animals = [
-        heifer('ready', dobMonthsAgo(16)),
-        heifer('served', dobMonthsAgo(16)),
-        heifer('cow', dobMonthsAgo(40), { life_phase_override: 'cow' }),
-        heifer('calf', dobMonthsAgo(6)),
-        heifer('soon', dobMonthsAgo(14.5)),
+        heifer('late', '2025-06-01'),
+        heifer('served', '2025-06-01'),
+        heifer('young', '2025-07-01'), // 17 months
+        heifer('pregnant', '2025-06-01', { status: 'pregnant' }),
+        heifer('dry', '2025-06-01', { status: 'dry' }),
+        heifer('cow', '2023-01-01', { life_phase_override: 'cow' }),
+        heifer('sold', '2025-06-01', { status: 'sold' }),
       ]
       const events = [
         {
           id: 's',
           animal_id: 'served',
-          event_type: 'ai_insemination',
-          event_date: new Date().toISOString(),
+          event_type: 'bull_service',
+          event_date: '2026-12-01T08:00:00Z',
         },
       ]
-      const ids = deriveUpcoming(events, animals).heifersReady.map((h: any) => h.animal_id)
-      expect(ids.sort()).toEqual(['ready', 'soon'])
+      expect(ids(deriveUpcoming(events, animals, NOW, { heifersOn: true }))).toEqual([
+        'late',
+        'served',
+      ])
     })
 
-    it("uses the breed's own breeding age", () => {
-      const animals = [heifer('early', dobMonthsAgo(14), { breed_type_id: 'b13' })]
-      const withBreed = deriveUpcoming([], animals, Date.now(), {
+    it('carries her age and the day she became late', () => {
+      const [item] = deriveUpcoming([], [heifer('a', '2025-04-10')], NOW, {
+        heifersOn: true,
+      }).heifersReady
+      expect(item).toMatchObject({ late_since: '2026-10-10', age_months: 20 })
+    })
+
+    it('the breed age does not matter', () => {
+      const animals = [heifer('early', '2025-10-01', { breed_type_id: 'b13' })]
+      const r = deriveUpcoming([], animals, NOW, {
+        heifersOn: true,
         breedTypes: [{ id: 'b13', heifer_min_months: 13 }],
       })
-      expect(withBreed.heifersReady).toHaveLength(1)
-      const without = deriveUpcoming([], [heifer('early', dobMonthsAgo(10))])
-      expect(without.heifersReady).toHaveLength(0)
+      expect(r.heifersReady).toEqual([])
+    })
+
+    it('switched off or not known: none', () => {
+      const animals = [heifer('late', '2025-01-01')]
+      expect(deriveUpcoming([], animals, NOW, { heifersOn: false }).heifersReady).toEqual([])
+      expect(deriveUpcoming([], animals, NOW).heifersReady).toEqual([])
     })
   })
 
