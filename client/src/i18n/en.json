@@ -685,7 +685,10 @@
     "waitingFor": "Sent when {name} logs in",
     "updateAvailable": "New version available",
     "updateBtn": "Update",
-    "updateAfterForm": "New version ready — it installs when you leave this screen"
+    "updateAfterForm": "New version ready — it installs when you leave this screen",
+    "updateRequired": "This version of the app is too old to sync. Your recordings are safe on this device. Update to send them.",
+    "updateDownloading": "Downloading the update…",
+    "updateRequiredForm": "This version of the app is too old to sync. Your recordings are safe. Finish and leave this screen to update."
   },
   "treatmentDetail": {
     "batchInfo": "Part of a batch of {n} animals",

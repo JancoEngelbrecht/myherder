@@ -217,3 +217,39 @@ describe('service worker push: same rules as the app (26.2b)', () => {
     expect((await db.milkRecords.get('theirs')).litres).toBe(8)
   })
 })
+
+describe('service worker push: minimum app version (Phase 35 slice 4)', () => {
+  const refused = {
+    ok: false,
+    status: 429,
+    json: async () => ({ code: 'APP_UPDATE_REQUIRED', min_version: '2026-12-29.1442' }),
+    text: async () => '{"code":"APP_UPDATE_REQUIRED"}',
+  }
+
+  it("sends the app's build stamp from syncMeta as X-App-Version", async () => {
+    await db.syncMeta.put({ key: 'appVersion', value: '2026-12-29.1442-abc1234' })
+    await db.syncQueue.add(queued(1, 'create', { id: 'm-1', litres: 10 }))
+    const fetch = await backgroundPush([
+      { id: 'm-1', entityType: 'milkRecords', status: 'applied', serverData: serverRow },
+    ])
+    expect(fetch.mock.calls[0][1].headers['X-App-Version']).toBe('2026-12-29.1442-abc1234')
+  })
+
+  it('sends no version header when none is stored', async () => {
+    await db.syncQueue.add(queued(1, 'create', { id: 'm-1', litres: 10 }))
+    const fetch = await backgroundPush([
+      { id: 'm-1', entityType: 'milkRecords', status: 'applied', serverData: serverRow },
+    ])
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('X-App-Version')
+  })
+
+  it('a refused push (429 APP_UPDATE_REQUIRED) leaves every entry exactly as it was', async () => {
+    await db.syncQueue.bulkAdd([
+      queued(1, 'create', { id: 'm-1', litres: 10 }),
+      queued(2, 'create', { id: 'm-2', litres: 11 }, { id: 'm-2' }),
+    ])
+    const before = await db.syncQueue.toArray()
+    await backgroundPush([], refused)
+    expect(await db.syncQueue.toArray()).toEqual(before)
+  })
+})

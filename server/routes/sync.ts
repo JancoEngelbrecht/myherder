@@ -7,6 +7,7 @@ const db = require('../config/database')
 const { processChange, pullData, logSync } = require('../services/syncService')
 const { recordDevice, headerDeviceId } = require('../services/appDevices')
 const { PUSH_ENTITIES } = require('../services/writes')
+const { minAppVersion, isTooOld } = require('../helpers/appVersion')
 const { joiMsg, validateBody, validateQuery } = require('../helpers/constants')
 
 const router = express.Router()
@@ -53,6 +54,32 @@ const pullQuerySchema = Joi.object({
   deviceId: Joi.string().uuid().optional(),
 })
 
+// ── Minimum app version (Phase 35 slice 4) ──────────────────────
+// A build older than MIN_APP_VERSION may not sync. Answered with 429 on purpose: every
+// built app (and its service worker) treats other 4xx as "this data is bad" and counts
+// it against the queued entries; 429 leaves them queued untouched, to send after the
+// update. The rate limiter's own 429 carries no `code`.
+const UPDATE_REQUIRED = 'APP_UPDATE_REQUIRED'
+
+/** Refuses a too-old build: logs it, records the device, answers 429. true = refused. */
+async function refuseOldApp(req, res, action: 'push' | 'pull', ownDeviceId) {
+  const min = minAppVersion()
+  if (!min || !isTooOld(req.get('x-app-version'), min)) return false
+  try {
+    const deviceId = ownDeviceId || headerDeviceId(req) || 'unknown'
+    await logSync(req.user.id, deviceId, action, 0, 'failed', UPDATE_REQUIRED, req.farmId)
+    await recordDevice(req, ownDeviceId)
+  } catch (e) {
+    console.error('[sync] logSync failed:', e.message)
+  }
+  res.status(429).json({
+    error: 'This app version is too old to sync. Update the app.',
+    code: UPDATE_REQUIRED,
+    min_version: min,
+  })
+  return true
+}
+
 // ── Routes ──────────────────────────────────────────────────────
 
 // GET /api/sync/health — lightweight connectivity check (no auth)
@@ -67,6 +94,7 @@ router.post('/push', syncPushLimiter, authenticate, tenantScope, async (req, res
     if (error) return res.status(400).json({ error: joiMsg(error) })
 
     const { deviceId, changes } = value
+    if (await refuseOldApp(req, res, 'push', deviceId)) return
 
     // Changes apply in queue order. Each runs in its own savepoint inside this
     // transaction: a failed item rolls back only itself (partial success is by design).
@@ -116,6 +144,7 @@ router.get('/pull', authenticate, tenantScope, async (req, res, next) => {
   try {
     const { error, value } = validateQuery(pullQuerySchema, req.query)
     if (error) return res.status(400).json({ error: joiMsg(error) })
+    if (await refuseOldApp(req, res, 'pull', value.deviceId)) return
 
     const data = await pullData(value.since, value.full === '1', req.farmId, req.user, {
       windowed: value.windowed === '1',

@@ -37,4 +37,58 @@ function versionStatus(version: string | null | undefined, current: string | nul
   return version === current ? 'current' : 'behind'
 }
 
-module.exports = { currentAppVersion, versionStatus, VERSION_FILE }
+// ── Minimum version (Phase 35 slice 4) ───────────────────────────
+// MIN_APP_VERSION (env, e.g. 2026-12-29.1442): sync refuses builds older than it.
+// Unset = off. Builds are stamped YYYY-MM-DD.HHmm-<sha>; only the time part compares.
+
+/** A build stamp: 2026-12-29.1442, then the end or -<sha> (the minimum may leave it out). */
+const STAMP_RE = /^\d{4}-\d{2}-\d{2}\.\d{4}$/
+const STAMP_LENGTH = 15
+
+function stampOf(version: string | null | undefined): string | null {
+  if (typeof version !== 'string' || version.length > 40) return null
+  const stamp = version.slice(0, STAMP_LENGTH)
+  const rest = version.slice(STAMP_LENGTH)
+  if (!STAMP_RE.test(stamp) || (rest !== '' && !rest.startsWith('-'))) return null
+  return stamp
+}
+
+let warned: string | null = null
+function warnOnce(min: string, reason: string) {
+  const key = `${min}|${reason}`
+  if (warned === key) return
+  warned = key
+  console.warn(`[app-version] MIN_APP_VERSION=${min} ignored: ${reason}`)
+}
+
+/**
+ * The minimum build sync accepts, or null when the check is off. Never higher than the
+ * live build: a typo, or a rollback after setting it, must not refuse every device.
+ */
+function minAppVersion(): string | null {
+  const raw = (process.env.MIN_APP_VERSION || '').trim()
+  if (!raw) return null
+  const min = stampOf(raw)
+  if (!min) {
+    warnOnce(raw, 'not a build stamp like 2026-12-29.1442')
+    return null
+  }
+  const live = stampOf(currentAppVersion())
+  if (!live) {
+    warnOnce(raw, 'the live build version is unknown')
+    return null
+  }
+  if (min > live) {
+    warnOnce(raw, `higher than the live build ${live}`)
+    return null
+  }
+  return min
+}
+
+/** A missing or malformed version counts as too old. */
+function isTooOld(version: string | null | undefined, min: string): boolean {
+  const stamp = stampOf(version)
+  return !stamp || stamp < min.slice(0, STAMP_LENGTH)
+}
+
+module.exports = { currentAppVersion, versionStatus, minAppVersion, isTooOld, VERSION_FILE }

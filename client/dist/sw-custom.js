@@ -71,6 +71,9 @@ async function pushPendingChanges() {
 async function pushWith(db) {
   const readTx = db.transaction(['syncMeta', 'auth'], 'readonly')
   const deviceId = (await idbGet(readTx.objectStore('syncMeta'), 'deviceId'))?.value
+  // The app's build stamp, saved by the app on every DB open (X-App-Version: a server
+  // with MIN_APP_VERSION set refuses pushes without it, with a 429 that keeps them queued)
+  const appVersion = (await idbGet(readTx.objectStore('syncMeta'), 'appVersion'))?.value
   const session = await idbGet(readTx.objectStore('auth'), 'session')
   if (!deviceId || !session?.token) return
 
@@ -99,6 +102,7 @@ async function pushWith(db) {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${session.token}`,
+        ...(typeof appVersion === 'string' && appVersion ? { 'X-App-Version': appVersion } : {}),
       },
       body: JSON.stringify({
         deviceId,

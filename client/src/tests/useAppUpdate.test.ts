@@ -23,6 +23,7 @@ import {
   APPLY_RETRY_MS,
 } from '../composables/useAppUpdate'
 import UpdateBanner from '../components/molecules/UpdateBanner.vue'
+import { updateRequired } from '../services/syncManager'
 import appRouter from '../router/index'
 
 const Blank = defineComponent({ render: () => h('div') })
@@ -62,6 +63,7 @@ function setHidden(hidden: boolean) {
 
 beforeEach(() => {
   needRefresh.value = false
+  updateRequired.value = false
   updateServiceWorker.mockClear()
   registerOptions = undefined
   setHidden(false)
@@ -160,6 +162,46 @@ describe('UpdateBanner', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('sync.updateAfterForm')
     expect(wrapper.find('.update-btn').exists()).toBe(false)
+  })
+})
+
+describe('UpdateBanner — too old to sync (Phase 35 slice 4)', () => {
+  function fakeRegistration() {
+    return { update: vi.fn(() => Promise.resolve()) } as unknown as ServiceWorkerRegistration & {
+      update: ReturnType<typeof vi.fn>
+    }
+  }
+
+  it('while the update downloads: explains, no button, and asks for the update once', async () => {
+    const { wrapper } = await mountWith(UpdateBanner, '/')
+    const reg = fakeRegistration()
+    registerOptions?.onRegisteredSW?.('/sw.js', reg)
+    updateRequired.value = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('sync.updateRequired')
+    expect(wrapper.text()).toContain('sync.updateDownloading')
+    expect(wrapper.find('.update-btn').exists()).toBe(false)
+    expect(reg.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('downloaded, on a form screen: says to finish and leave the screen, no button', async () => {
+    const { wrapper } = await mountWith(UpdateBanner, '/milk')
+    updateRequired.value = true
+    needRefresh.value = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('sync.updateRequiredForm')
+    expect(wrapper.find('.update-btn').exists()).toBe(false)
+  })
+
+  it('downloaded, other screen: explains and the Update button applies it', async () => {
+    const { wrapper } = await mountWith(UpdateBanner, '/')
+    updateRequired.value = true
+    needRefresh.value = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('sync.updateRequired')
+    expect(wrapper.text()).not.toContain('sync.updateAvailable')
+    await wrapper.find('.update-btn').trigger('click')
+    expect(updateServiceWorker).toHaveBeenCalledTimes(1)
   })
 })
 

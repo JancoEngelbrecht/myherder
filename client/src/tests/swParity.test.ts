@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
-import { MAX_ATTEMPTS, IN_FLIGHT_STALE_MS } from '../services/syncManager'
+import { MAX_ATTEMPTS, IN_FLIGHT_STALE_MS, isBatchFault } from '../services/syncManager'
 
 const sw = readFileSync(resolve(__dirname, '../../public/sw-custom.js'), 'utf8')
 
@@ -69,5 +69,29 @@ describe('service worker push order matches syncManager', () => {
 
   it('marks entries sent when its push gets no answer', () => {
     expect(sw).toMatch(/noAnswer \? \{ \.\.\.base, sent: true \}/)
+  })
+})
+
+// Phase 35 slice 4: a too-old build is refused with 429 because every built app treats
+// it as "not about the data". If either copy ever counts 429 against the entries,
+// builds in the field would move unsent work to the failed list: this must fail then.
+describe('a 429 never counts against queued entries', () => {
+  const swIsBatchFault = (status: number) => {
+    const match = sw.match(/function isBatchFault\([\s\S]*?\n}\n/)
+    if (!match) throw new Error('isBatchFault not found in sw-custom.js')
+    return Function(`${match[0]}\nreturn isBatchFault`)()(status)
+  }
+
+  it('service worker: 429 and 401 are not a batch fault, 400 is', () => {
+    expect(swIsBatchFault(429)).toBe(false)
+    expect(swIsBatchFault(401)).toBe(false)
+    expect(swIsBatchFault(400)).toBe(true)
+  })
+
+  it('app: 429 and 401 are not a batch fault, 400 is', () => {
+    const fault = (status: number) => isBatchFault({ response: { status } })
+    expect(fault(429)).toBe(false)
+    expect(fault(401)).toBe(false)
+    expect(fault(400)).toBe(true)
   })
 })

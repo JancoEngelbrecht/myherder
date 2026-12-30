@@ -55,11 +55,14 @@ export function useAppUpdate() {
   const route = useRoute()
   const router = useRouter()
   let stopPolling: (() => void) | null = null
+  let registration: ServiceWorkerRegistration | null = null
   let disposed = false
 
   const { needRefresh, updateServiceWorker } = useRegisterSW({
-    onRegisteredSW(_swUrl, registration) {
-      if (registration && !disposed) stopPolling = pollForUpdates(registration)
+    onRegisteredSW(_swUrl, reg) {
+      if (!reg || disposed) return
+      registration = reg
+      stopPolling = pollForUpdates(reg)
     },
   })
 
@@ -92,5 +95,10 @@ export function useAppUpdate() {
     stopPolling?.()
   })
 
-  return { needRefresh, onFormScreen, applyUpdate }
+  /** Ask for a new version now (the server refused this one as too old). */
+  function checkNow() {
+    registration?.update().catch(() => {})
+  }
+
+  return { needRefresh, onFormScreen, applyUpdate, checkNow }
 }

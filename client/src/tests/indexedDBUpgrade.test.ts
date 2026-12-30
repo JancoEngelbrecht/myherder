@@ -5,7 +5,7 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect } from 'vitest'
 import Dexie from 'dexie'
-import db, { initDb } from '../db/indexedDB'
+import db, { initDb, APP_VERSION_KEY } from '../db/indexedDB'
 
 describe('IndexedDB v13 → v14 upgrade', () => {
   it('adds the batch_id index to an existing treatments table and keeps its rows', async () => {
@@ -92,5 +92,20 @@ describe('IndexedDB v15 → v16 upgrade', () => {
     expect(queue[0]).toMatchObject({ id: 'm1', entityType: 'milkRecords', action: 'create' })
     await db.milkTakenOut.put({ id: 't1', recording_date: '2026-12-23', session: 'morning' })
     expect(await db.milkTakenOut.where('recording_date').equals('2026-12-23').count()).toBe(1)
+  })
+})
+
+// Phase 35 slice 4: the service worker sends this as X-App-Version
+describe('app version for the service worker', () => {
+  it('is saved in syncMeta whenever a farm database opens, also after a farm switch', async () => {
+    await initDb('version-farm-a')
+    // The write runs right after open: wait for it
+    await new Promise((r) => setTimeout(r, 0))
+    expect((await db.syncMeta.get(APP_VERSION_KEY))?.value).toBe(__APP_VERSION__)
+
+    await initDb('version-farm-b')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(db.name).toBe('myherder_db_version-farm-b')
+    expect((await db.syncMeta.get(APP_VERSION_KEY))?.value).toBe(__APP_VERSION__)
   })
 })

@@ -2,6 +2,9 @@ import Dexie, { type Table } from 'dexie'
 import { ref } from 'vue'
 import { farmDbName } from './dbName'
 
+/** syncMeta key holding this build's version, for the service worker (sw-custom.js). */
+const APP_VERSION_KEY = 'appVersion'
+
 // ── Schema (single source of truth) ────────────────────────────
 const CURRENT_SCHEMA = {
   animals: 'id, tag_number, name, status, sex, updated_at',
@@ -94,6 +97,15 @@ function createDb(dbName: string): AppDb {
     .version(16)
     .stores(CURRENT_SCHEMA)
     .upgrade((tx) => tx.table('syncMeta').put({ key: 'freshTables', value: ['milkTakenOut'] }))
+  // The service worker's background push sends this as X-App-Version (it can't see the
+  // build stamp itself). Written on every open: first open, farm switch, recovery.
+  // Best-effort: never blocks or fails the open.
+  instance.on('ready', () => {
+    instance
+      .table('syncMeta')
+      .put({ key: APP_VERSION_KEY, value: __APP_VERSION__ })
+      .catch(() => {})
+  })
   return instance
 }
 
@@ -246,4 +258,5 @@ export {
   dbRecovered,
   clearRecoveredFlag,
   currentDbGeneration,
+  APP_VERSION_KEY,
 }

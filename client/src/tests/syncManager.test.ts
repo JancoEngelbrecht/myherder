@@ -57,6 +57,7 @@ import {
   milkVersion,
   requestFullPull,
   rowAfterPush,
+  updateRequired,
 } from '../services/syncManager'
 
 const api = _api as unknown as MockedApi
@@ -78,6 +79,7 @@ function resetState() {
   failedItems.value = []
   conflicts.value = []
   initialSyncProgress.value = null
+  updateRequired.value = false
   _onLine = true
 }
 
@@ -2193,5 +2195,77 @@ describe('syncManager — fresh tables after an app update', () => {
     api.get.mockResolvedValueOnce({ data: { syncedAt: '2026-01-03T00:00:00Z' } })
     await pullChanges()
     expect(api.get.mock.calls.at(-1)[1].params.fresh).toBeUndefined()
+  })
+})
+
+describe('syncManager — too old to sync (Phase 35 slice 4)', () => {
+  const tooOld = () =>
+    Object.assign(new Error('Request failed with status code 429'), {
+      response: {
+        status: 429,
+        data: { code: 'APP_UPDATE_REQUIRED', min_version: '2026-12-29.1442' },
+      },
+    })
+  const emptyPull = {
+    data: { animals: [], milkRecords: [], syncedAt: '2026-01-01T00:00:00Z' },
+  }
+
+  it('a refused push leaves every entry exactly as it was and sets the flag', async () => {
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+    await enqueue('animals', 'create', 'cow-2', { id: 'cow-2' })
+    const before = await db.syncQueue.toArray()
+    api.post.mockRejectedValue(tooOld())
+
+    await pushChanges()
+
+    expect(await db.syncQueue.toArray()).toEqual(before)
+    expect(updateRequired.value).toBe(true)
+  })
+
+  it('a refused pull keeps local data, sets the flag and counts as online', async () => {
+    await db.animals.put({ id: 'cow-1', tag_number: '1' })
+    connection.value = 'weak'
+    api.get.mockRejectedValue(tooOld())
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await sync()
+
+    expect(await db.animals.get('cow-1')).toBeDefined()
+    expect(updateRequired.value).toBe(true)
+    expect(connection.value).toBe('online')
+    // Not an unexpected failure
+    expect(error).not.toHaveBeenCalledWith('[sync] unexpected failure:', expect.anything())
+  })
+
+  it('the flag clears after a sync that gets through', async () => {
+    updateRequired.value = true
+    api.get.mockResolvedValue(emptyPull)
+
+    await sync()
+
+    expect(updateRequired.value).toBe(false)
+  })
+
+  it("the rate limiter's plain 429 does not set the flag", async () => {
+    await enqueue('animals', 'create', 'cow-1', { id: 'cow-1' })
+    api.post.mockRejectedValue(
+      Object.assign(new Error('429'), { response: { status: 429, data: { error: 'Too many' } } })
+    )
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    await pushChanges()
+
+    expect(updateRequired.value).toBe(false)
+    expect((await db.syncQueue.toArray())[0].attempts).toBe(0)
+  })
+
+  it('initialSync refused: flag set, no crash, the app carries on', async () => {
+    api.get.mockRejectedValue(tooOld())
+
+    await initialSync()
+
+    expect(updateRequired.value).toBe(true)
+    expect(initialSyncProgress.value).toBeNull()
+    expect(isSyncing.value).toBe(false)
   })
 })

@@ -74,6 +74,12 @@ const failedItems = ref([])
 const conflicts = ref([])
 /** Unsent changes made by another worker on this phone — only their login sends them. */
 const waitingItems = ref([])
+/**
+ * The server refused this build as too old to sync (MIN_APP_VERSION, Phase 35 slice 4).
+ * Unsent changes stay queued untouched; UpdateBanner starts the update. Cleared by the
+ * next sync that gets through.
+ */
+const updateRequired = ref(false)
 
 /** Queue entries at or above this many attempts are "failed" and wait for the user. */
 const MAX_ATTEMPTS = 5
@@ -522,6 +528,20 @@ function isBatchFault(err) {
   return status === undefined || (status >= 400 && status < 500 && status !== 401 && status !== 429)
 }
 
+/**
+ * The server refused this build as too old (429, code APP_UPDATE_REQUIRED): it answered,
+ * so the connection is fine; the queue waits untouched until the update applies.
+ * The push rate limiter's own 429 has no code and is not this.
+ */
+function isUpdateRequired(err): boolean {
+  return err?.response?.status === 429 && err.response.data?.code === 'APP_UPDATE_REQUIRED'
+}
+
+function noteUpdateRequired() {
+  updateRequired.value = true
+  markOnline()
+}
+
 const PUSH_LIMIT = 100 // server limit per push
 const MAX_PUSH_ROUNDS = 20
 
@@ -609,6 +629,9 @@ async function pushRound(tried: Set<number>): Promise<{ more: boolean }> {
         .anyOf(batch.map((e) => e.autoId))
         .modify({ sent: true })
       noteUnreachable()
+    } else if (isUpdateRequired(err)) {
+      // Too old to sync: keep them queued untouched, they go after the update
+      noteUpdateRequired()
     } else if (!isBatchFault(err)) {
       // Not about these entries (expired login, rate limit, server down):
       // keep them queued untouched; the next sync retries
@@ -1039,7 +1062,8 @@ async function pullChanges(fullPull = false) {
       throw Object.assign(new Error('The download stalled'), { code: 'ECONNABORTED' })
     }
     if (axios.isCancel(err)) throw new FarmLeftError()
-    if (isOfflineError(err)) noteUnreachable()
+    if (isUpdateRequired(err)) noteUpdateRequired()
+    else if (isOfflineError(err)) noteUnreachable()
     throw err
   } finally {
     guard?.done()
@@ -1062,12 +1086,13 @@ async function sync() {
     if (unreachableCount !== misses) return
     await pullChanges()
     markOnline()
+    updateRequired.value = false
     lastPullMs = Date.now()
   } catch (err) {
     // Offline errors set the connection state inside push/pull.
     // Other failures (5xx, malformed response, IndexedDB quota) would otherwise
     // vanish — log them so they are visible in DevTools / frontend telemetry.
-    if (!(err instanceof FarmLeftError) && !isOfflineError(err)) {
+    if (!(err instanceof FarmLeftError) && !isOfflineError(err) && !isUpdateRequired(err)) {
       console.error('[sync] unexpected failure:', err)
     }
   } finally {
@@ -1368,6 +1393,7 @@ async function initialSync(forceFull = false) {
     await pullChanges(forceFull)
 
     markOnline()
+    updateRequired.value = false
     initialSyncProgress.value = null
   } catch {
     // Offline — allow app to continue with cached data
@@ -1408,6 +1434,7 @@ export {
   conflicts,
   waitingItems,
   initialSyncProgress,
+  updateRequired,
 
   // Queue operations
   enqueue,
@@ -1421,6 +1448,7 @@ export {
   clearConflicts,
   MAX_ATTEMPTS,
   IN_FLIGHT_STALE_MS,
+  isBatchFault,
 
   // Sync operations
   pushChanges,

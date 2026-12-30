@@ -685,7 +685,10 @@
     "waitingFor": "Gestuur wanneer {name} aanmeld",
     "updateAvailable": "Nuwe weergawe beskikbaar",
     "updateBtn": "Werk by",
-    "updateAfterForm": "Nuwe weergawe gereed — dit word geïnstalleer wanneer jy hierdie skerm verlaat"
+    "updateAfterForm": "Nuwe weergawe gereed — dit word geïnstalleer wanneer jy hierdie skerm verlaat",
+    "updateRequired": "Hierdie weergawe van die toep is te oud om te sinkroniseer. Jou opnames is veilig op hierdie toestel. Werk by om dit te stuur.",
+    "updateDownloading": "Laai die nuwe weergawe af…",
+    "updateRequiredForm": "Hierdie weergawe van die toep is te oud om te sinkroniseer. Jou opnames is veilig. Voltooi en verlaat hierdie skerm om by te werk."
   },
   "treatmentDetail": {
     "batchInfo": "Deel van 'n groep van {n} diere",
