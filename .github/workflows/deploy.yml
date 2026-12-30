@@ -72,6 +72,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # Full history: the app version is the last commit that changed the app
+          # (client/vite.config.js), so a server-only deploy doesn't update every device
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

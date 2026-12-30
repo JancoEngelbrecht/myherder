@@ -2,26 +2,71 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { visualizer } from 'rollup-plugin-visualizer'
-import { execSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 
-// Phase 35: every build gets a version, UTC build time + git short sha
-// (e.g. 2026-12-29.1442-0bd765df). Sent with every API request (X-App-Version);
+// Phase 35: every build gets a version, sent with every API request (X-App-Version);
 // dist/version.json tells the server which version is the newest.
-function gitSha() {
-  try {
-    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
-      .toString()
-      .trim()
-  } catch {
-    return 'nogit'
-  }
+// It must stay the same while the app's own files stay the same: it is part of the
+// bundle, so a new value means a new app download and the update banner on every
+// device. So no build time: the UTC date + short sha of the last commit that changed
+// the app's sources (e.g. 2026-12-29.1442-0bd765df). Without full git history (a
+// shallow clone makes its one commit look like it changed everything) it is a hash
+// of those sources instead (src-1a2b3c4d).
+const APP_SOURCES = ['src', 'public', 'index.html', 'vite.config.js', 'package-lock.json']
+const NOT_APP = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[jt]sx?$/
+
+/** Runs git without a shell (quoting differs between cmd.exe and sh). */
+function git(...args) {
+  return execFileSync('git', args, {
+    cwd: import.meta.dirname,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+    .toString()
+    .trim()
 }
 
-function buildVersion(now = new Date()) {
-  const iso = now.toISOString() // 2026-12-29T14:42:07.123Z
-  return `${iso.slice(0, 10)}.${iso.slice(11, 13)}${iso.slice(14, 16)}-${gitSha() || 'nogit'}`
+function commitVersion() {
+  if (git('rev-parse', '--is-shallow-repository') !== 'false') return null
+  const line = git('log', '-1', '--format=%ct-%h', '--', ...APP_SOURCES, ':(exclude)src/tests')
+  const [seconds, sha] = line.split('-')
+  if (!seconds || !sha) return null
+  const iso = new Date(Number(seconds) * 1000).toISOString() // 2026-12-29T14:42:07.000Z
+  return `${iso.slice(0, 10)}.${iso.slice(11, 13)}${iso.slice(14, 16)}-${sha}`
+}
+
+function filesUnder(path) {
+  if (!statSync(path).isDirectory()) return [path]
+  return readdirSync(path).flatMap((name) => filesUnder(join(path, name)))
+}
+
+function sourceHashVersion() {
+  const root = import.meta.dirname
+  const hash = createHash('sha256')
+  const files = APP_SOURCES.flatMap((p) => filesUnder(join(root, p)))
+    .map((f) => relative(root, f).split('\\').join('/'))
+    .filter((f) => !NOT_APP.test(f))
+    .sort()
+  for (const f of files) {
+    // Line endings differ between a Windows and a Linux checkout of the same commit
+    hash
+      .update(f)
+      .update('\0')
+      .update(readFileSync(join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  }
+  return `src-${hash.digest('hex').slice(0, 8)}`
+}
+
+function buildVersion() {
+  try {
+    const fromGit = commitVersion()
+    if (fromGit) return fromGit
+  } catch {
+    /* no git: hash the sources */
+  }
+  return sourceHashVersion()
 }
 
 const APP_VERSION = buildVersion()

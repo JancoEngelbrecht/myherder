@@ -18,6 +18,12 @@ function capture() {
   }
 }
 
+/** Wait for the background id load the last request started (it shares this one). */
+async function idLoaded() {
+  await ensureDeviceId()
+  await flushPromises()
+}
+
 describe('api: app version and device headers', () => {
   const realAdapter = api.defaults.adapter
 
@@ -45,7 +51,7 @@ describe('api: app version and device headers', () => {
     // Not waited for: the first request goes out without it
     expect(sent[0]['X-Device-Id']).toBeUndefined()
 
-    await flushPromises()
+    await idLoaded()
     await api.get('/animals')
     expect(sent[1]['X-Device-Id']).toBe(deviceId)
     expect(sent[1].Authorization).toBe('Bearer tok')
@@ -61,7 +67,7 @@ describe('api: app version and device headers', () => {
   it('reloads the device id after a switch to another farm database', async () => {
     const idA = await ensureDeviceId()
     await api.get('/animals')
-    await flushPromises()
+    await idLoaded()
     await api.get('/animals')
     expect(sent[1]['X-Device-Id']).toBe(idA)
 
@@ -70,7 +76,7 @@ describe('api: app version and device headers', () => {
     expect(idB).not.toBe(idA)
     await api.get('/animals')
     expect(sent[2]['X-Device-Id']).toBeUndefined()
-    await flushPromises()
+    await idLoaded()
     await api.get('/animals')
     expect(sent[3]['X-Device-Id']).toBe(idB)
   })

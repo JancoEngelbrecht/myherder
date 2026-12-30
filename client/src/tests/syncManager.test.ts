@@ -300,6 +300,29 @@ describe('syncManager — queue operations', () => {
       const id2 = await ensureDeviceId()
       expect(id1).toBe(id2)
     })
+
+    it('callers at the same moment on a fresh device all get one id', async () => {
+      await db.syncMeta.delete('deviceId')
+      const ids = await Promise.all([ensureDeviceId(), ensureDeviceId(), ensureDeviceId()])
+      expect(new Set(ids).size).toBe(1)
+      expect((await db.syncMeta.get('deviceId')).value).toBe(ids[0])
+    })
+
+    it('a second tab asking at the same moment gets the same id', async () => {
+      await db.syncMeta.delete('deviceId')
+      const otherTab = new Dexie(db.name)
+      otherTab.version(db.verno).stores({ syncMeta: 'key' })
+      const otherTabId = otherTab.transaction('rw', 'syncMeta', async () => {
+        const table = otherTab.table('syncMeta')
+        const entry = await table.get('deviceId')
+        if (entry) return entry.value
+        await table.put({ key: 'deviceId', value: 'other-tab-id' })
+        return 'other-tab-id'
+      })
+      const [ours, theirs] = await Promise.all([ensureDeviceId(), otherTabId])
+      otherTab.close()
+      expect(ours).toBe(theirs)
+    })
   })
 })
 

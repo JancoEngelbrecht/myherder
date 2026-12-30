@@ -192,18 +192,35 @@ function clearRecoveredFlag() {
 
 // ── Helpers ────────────────────────────────────────────────────
 
+/** The deviceId read in progress, so callers at the same moment share it. */
+let deviceIdLoad: { generation: number; promise: Promise<string> } | null = null
+
 /**
  * Ensure a deviceId exists in syncMeta. Generates one on first use.
  * Returns the deviceId string.
+ *
+ * On a fresh device the first API request and the first sync pull both ask at once:
+ * they share one read, and the read + write run in one read-write transaction (which
+ * also covers a second tab), so the device never gets two ids.
  */
-async function ensureDeviceId() {
-  const entry = await db.syncMeta.get('deviceId')
-  if (!entry) {
-    const deviceId = crypto.randomUUID()
-    await db.syncMeta.put({ key: 'deviceId', value: deviceId })
-    return deviceId
+function ensureDeviceId(): Promise<string> {
+  if (deviceIdLoad && deviceIdLoad.generation === dbGeneration) return deviceIdLoad.promise
+  const promise = Promise.resolve().then(() =>
+    db.transaction('rw', db.syncMeta, async () => {
+      const entry = await db.syncMeta.get('deviceId')
+      if (entry) return entry.value as string
+      const deviceId = crypto.randomUUID()
+      await db.syncMeta.put({ key: 'deviceId', value: deviceId })
+      return deviceId
+    })
+  )
+  const load = { generation: dbGeneration, promise }
+  deviceIdLoad = load
+  const clear = () => {
+    if (deviceIdLoad === load) deviceIdLoad = null
   }
-  return entry.value
+  promise.then(clear, clear)
+  return promise
 }
 
 // ── Exports ────────────────────────────────────────────────────
