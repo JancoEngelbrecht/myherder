@@ -49,16 +49,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                 |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------- |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | BUILT (CI run pending) |
-| S2    | Weak-signal test in CI                               | S1              | S5, S8            | PLANNED                |
-| S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                |
-| S8    | Mobile profile run + real-phone release checklist    | S2              | S5-S7             | PLANNED                |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                                                 |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------------------------------ |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | BUILT f132fdf3, branch CI green; merge to main pending |
+| S2    | Weak-signal test in CI                               | S1              | S5, S8            | PLANNED                                                |
+| S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                                                |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                                                |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                                                |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                                                |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                                                |
+| S8    | Mobile profile run + real-phone release checklist    | S2              | S5-S7             | PLANNED                                                |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -254,3 +254,4 @@ Why: migrations are tested on empty test databases. The real risk is real data, 
 - 2026-12-30: plan written (not audited).
 - 2026-12-30: audited against origin/main 3e01f446 + phase-35-app-versions: PASS WITH CHANGES. Fixes applied: start after Phase 35 merge; no `ops` commit type; test-mysql includes `analytics/`; deploy concurrency lock; zero/missing base in S3; S7 runs from DEPLOY_DIR with node_modules link, rollback check is a warning; knip config for TS before gating; own limiter for /api/health and why not /api/sync/health; smoke checks /version.json; PREVIOUS pointer; GHSA ids; PRs from forks only. Out of scope, noted: the push e2e image uses Node 22, prod uses 24.
 - 2026-12-30: Phase 35 merged (main 8c1b3dc9). S1 built in worktree `myherder.worktrees/phase-37`. Main now holds 69 backend test files (4 in `analytics/`), all green on MariaDB locally. A plain fresh MariaDB container took 518 s for the suite; on a RAM disk with `innodb-flush-log-at-trx-commit=0` + `innodb-doublewrite=0` it took 73 s (sql_mode unchanged), so CI uses that. **Found:** main has `npm run test:prod-e2e` (Phase 26.T: production stack in Docker, Playwright at phone size, 5 network profiles, `--smoke`, `--update-from`). Re-plan S2 and S8 on it before building them: it may replace the weak-signal job and the mobile profile.
+- 2026-12-30: branch CI run 52780897428 green: `quality-gates` 3m23s, `mysql` 2m20s alongside it (69/69 on MariaDB), so deploys get no slower. Still open for S1: the deliberate-break check (verify 4) and seeing the deploy lock on the first main deploy (verify 3).
