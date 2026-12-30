@@ -1,0 +1,143 @@
+name: Checks
+
+# Every safety net that runs before code can reach production. Runs on its own for
+# every branch push (and pull requests from forks); deploy.yml calls it for main and
+# deploys only when every job here passed. What each job catches and how to run it
+# locally: docs/reference/testing-ci.md.
+
+on:
+  workflow_call:
+  push:
+    branches-ignore: [main] # main runs this through deploy.yml, never twice
+  pull_request: # own branches already run on push; the jobs below only take forks
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a branch cancels its older run. On main every run has its own
+  # group (run id), so a run that leads to a deploy is never cancelled or replaced.
+  group: checks-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  quality-gates:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci
+
+      - name: Install client dependencies
+        run: cd client && npm ci
+
+      - name: Lint (includes security rules)
+        run: npm run lint
+
+      - name: Backend type check
+        run: npm run typecheck
+
+      - name: Frontend type check
+        run: cd client && npx vue-tsc --noEmit
+
+      - name: Backend tests
+        run: npm test
+        timeout-minutes: 5
+
+      - name: Frontend tests
+        run: cd client && npm run test:run
+
+      - name: Build server (for boot test)
+        run: npm run build:server
+
+      - name: Production boot test
+        run: |
+          # Verify compiled server starts without crashing (catches missing modules)
+          NODE_ENV=test timeout 10 node dist/index.js &
+          SERVER_PID=$!
+          sleep 3
+          if kill -0 $SERVER_PID 2>/dev/null; then
+            echo "Boot test passed — server started successfully"
+            kill $SERVER_PID
+            wait $SERVER_PID 2>/dev/null || true
+          else
+            echo "Boot test FAILED — server crashed on startup"
+            exit 1
+          fi
+
+      - name: Dependency audit
+        run: npm audit --audit-level=high || true
+
+      - name: Dead code check (knip)
+        run: npx knip || true
+
+  # The backend suite again, on the production database engine. Day-to-day tests use
+  # in-memory SQLite, which differs from MariaDB in dates, counts, GROUP BY and text
+  # encoding. Same image and sql_mode as production; the runner's clock is UTC.
+  mysql:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 33061
+      TEST_DB_PASSWORD: ci
+      TEST_CONCURRENCY: 4
+      TEST_LOG_DIR: ${{ github.workspace }}/mysql-logs
+      TZ: UTC
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Start MariaDB 11.4 (production engine)
+        # Not a `services:` container: those can't take server arguments.
+        # Data on a RAM disk and no flush per commit: only durability is given up (the
+        # database is thrown away), SQL behaviour is unchanged. 73 s instead of 518 s
+        # for the whole suite in a local trial (2026-12-30).
+        run: |
+          docker run -d --name mh-mysql --tmpfs /var/lib/mysql:rw \
+            -e MARIADB_ROOT_PASSWORD=ci -p 33061:3306 mariadb:11.4 \
+            --sql-mode="NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION" \
+            --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci
+
+      - name: Wait for MariaDB
+        # Over TCP: the image's first-start setup server has networking off, so this
+        # only answers once the real server is up.
+        run: |
+          timeout 90 bash -c 'until docker exec mh-mysql mariadb-admin --protocol=tcp \
+            -h127.0.0.1 -uroot -pci ping --silent; do sleep 2; done'
+
+      - name: Backend tests on MariaDB
+        run: |
+          mkdir -p "$TEST_LOG_DIR"
+          npm run test:mysql
+        timeout-minutes: 10
+
+      - name: Keep the logs of failed test files
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-test-logs
+          path: mysql-logs/
+          retention-days: 7

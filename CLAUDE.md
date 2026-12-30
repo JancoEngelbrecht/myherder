@@ -11,6 +11,7 @@ Guidance for Claude Code in this repository. This file holds the rules most task
 | Life phase, in milk, breeding events, alerts, push notifications            | `docs/reference/breeding.md`                    |
 | Login, tokens, roles, permissions, farm switching                           | `docs/reference/auth.md`                        |
 | Views, components, styling                                                  | `docs/reference/frontend.md`                    |
+| Tests in CI, GitHub workflows, deploy checks                                | `docs/reference/testing-ci.md`                  |
 
 ## Commands
 
@@ -21,7 +22,7 @@ npm run seed              # admin/admin123, sipho/PIN 1234
 npm run build             # outputs client/dist/
 
 npm test                  # backend (Jest); one file: npm test -- --testPathPatterns=cows
-npm run test:mysql        # backend on real MariaDB (prod engine), TZ=UTC; docker command in scripts/test-mysql.js
+npm run test:mysql        # backend on real MariaDB (prod engine), TZ=UTC; docker command in scripts/test-mysql.js; also runs in CI and blocks the deploy
 cd client && npm run test:run    # frontend (Vitest); one file: npx vitest run src/tests/AnimalCard.test.js
 npm run test:weak-signal  # Playwright, weak/no signal (~10 min; `-- main late` runs only those). Build client first
 npm run test:prod-e2e     # production stack in Docker, 5 network profiles (~30 min); `-- --slice 26.4`, `-- --update-from origin/main`, `-- --dist client/dist`
