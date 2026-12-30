@@ -27,6 +27,11 @@
 //             slow server answer is kept
 //   restart   the server is down (a deploy): the web server answers with a bare 503 page;
 //             the save is kept on the phone and sent once the server is back
+//   tooold    Phase 35 slice 4: the server runs with MIN_APP_VERSION = this build (so every
+//             other scenario also proves an up-to-date app is never refused); this one
+//             makes the app look older (its X-App-Version rewritten, page and service
+//             worker): a milking saved offline stays queued untouched when sync is refused,
+//             the banner explains, the header is not weak; after the "update" it is sent once
 // Last, the server database must hold exactly one milking per tested cow, with the
 // litres typed last. Prints a pass/fail table and exits 1 when a check fails.
 //
@@ -64,7 +69,7 @@ const FIRST_SAVE_MAX_MS = WRITE_TIMEOUT_MS + 2000 // + margin
 const QUICK_SAVE_MAX_MS = 1000
 const QUEUE_EMPTY_MAX_MS = 150_000 // 2-minute hold + two probes + the sync
 const SHOWN_MAX_MS = 1000 // a screen shows the phone's data within this time
-const COWS_NEEDED = 15 // one cow per save across all scenarios, so the end check is exact
+const COWS_NEEDED = 16 // one cow per save across all scenarios, so the end check is exact
 
 const results = []
 function check(name, ok, detail) {
@@ -174,6 +179,18 @@ async function prepareDb(file) {
   }
 }
 
+/** The build's stamp (YYYY-MM-DD.HHmm) from client/dist/version.json, '' when it has none. */
+function buildStamp() {
+  try {
+    const { version } = JSON.parse(
+      fs.readFileSync(path.join(ROOT, 'client/dist/version.json'), 'utf8')
+    )
+    return /^\d{4}-\d{2}-\d{2}\.\d{4}/.test(version) ? version.slice(0, 15) : ''
+  } catch {
+    return ''
+  }
+}
+
 /** The real server as ONE process (tsx as a loader, not its CLI) so kill() stops it. */
 async function startServer(dbPath, base, port) {
   // MariaDB: the server's "test" config reads TEST_DB_* (test mode changes nothing else)
@@ -182,7 +199,8 @@ async function startServer(dbPath, base, port) {
     : { NODE_ENV: 'development', DB_PATH: dbPath }
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: ROOT,
-    env: { ...process.env, ...dbEnv, PORT: String(port) },
+    // Slice 4's check on, at this build: an up-to-date app must never be refused
+    env: { ...process.env, ...dbEnv, PORT: String(port), MIN_APP_VERSION: buildStamp() },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let log = ''
@@ -289,14 +307,19 @@ const indicator = async (page) =>
  * What the network does to /api for this browser context.
  * `link.mode`: pass | hang (held, never answered) | healthOnly (only probes answer)
  * | down (a bare 503 page) | slow (every answer after link.delayMs; the request does reach the server).
+ * `link.appVersion`: when set, every /api request goes out with this X-App-Version instead.
  */
 async function newLink(context) {
-  const link = { mode: 'pass', delayMs: 0, held: [] }
+  const link = { mode: 'pass', delayMs: 0, held: [], appVersion: null }
+  const asSent = (route) =>
+    link.appVersion
+      ? { headers: { ...route.request().headers(), 'x-app-version': link.appVersion } }
+      : undefined
   // The context route also sees requests that pass through the service worker
   await context.route(/\/api\//, (route) => {
     const health = route.request().url().includes('/api/sync/health')
     if (link.mode === 'slow') {
-      setTimeout(() => route.continue().catch(() => {}), link.delayMs)
+      setTimeout(() => route.continue(asSent(route)).catch(() => {}), link.delayMs)
     } else if (link.mode === 'down') {
       route
         .fulfill({ status: 503, contentType: 'text/html', body: '<h1>Service Unavailable</h1>' })
@@ -304,7 +327,7 @@ async function newLink(context) {
     } else if (link.mode === 'hang' || (link.mode === 'healthOnly' && !health)) {
       link.held.push(route)
     } else {
-      route.continue().catch(() => {})
+      route.continue(asSent(route)).catch(() => {})
     }
   })
   /** Signal back. The held requests die (as on a real phone): only the queue can deliver. */
@@ -632,7 +655,124 @@ async function restart({ page, link, cards }) {
   expected.push([tag, 81])
 }
 
-const SCENARIOS = { main, offline, reload, syncnow: syncNow, late, flapping, open, merge, restart }
+/** The queue's entries as the app keeps them. */
+function queueEntries(page) {
+  return page.evaluate(async () => {
+    const name = (await indexedDB.databases())
+      .map((d) => d.name)
+      .find((n) => n && n.startsWith('myherder_db_'))
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(name)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      return await new Promise((resolve) => {
+        const req = db.transaction('syncQueue').objectStore('syncQueue').getAll()
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => resolve([])
+      })
+    } finally {
+      db.close()
+    }
+  })
+}
+
+async function tooOld({ context, page, link, cards }) {
+  const card = cards.nth(15)
+  const tag = await tagOf(card)
+  // The real build syncs with the check on (session() just did a full first sync)
+  check(
+    'tooold: this build syncs with the check on',
+    !!(await idb(page, 'syncMeta', 'lastPullTimestamp'))
+  )
+  const stored = await idb(page, 'syncMeta', 'appVersion')
+  check('tooold: the app saved its version for the service worker', !!stored, stored ?? 'none')
+
+  const refused = []
+  context.on('response', (res) => {
+    if (/\/api\/sync\/(push|pull)/.test(res.url()) && res.status() === 429) {
+      refused.push(`${res.request().method()} ${new URL(res.url()).pathname}`)
+    }
+  })
+
+  // Saved without signal, so it waits in the queue (online saves go by REST, never refused)
+  await context.setOffline(true)
+  await saveMilk(card, 91)
+  check('tooold: the milking waits in the queue', (await queueLen(page)) === 1)
+
+  // Back online, but on an "old" build
+  link.appVersion = '2026-01-01.0000-0000000'
+  await context.setOffline(false)
+  const banner = page.locator('[data-testid="update-required"]')
+  const shown = await banner
+    .waitFor({ timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false)
+  check(
+    'tooold: sync refused (429 APP_UPDATE_REQUIRED)',
+    refused.length > 0,
+    refused.join(', ') || 'none'
+  )
+  check(
+    'tooold: the banner says it is too old',
+    shown,
+    shown ? await banner.innerText() : 'no banner'
+  )
+  const header = await indicator(page)
+  check('tooold: the header does not say weak signal', !header.includes('weak'), header)
+  const [entry] = await queueEntries(page)
+  check(
+    'tooold: the milking is still queued, untouched (0 attempts, no error)',
+    entry && entry.attempts === 0 && !entry.lastError,
+    entry ? `attempts ${entry.attempts}, lastError ${entry.lastError ?? 'none'}` : 'gone'
+  )
+  // A second try (Sync now) is refused the same way and still touches nothing
+  await page.click('.sync-indicator')
+  await page.click('.panel-actions .btn-primary').catch(() => {})
+  await page.waitForTimeout(3000)
+  const [again] = await queueEntries(page)
+  check(
+    'tooold: Sync now on the old build keeps it queued, untouched',
+    again && again.attempts === 0 && !again.lastError,
+    again ? `attempts ${again.attempts}` : 'gone'
+  )
+  const litres = await litresOf(page, tag).catch(() => 'no card')
+  check('tooold: the litres stay on screen', litres === '91', litres)
+  await page.keyboard.press('Escape').catch(() => {})
+  await waitUntil(async () => !(await indicator(page)).includes('syncing'), 15_000)
+  const settled = await indicator(page)
+  check(
+    'tooold: the header settles (not stuck on syncing, not weak)',
+    !settled.includes('syncing') && !settled.includes('weak'),
+    settled
+  )
+
+  // "Updated": the app sends its real version again
+  link.appVersion = null
+  await page.click('.sync-indicator').catch(() => {})
+  await page.click('.panel-actions .btn-primary').catch(() => {})
+  check('tooold: after the update the milking is sent', await drained(page, 30_000))
+  const gone = await banner
+    .waitFor({ state: 'detached', timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false)
+  check('tooold: the banner goes after a sync that gets through', gone)
+  expected.push([tag, 91])
+}
+
+const SCENARIOS = {
+  main,
+  offline,
+  reload,
+  syncnow: syncNow,
+  late,
+  flapping,
+  open,
+  merge,
+  restart,
+  tooold: tooOld,
+}
 
 async function run() {
   const pick = process.argv.slice(2)
