@@ -199,8 +199,15 @@ async function startServer(dbPath, base, port) {
     : { NODE_ENV: 'development', DB_PATH: dbPath }
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: ROOT,
-    // Slice 4's check on, at this build: an up-to-date app must never be refused
-    env: { ...process.env, ...dbEnv, PORT: String(port), MIN_APP_VERSION: buildStamp() },
+    // Slice 4's check on, at this build: an up-to-date app must never be refused.
+    // Every scenario logs in afresh: more than the 10 logins per 15 minutes production allows
+    env: {
+      ...process.env,
+      ...dbEnv,
+      PORT: String(port),
+      MIN_APP_VERSION: buildStamp(),
+      LOGIN_RATE_LIMIT_MAX: '10000',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let log = ''
