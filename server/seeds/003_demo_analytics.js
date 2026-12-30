@@ -127,7 +127,7 @@ exports.seed = async function (knex) {
   }
 
   // Track which cows are on withdrawal (for discarded milk)
-  const cowWithdrawalEnd = {} // cow_id -> Date when withdrawal ends
+  const cowWithdrawalEnd = {} // animal_id -> Date when withdrawal ends
 
   const cursor = new Date(startDate)
   while (cursor <= today) {
@@ -439,8 +439,8 @@ exports.seed = async function (knex) {
         withdrawalEndMilk = isoDatetime(wm)
 
         // Track for milk discard records
-        if (!cowWithdrawalEnd[issue.cow_id] || wm > cowWithdrawalEnd[issue.cow_id]) {
-          cowWithdrawalEnd[issue.cow_id] = new Date(wm)
+        if (!cowWithdrawalEnd[issue.animal_id] || wm > cowWithdrawalEnd[issue.animal_id]) {
+          cowWithdrawalEnd[issue.animal_id] = new Date(wm)
         }
       }
       if (med.withdrawal_meat_days > 0) {
@@ -457,7 +457,7 @@ exports.seed = async function (knex) {
       treatments.push({
         id: treatmentId,
         farm_id: DEFAULT_FARM_ID,
-        animal_id: issue.cow_id,
+        animal_id: issue.animal_id,
         health_issue_id: issue.id,
         medication_id: med.id,
         administered_by: pick(reporters),
@@ -496,7 +496,7 @@ exports.seed = async function (knex) {
     const treatEnd = t.withdrawal_end_milk.slice(0, 10)
 
     await knex('milk_records')
-      .where('cow_id', t.cow_id)
+      .where('animal_id', t.animal_id)
       .where('recording_date', '>=', treatStart)
       .where('recording_date', '<=', treatEnd)
       .update({
@@ -526,15 +526,19 @@ exports.seed = async function (knex) {
   }
 
   // Get existing breeding events so we don't create duplicates
-  const existingEvents = await knex('breeding_events').select('cow_id', 'event_type', 'event_date')
+  const existingEvents = await knex('breeding_events').select(
+    'animal_id',
+    'event_type',
+    'event_date'
+  )
   const existingCalvings = new Set()
   const cowsWithEvents = new Set()
   for (const e of existingEvents) {
-    cowsWithEvents.add(e.cow_id)
+    cowsWithEvents.add(e.animal_id)
     if (e.event_type === 'calving') {
       const evtDateStr =
         e.event_date instanceof Date ? e.event_date.toISOString() : String(e.event_date)
-      existingCalvings.add(`${e.cow_id}:${evtDateStr.slice(0, 7)}`)
+      existingCalvings.add(`${e.animal_id}:${evtDateStr.slice(0, 7)}`)
     }
   }
 
@@ -746,8 +750,8 @@ exports.seed = async function (knex) {
   const calving001 = existingEvents
     .filter((e) => e.event_type === 'calving')
     .reduce((acc, e) => {
-      if (!acc[e.cow_id]) acc[e.cow_id] = []
-      acc[e.cow_id].push(e.event_date)
+      if (!acc[e.animal_id]) acc[e.animal_id] = []
+      acc[e.animal_id].push(e.event_date)
       return acc
     }, {})
 
@@ -762,7 +766,7 @@ exports.seed = async function (knex) {
       // Check if there's already an AI event between these calvings
       const hasExistingAI = existingEvents.some(
         (e) =>
-          e.cow_id === cowId &&
+          e.animal_id === cowId &&
           (e.event_type === 'ai_insemination' || e.event_type === 'bull_service') &&
           e.event_date > sorted[i] &&
           e.event_date < sorted[i + 1]
