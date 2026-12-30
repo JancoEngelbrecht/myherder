@@ -1286,3 +1286,9 @@ When all 7 phases are complete:
 **Goal:** Asked by the user (2026-12-29) after Kirslee's device seemed behind: every build gets a version, the app sends it with each sync, and admins see per user which devices they use (e.g. "Android · Chrome", installed or browser tab), which version each runs and whether it is behind. Super admins see it across farms in System Health; Profile shows the version so a farmer can read it out. Migration 054 (`app_devices`), no Dexie change. Also fixes pulls being logged as device `unknown`.
 
 > Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md)
+
+### Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback — S1 BUILT 2026-12-30; S2-S8 PLANNED
+
+**Goal:** Asked by the user (2026-12-30) after a walk-through of the test setup: close the gaps between "tests pass" and "production is safe". Backend tests on MariaDB (the production engine) in CI and on every branch, one deploy at a time (S1); the browser and Docker e2e tests in CI (S2, S3); blocking dependency audit and dead-code check (S4); a health check that proves the new build and database are live (S5); a database dump before migrations and a one-click code rollback (S6); migrations rehearsed on a copy of the live database (S7); phone conditions and a real-device checklist (S8). No migration, no Dexie change.
+
+> Sub-plan: [plans/ci-safety-nets.md](plans/ci-safety-nets.md)
