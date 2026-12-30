@@ -98,6 +98,51 @@ function versionFile() {
   }
 }
 
+/**
+ * Bundles for the lazy screens (src/router), by area. Shared code goes in two
+ * bundles: `core` (what the app needs to start, reachable from main.ts without a
+ * lazy import) and `shared` (used only by screens). Without them Rollup puts shared
+ * code into whichever area bundle uses it, and the first screen would then load that
+ * whole area too. Chart code goes with the analytics screens, its only user.
+ */
+const SCREEN_AREAS = [
+  ['super', /\/src\/views\/(super\/|SuperAdminLoginView)/],
+  ['admin', /\/src\/views\/admin\//],
+  [
+    'analytics',
+    /\/src\/views\/(analytics\/|AnalyticsView)|\/src\/utils\/chartSetup|\/node_modules\/(chart\.js|chartjs-plugin-[^/]+|vue-chartjs|@kurkle)\//,
+  ],
+  ['help', /\/src\/views\/(help\/|Help)/],
+  ['breeding', /\/src\/views\/(Breeding|LogBreeding|AnimalReproView)/],
+  [
+    'health',
+    /\/src\/views\/(Issue|LogIssue|LogTreatment|OpenIssues|Treatment|AnimalIssue|AnimalTreatment|Withdrawal)/,
+  ],
+  ['milk', /\/src\/views\/Milk/],
+  ['animals', /\/src\/views\/Animal/],
+  ['account', /\/src\/views\/(Login|TwoFactor|Profile|Dashboard)/],
+]
+
+function screenBundle(id, { getModuleInfo }) {
+  const path = id.split('\\').join('/')
+  const area = SCREEN_AREAS.find(([, pattern]) => pattern.test(path))
+  if (area) return area[0]
+  return startsTheApp(id, getModuleInfo) ? 'core' : 'shared'
+}
+
+/** Statically imported (a chain of plain imports) from the entry, main.ts. */
+const startupCache = new Map()
+function startsTheApp(id, getModuleInfo, seen = new Set()) {
+  if (startupCache.has(id)) return startupCache.get(id)
+  if (seen.has(id)) return false // an import cycle: decided by another path
+  seen.add(id)
+  const info = getModuleInfo(id)
+  const result =
+    !!info && (info.isEntry || info.importers.some((i) => startsTheApp(i, getModuleInfo, seen)))
+  startupCache.set(id, result)
+  return result
+}
+
 export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
@@ -110,14 +155,22 @@ export default defineConfig(({ mode }) => ({
       // form screen (see src/composables/useAppUpdate.ts) — never mid-form
       registerType: 'prompt',
       manifest: false, // we use our own public/manifest.json
-      workbox: {
+      // Our own worker (src/sw.js) instead of a generated one: its install step keeps
+      // the files an interrupted attempt already saved (src/sw/saveAppFiles.ts).
+      // It imports public/sw-custom.js for background sync.
+      // No runtime caching of /api: offline data lives in IndexedDB (Dexie),
+      // farm-scoped. A URL-keyed SW cache would mix farms/logins and serve
+      // stale answers as fresh.
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.js',
+      injectManifest: {
         // woff2: the app's own fonts, so the screen draws offline / on weak signal
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Import custom SW code for Background Sync
-        importScripts: ['sw-custom.js'],
-        // No runtime caching of /api: offline data lives in IndexedDB (Dexie),
-        // farm-scoped. A URL-keyed SW cache would mix farms/logins and serve
-        // stale answers as fresh.
+        // Only shown when installing the app (manifest.json), never needed offline
+        globIgnores: ['screenshots/**', 'icons/icon-512.png'],
+        // One plain script: sw-custom.js is loaded with importScripts()
+        rollupFormat: 'iife',
       },
     }),
     mode === 'analyze' &&
@@ -128,6 +181,19 @@ export default defineConfig(({ mode }) => ({
         brotliSize: true,
       }),
   ].filter(Boolean),
+
+  // Fewer, bigger files (Kirslee 2026-12-30): the service worker saves the app one
+  // file per round trip, so on weak signal the number of files sets how long the app
+  // must stay open before it works without signal. One stylesheet instead of one per
+  // screen; screens bundled by area, shared code in one core bundle.
+  build: {
+    cssCodeSplit: false,
+    rollupOptions: {
+      output: {
+        manualChunks: screenBundle,
+      },
+    },
+  },
 
   server: {
     port: 5173,

@@ -19,8 +19,11 @@ vi.mock('virtual:pwa-register/vue', () => ({
 import {
   useAppUpdate,
   pollForUpdates,
+  keepSavingApp,
+  onAppSaveError,
   UPDATE_CHECK_INTERVAL_MS,
   APPLY_RETRY_MS,
+  SAVE_RETRY_MS,
 } from '../composables/useAppUpdate'
 import UpdateBanner from '../components/molecules/UpdateBanner.vue'
 import { updateRequired } from '../services/syncManager'
@@ -248,6 +251,114 @@ describe('pollForUpdates', () => {
     registerOptions?.onRegisteredSW?.('/sw.js', reg)
     vi.advanceTimersByTime(UPDATE_CHECK_INTERVAL_MS)
     expect(reg.update).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ── Saving the app until it is saved (Kirslee 2026-12-30) ───────────
+
+describe('keepSavingApp', () => {
+  type Reg = Partial<Record<'active' | 'installing' | 'waiting', object>> | undefined
+  let current: Reg
+  let register: ReturnType<typeof vi.fn>
+  let online = true
+  const realSW = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    current = undefined
+    online = true
+    register = vi.fn(async () => ({}))
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: vi.fn(async () => current), register },
+    })
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online })
+  })
+
+  afterEach(() => {
+    if (realSW) Object.defineProperty(navigator, 'serviceWorker', realSW)
+    else delete (navigator as unknown as Record<string, unknown>).serviceWorker
+  })
+
+  const tick = () => vi.advanceTimersByTimeAsync(SAVE_RETRY_MS)
+
+  it('registers again every 30 s while no worker is saved', async () => {
+    const stop = keepSavingApp()
+    await tick()
+    await tick()
+    expect(register).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledWith('/sw.js', { scope: '/' })
+    stop()
+  })
+
+  it('leaves an attempt that is still installing or waiting alone', async () => {
+    const stop = keepSavingApp()
+    current = { installing: {} }
+    await tick()
+    current = { waiting: {} }
+    await tick()
+    expect(register).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('stops for good once the app is saved', async () => {
+    const stop = keepSavingApp()
+    current = { active: {} }
+    await tick()
+    current = undefined
+    await tick()
+    expect(register).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('waits while offline or hidden, and tries at once when back', async () => {
+    const stop = keepSavingApp()
+    online = false
+    await tick()
+    expect(register).not.toHaveBeenCalled()
+    online = true
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(register).toHaveBeenCalledTimes(1)
+
+    setHidden(true)
+    await tick()
+    expect(register).toHaveBeenCalledTimes(1)
+    setHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(register).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
+  it('tells onAppSaveError listeners why registering failed', async () => {
+    register.mockRejectedValueOnce(new DOMException('blocked', 'SecurityError'))
+    register.mockRejectedValueOnce('no name')
+    const reasons: string[] = []
+    const unlisten = onAppSaveError((reason) => reasons.push(reason))
+    const stop = keepSavingApp()
+    await tick()
+    await tick()
+    await tick() // succeeds: no call
+    expect(reasons).toEqual(['SecurityError', 'register'])
+    unlisten()
+    stop()
+  })
+
+  it('passes a failed first registration (onRegisterError) to the same listeners', async () => {
+    const reasons: string[] = []
+    const unlisten = onAppSaveError((reason) => reasons.push(reason))
+    await mountWith(Harness, '/')
+    registerOptions?.onRegisterError?.(new TypeError('bad script'))
+    expect(reasons).toEqual(['TypeError'])
+    unlisten()
+  })
+
+  it('does nothing in a browser without service workers', () => {
+    delete (navigator as unknown as Record<string, unknown>).serviceWorker
+    const stop = keepSavingApp()
+    expect(typeof stop).toBe('function')
+    stop()
   })
 })
 
