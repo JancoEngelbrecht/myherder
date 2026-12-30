@@ -324,6 +324,65 @@ describe('device lists', () => {
     expect(one.body.devices).toHaveLength(2)
   })
 
+  it('status=stale lists behind and old devices, not current ones', async () => {
+    await device({})
+    await device({ app_version: '2026-12-01.0900-aaaaaaa' })
+    await device({ app_version: null })
+
+    const res = await request(app)
+      .get('/api/system/devices?status=stale')
+      .set('Authorization', superAdminToken())
+    expect(res.status).toBe(200)
+    expect(res.body.devices.map((d) => d.status).sort()).toEqual(['behind', 'old'])
+  })
+
+  it('an old device seen long ago still shows behind 500 newer up-to-date ones', async () => {
+    const now = Date.now()
+    const rows = Array.from({ length: 501 }, (_, i) => ({
+      id: randomUUID(),
+      farm_id: DEFAULT_FARM_ID,
+      user_id: ADMIN_ID,
+      device_id: randomUUID(),
+      app_version: CURRENT,
+      platform: 'Android 14',
+      browser: 'Chrome 131',
+      installed: true,
+      first_seen_at: new Date(now - i * 1000).toISOString(),
+      last_seen_at: new Date(now - i * 1000).toISOString(),
+    }))
+    for (let i = 0; i < rows.length; i += 100) {
+      await db('app_devices').insert(rows.slice(i, i + 100))
+    }
+    const weeksAgo = new Date(now - 21 * 86400000).toISOString()
+    await device({
+      app_version: '2026-12-01.0900-aaaaaaa',
+      first_seen_at: weeksAgo,
+      last_seen_at: weeksAgo,
+    })
+
+    const res = await request(app)
+      .get('/api/system/devices?status=stale')
+      .set('Authorization', superAdminToken())
+    expect(res.body.devices).toHaveLength(1)
+    expect(res.body.devices[0]).toMatchObject({ status: 'behind', last_seen_at: weeksAgo })
+  })
+
+  it('status=stale still hides a legacy row once the user has a later tracked device', async () => {
+    const earlier = new Date(Date.now() - 60000).toISOString()
+    await device({
+      device_id: 'legacy-0123456789abcdef',
+      app_version: null,
+      first_seen_at: earlier,
+      last_seen_at: earlier,
+    })
+    await device({})
+
+    const res = await request(app)
+      .get('/api/system/devices?status=stale')
+      .set('Authorization', superAdminToken())
+    expect(res.body.devices).toHaveLength(0)
+  })
+
   it('rejects an unknown status filter', async () => {
     const res = await request(app)
       .get('/api/system/devices?status=ahead')

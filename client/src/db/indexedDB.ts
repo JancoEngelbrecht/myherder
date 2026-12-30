@@ -99,13 +99,19 @@ function createDb(dbName: string): AppDb {
     .upgrade((tx) => tx.table('syncMeta').put({ key: 'freshTables', value: ['milkTakenOut'] }))
   // The service worker's background push sends this as X-App-Version (it can't see the
   // build stamp itself). Written on every open: first open, farm switch, recovery.
-  // Best-effort: never blocks or fails the open.
-  instance.on('ready', () => {
-    instance
-      .table('syncMeta')
-      .put({ key: APP_VERSION_KEY, value: __APP_VERSION__ })
-      .catch(() => {})
-  })
+  // Best-effort: never blocks or fails the open. Sticky (third argument): Dexie drops a
+  // plain ready handler after its first run, and a logout deletes the database but
+  // keeps this instance, so the next login to the same farm reopens it.
+  instance.on(
+    'ready',
+    () => {
+      instance
+        .table('syncMeta')
+        .put({ key: APP_VERSION_KEY, value: __APP_VERSION__ })
+        .catch(() => {})
+    },
+    true
+  )
   return instance
 }
 

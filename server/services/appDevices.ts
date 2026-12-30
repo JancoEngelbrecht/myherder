@@ -96,26 +96,40 @@ async function recordDevice(req: any, ownDeviceId?: string | null): Promise<void
 // ── Reading ──────────────────────────────────────────────────────
 
 const LIST_CAP = 500
-// Read before the legacy rows are hidden; the list itself is capped at LIST_CAP
-const READ_CAP = 5000
+
+/** behind | old, or stale = either of them (the super-admin "devices behind" card). */
+type StatusFilter = 'behind' | 'old' | 'stale'
 
 interface ListOptions {
   farmId?: string | null
-  status?: 'behind' | 'old'
+  status?: StatusFilter
   withNames?: boolean
 }
 
 /**
- * Devices newest first, with their status against the newest build. Users that are
- * deleted are left out. A legacy row (an old app, no device id) is hidden once the
- * same user has a tracked device seen later: that is most likely the same device.
+ * Devices newest first, at most LIST_CAP, with their status against the newest build.
+ * Users that are deleted are left out. A legacy row (an old app, no device id) is
+ * hidden once the same user has a tracked device seen later: most likely the same
+ * device. Both rules and the status filter run in SQL, before the cap: devices that
+ * are behind are usually the ones seen longest ago, the first a cap would cut.
  */
 async function listDevices({ farmId, status, withNames = false }: ListOptions = {}) {
   const current = currentAppVersion()
+  const legacyLike = `${LEGACY_PREFIX}%`
 
   const query = db('app_devices as d')
     .join('users as u', 'u.id', 'd.user_id')
     .whereNull('u.deleted_at')
+    .where((q) => {
+      q.where('d.device_id', 'not like', legacyLike).orWhereNotExists(function () {
+        this.select(db.raw('1'))
+          .from('app_devices as t')
+          .whereRaw('t.farm_id = d.farm_id')
+          .whereRaw('t.user_id = d.user_id')
+          .where('t.device_id', 'not like', legacyLike)
+          .whereRaw('t.last_seen_at > d.last_seen_at')
+      })
+    })
     .select(
       'd.farm_id',
       'd.user_id',
@@ -128,35 +142,29 @@ async function listDevices({ farmId, status, withNames = false }: ListOptions = 
       'd.last_seen_at'
     )
     .orderBy('d.last_seen_at', 'desc')
-    .limit(READ_CAP)
+    .limit(LIST_CAP)
   if (farmId) query.where('d.farm_id', farmId)
+  if (status) {
+    // Same rules as versionStatus(): no version = old; another version = behind
+    // (only when the newest build is known)
+    const old = status === 'old' || status === 'stale'
+    const behind = (status === 'behind' || status === 'stale') && current !== null
+    query.where((q) => {
+      if (old) q.orWhereNull('d.app_version')
+      if (behind)
+        q.orWhere((b) => b.whereNotNull('d.app_version').whereNot('d.app_version', current))
+      if (!old && !behind) q.whereRaw('1 = 0')
+    })
+  }
   if (withNames) {
     query.join('farms as f', 'f.id', 'd.farm_id').select('f.name as farm_name', 'u.username')
   }
-  const rows = await query
 
-  // Newest tracked sighting per farm + user (rows are newest first)
-  const newestTracked = new Map<string, string>()
-  for (const row of rows) {
-    const key = `${row.farm_id}|${row.user_id}`
-    if (!row.device_id.startsWith(LEGACY_PREFIX) && !newestTracked.has(key)) {
-      newestTracked.set(key, row.last_seen_at)
-    }
-  }
-
-  const devices = rows
-    .filter((row) => {
-      if (!row.device_id.startsWith(LEGACY_PREFIX)) return true
-      const tracked = newestTracked.get(`${row.farm_id}|${row.user_id}`)
-      return !tracked || tracked <= row.last_seen_at
-    })
-    .map((row) => ({
-      ...row,
-      installed: Boolean(row.installed),
-      status: versionStatus(row.app_version, current),
-    }))
-    .filter((row) => !status || row.status === status)
-    .slice(0, LIST_CAP)
+  const devices = (await query).map((row) => ({
+    ...row,
+    installed: Boolean(row.installed),
+    status: versionStatus(row.app_version, current),
+  }))
 
   return { current_version: current, devices }
 }

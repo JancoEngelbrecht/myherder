@@ -174,11 +174,11 @@ router.get('/health', async (_req, res, next) => {
 
 const devicesQuerySchema = Joi.object({
   farm_id: Joi.string().uuid().optional(),
-  status: Joi.string().valid('behind', 'old').optional(),
+  status: Joi.string().valid('behind', 'old', 'stale').optional(),
 })
 
 // GET /api/system/devices — every farm's devices and app versions (Phase 35), newest
-// first, at most 500. ?farm_id= one farm, ?status=behind|old only those.
+// first, at most 500. ?farm_id= one farm, ?status=behind|old only those, stale = both.
 router.get('/devices', async (req, res, next) => {
   try {
     const { error, value } = validateQuery(devicesQuerySchema, req.query)

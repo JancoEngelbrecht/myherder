@@ -160,7 +160,7 @@ describe('SystemHealthView — devices card', () => {
     const wrapper = mount(SystemHealthView, { global: { stubs } })
     await flushPromises()
 
-    expect(mockGet).toHaveBeenCalledWith('/system/devices')
+    expect(mockGet).toHaveBeenCalledWith('/system/devices', { params: { status: 'stale' } })
     const card = wrapper.find('[data-testid="devices-card"]')
     expect(card.exists()).toBe(true)
     const who = card.findAll('.device-who').map((w) => w.text())

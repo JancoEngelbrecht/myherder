@@ -5,7 +5,7 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect } from 'vitest'
 import Dexie from 'dexie'
-import db, { initDb, APP_VERSION_KEY } from '../db/indexedDB'
+import db, { initDb, closeDb, APP_VERSION_KEY } from '../db/indexedDB'
 
 describe('IndexedDB v13 → v14 upgrade', () => {
   it('adds the batch_id index to an existing treatments table and keeps its rows', async () => {
@@ -106,6 +106,16 @@ describe('app version for the service worker', () => {
     await initDb('version-farm-b')
     await new Promise((r) => setTimeout(r, 0))
     expect(db.name).toBe('myherder_db_version-farm-b')
+    expect((await db.syncMeta.get(APP_VERSION_KEY))?.value).toBe(__APP_VERSION__)
+  })
+
+  it('is saved again when the same database is reopened (logout, then login to the same farm)', async () => {
+    await initDb('version-farm-c')
+    await new Promise((r) => setTimeout(r, 0))
+    // Logout with nothing queued deletes the farm database but keeps the Dexie instance
+    await closeDb()
+    await initDb('version-farm-c')
+    await new Promise((r) => setTimeout(r, 0))
     expect((await db.syncMeta.get(APP_VERSION_KEY))?.value).toBe(__APP_VERSION__)
   })
 })

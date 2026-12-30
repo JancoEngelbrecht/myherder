@@ -267,6 +267,7 @@ function formatDate(iso) {
 const devices = ref<DeviceRow[]>([])
 const devicesLoaded = ref(false)
 const currentVersion = ref<string | null>(null)
+// The server sends only devices behind or on an old version (filtered before its cap)
 const staleDevices = computed(() =>
   devices.value.filter((d) => d.status === 'behind' || d.status === 'old')
 )
@@ -274,7 +275,7 @@ const staleDevices = computed(() =>
 /** Its own request: a failure leaves the card out, never the health numbers. */
 async function loadDevices() {
   try {
-    const { data } = await api.get('/system/devices')
+    const { data } = await api.get('/system/devices', { params: { status: 'stale' } })
     devices.value = Array.isArray(data?.devices) ? data.devices : []
     currentVersion.value = data?.current_version ?? null
     devicesLoaded.value = true
