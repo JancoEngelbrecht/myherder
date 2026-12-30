@@ -29,7 +29,9 @@ exports.seed = async function (knex) {
   const reporters = [adminId, workerId]
 
   // Milkable cows: match the daily-kpis "expected" criteria (in milk: calved cows
-  // that are active/pregnant, not dry; seed 001 sets their cow phase)
+  // that are active/pregnant, not dry). Mark cows first: seed 001 does it too, but
+  // this seed can run on its own (--specific) on a herd that was never marked.
+  await markSeededCows(knex, DEFAULT_FARM_ID)
   const milkingCows = await knex('animals')
     .whereNull('deleted_at')
     .where('sex', 'female')
