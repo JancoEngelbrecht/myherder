@@ -130,17 +130,51 @@ function screenBundle(id, { getModuleInfo }) {
   return startsTheApp(id, getModuleInfo) ? 'core' : 'shared'
 }
 
-/** Statically imported (a chain of plain imports) from the entry, main.ts. */
+/**
+ * Statically imported (a chain of plain imports) from the entry, main.ts. Walks the
+ * importers until it meets the entry. Only complete answers are remembered: a "no"
+ * after the whole walk, a "yes" whenever one is found (a "no" decided halfway through
+ * an import cycle would be wrong).
+ */
 const startupCache = new Map()
-function startsTheApp(id, getModuleInfo, seen = new Set()) {
+function startsTheApp(id, getModuleInfo) {
   if (startupCache.has(id)) return startupCache.get(id)
-  if (seen.has(id)) return false // an import cycle: decided by another path
-  seen.add(id)
-  const info = getModuleInfo(id)
-  const result =
-    !!info && (info.isEntry || info.importers.some((i) => startsTheApp(i, getModuleInfo, seen)))
-  startupCache.set(id, result)
-  return result
+  const seen = new Set([id])
+  const todo = [id]
+  let found = false
+  while (todo.length && !found) {
+    const current = todo.pop()
+    const known = startupCache.get(current)
+    if (known === false) continue // its importers were all walked already
+    const info = getModuleInfo(current)
+    if (known === true || info?.isEntry) found = true
+    else
+      for (const importer of info?.importers ?? []) {
+        if (!seen.has(importer)) {
+          seen.add(importer)
+          todo.push(importer)
+        }
+      }
+  }
+  startupCache.set(id, found)
+  return found
+}
+
+/** Fails the build if the start-up code imports the screens-only bundle (it would load at start). */
+function checkBundles() {
+  return {
+    name: 'myherder-check-bundles',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.isEntry) continue
+        const shared = chunk.imports.filter((f) => /(^|\/)shared-[^/]*\.js$/.test(f))
+        if (shared.length) {
+          this.error(`${chunk.fileName} imports ${shared.join(', ')} at start (see screenBundle)`)
+        }
+      }
+    },
+  }
 }
 
 export default defineConfig(({ mode }) => ({
@@ -150,6 +184,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     vue(),
     versionFile(),
+    checkBundles(),
     VitePWA({
       // 'prompt': a new version waits until the farmer taps Update or leaves a
       // form screen (see src/composables/useAppUpdate.ts) — never mid-form

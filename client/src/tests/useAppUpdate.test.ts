@@ -354,6 +354,49 @@ describe('keepSavingApp', () => {
     unlisten()
   })
 
+  it('says so once a registration made here got the app saved', async () => {
+    const onSaved = vi.fn()
+    const stop = keepSavingApp(onSaved)
+    await tick() // registers
+    current = { active: {} }
+    await tick()
+    await tick()
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it('does not when the app was already saved without a retry', async () => {
+    const onSaved = vi.fn()
+    current = { active: {} }
+    const stop = keepSavingApp(onSaved)
+    await tick()
+    expect(onSaved).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('in a build: reloads once a retry saved the app, on leaving a screen, never onto a form', async () => {
+    vi.stubEnv('PROD', true)
+    const reload = vi.fn()
+    const realLocation = window.location
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...realLocation, reload },
+    })
+    try {
+      const { router } = await mountWith(Harness, '/')
+      await tick() // the retry registers
+      current = { active: {} }
+      await tick() // saved
+      await router.push('/milk') // a form: not now
+      expect(reload).not.toHaveBeenCalled()
+      await router.push('/animals')
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: realLocation })
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('does nothing in a browser without service workers', () => {
     delete (navigator as unknown as Record<string, unknown>).serviceWorker
     const stop = keepSavingApp()

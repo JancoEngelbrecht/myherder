@@ -75,11 +75,15 @@ function reportSaveError(error: unknown) {
  * every 30 s, and when the tab comes back into view or the signal returns, register
  * again if no worker is active, installing or waiting. Each attempt keeps the files
  * already saved (src/sw/saveAppFiles.ts). Stops once a worker is active.
+ * `onSaved` runs when a registration made here got the app saved: the page still
+ * holds the dropped one (vite-plugin-pwa's update banner and `pollForUpdates`), so
+ * the caller must pick up the new one.
  */
-export function keepSavingApp(): () => void {
+export function keepSavingApp(onSaved?: () => void): () => void {
   if (!('serviceWorker' in navigator)) return () => {}
   let intervalId: ReturnType<typeof setInterval> | null = null
   let busy = false
+  let registeredHere = false
 
   function stop() {
     if (intervalId) clearInterval(intervalId)
@@ -93,9 +97,14 @@ export function keepSavingApp(): () => void {
     busy = true
     try {
       const registration = await navigator.serviceWorker.getRegistration(SW_SCOPE)
-      if (registration?.active) return stop()
+      if (registration?.active) {
+        stop()
+        if (registeredHere) onSaved?.()
+        return
+      }
       if (registration?.installing || registration?.waiting) return
       await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE })
+      registeredHere = true
     } catch (error) {
       reportSaveError(error)
     } finally {
@@ -135,8 +144,16 @@ export function useAppUpdate() {
     },
     onRegisterError: reportSaveError,
   })
-  // Only a build has a service worker (none in `npm run dev` or the unit tests)
-  const stopSaving = import.meta.env.PROD ? keepSavingApp() : null
+  // Only a build has a service worker (none in `npm run dev` or the unit tests).
+  // When a retry saved the app, reload once at the next safe moment (as for an
+  // update: leaving a screen, never onto a form) so the plugin and the update
+  // checks start on the registration that now exists.
+  let reloadToPickUpSavedApp = false
+  const stopSaving = import.meta.env.PROD
+    ? keepSavingApp(() => {
+        reloadToPickUpSavedApp = true
+      })
+    : null
 
   let applying = false
   function applyUpdate() {
@@ -158,6 +175,7 @@ export function useAppUpdate() {
   const removeAfterEach = router.afterEach((to, from, failure) => {
     // Same screen with a new query/hash (filters, tabs) is not "moving on"
     if (failure || to.meta.form || to.path === from.path) return
+    if (reloadToPickUpSavedApp) return window.location.reload()
     applyUpdate()
   })
 

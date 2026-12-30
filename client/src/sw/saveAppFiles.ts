@@ -29,7 +29,7 @@ export interface SaveOptions {
   tries?: number
   /** Wait before try n+1 (ms), by try number (1-based). */
   retryDelayMs?: (tryNumber: number) => number
-  /** A single file download is abandoned after this long (a hung request must not stall the install). */
+  /** A file's download and storing is abandoned after this long (a hung request must not stall the install). */
   fileTimeoutMs?: number
   sleep?: (ms: number) => Promise<void>
 }
@@ -54,15 +54,28 @@ function isWrongFile(url: string, response: Response): boolean {
   return type.includes('text/html') && !path.endsWith('.html') && !path.endsWith('/')
 }
 
-async function fetchOne(
+/**
+ * Downloads one file and stores it, all within `timeoutMs`: the limit covers the
+ * body too (cache.put reads it), so a connection that stalls halfway through a
+ * file can't hang the install. On time-out the download is aborted, and the try
+ * fails even if the browser doesn't end the put.
+ */
+async function saveOne(
   file: AppFile,
+  cache: Cache,
   fetchFn: typeof fetch,
   timeoutMs: number
-): Promise<Response> {
+): Promise<void> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const response = await fetchFn(file.url, {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new DOMException(`no answer in ${timeoutMs} ms for ${file.url}`, 'TimeoutError'))
+    }, timeoutMs)
+  })
+  const save = async () => {
+    let response = await fetchFn(file.url, {
       credentials: 'same-origin',
       // A file with a revision (index.html, sw-custom.js, icons) has a fixed URL, so
       // skip the HTTP cache; hashed files may come from it (Workbox does the same)
@@ -72,7 +85,16 @@ async function fetchOne(
     if (response.status !== 200 || isWrongFile(file.url, response)) {
       throw new Error(`bad response ${response.status} for ${file.url}`)
     }
-    return response
+    // A redirected response can't answer a page load (the browser rejects it), so
+    // store a copy, as Workbox does
+    if (response.redirected) {
+      const { status, statusText, headers } = response
+      response = new Response(await response.blob(), { status, statusText, headers })
+    }
+    await cache.put(file.key, response)
+  }
+  try {
+    await Promise.race([save(), timedOut])
   } finally {
     clearTimeout(timer)
   }
@@ -104,8 +126,7 @@ export async function saveAppFiles(
       const file = missing[next++]
       for (let tryNumber = 1; ; tryNumber++) {
         try {
-          const response = await fetchOne(file, fetchFn, fileTimeoutMs)
-          await cache.put(file.key, response)
+          await saveOne(file, cache, fetchFn, fileTimeoutMs)
           fetched++
           break
         } catch (err) {

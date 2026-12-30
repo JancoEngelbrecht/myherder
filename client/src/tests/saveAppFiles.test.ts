@@ -154,11 +154,54 @@ describe('saveAppFiles', () => {
         tries: 1,
         fileTimeoutMs: 1000,
       })
-      const outcome = expect(saving).rejects.toThrow('aborted')
+      const outcome = expect(saving).rejects.toThrow('no answer in 1000 ms')
       await vi.advanceTimersByTimeAsync(1000)
       await outcome
     } finally {
       vi.useRealTimers()
     }
+  })
+  it('gives up on a download that stalls halfway through the file', async () => {
+    vi.useFakeTimers()
+    try {
+      // Headers arrive, then the body never finishes
+      const stalled = () =>
+        new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([1])) }), {
+          status: 200,
+          headers: { 'content-type': 'application/javascript' },
+        })
+      const cache = {
+        match: async () => undefined,
+        put: async (_key: string, res: Response) => {
+          await res.text() // a real Cache reads the whole body
+        },
+      } as unknown as Cache
+      const saving = saveAppFiles(files(1), cache, (async () => stalled()) as typeof fetch, {
+        ...noWait,
+        tries: 1,
+        fileTimeoutMs: 1000,
+      })
+      const outcome = expect(saving).rejects.toThrow('no answer in 1000 ms')
+      await vi.advanceTimersByTimeAsync(1000)
+      await outcome
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stores a copy of a redirected answer, not the redirected one', async () => {
+    const page = {
+      url: 'https://farm.test/index.html',
+      key: 'https://farm.test/index.html?__WB_REVISION__=1',
+    }
+    const redirected = ok('text/html')
+    Object.defineProperty(redirected, 'redirected', { value: true })
+    const { store, cache } = fakeCache()
+    await saveAppFiles([page], cache, (async () => redirected) as typeof fetch, noWait)
+    const saved = store.get(page.key)!
+    expect(saved).not.toBe(redirected)
+    expect(saved.redirected).toBe(false)
+    expect(saved.status).toBe(200)
+    expect(await saved.text()).toBe('x')
   })
 })
