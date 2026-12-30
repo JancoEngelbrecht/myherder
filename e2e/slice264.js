@@ -227,9 +227,10 @@ async function appLast({ browser, base, seed }) {
   const { page, context } = phone
   try {
     await countMessages(context)
-    // A file only the service worker asks for (the page loads it on the analytics screen)
+    // A file only the service worker asks for (the page loads it on the analytics
+    // screen): the analytics bundle (vite.config.js screenBundle)
     let held = null
-    await context.route(/\/assets\/AnalyticsView-[^/]*\.js/, (route) => {
+    await context.route(/\/assets\/analytics-[^/]*\.js/, (route) => {
       if (!held) held = route
       else route.fallback().catch(() => {})
     })
