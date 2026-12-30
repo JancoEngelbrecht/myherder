@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import BreedingEventCard from '../components/molecules/BreedingEventCard.vue'
 
 const mockRouter = { push: vi.fn(), back: vi.fn() }
@@ -23,6 +24,7 @@ const MOCK_EVENT = {
 
 describe('BreedingEventCard', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     vi.clearAllMocks()
   })
 
@@ -90,5 +92,49 @@ describe('BreedingEventCard', () => {
     })
     expect(wrapper.find('.event-date').text()).toMatch(/^15 \S+ 2026$/)
     expect(wrapper.text()).toMatch(/19 \S+ 2026/)
+  })
+
+  describe('linked calves', () => {
+    const CALVING = {
+      ...MOCK_EVENT,
+      event_type: 'calving',
+      sire_name: null,
+      expected_preg_check: null,
+    }
+
+    it('shows no calf row when no calf is linked', () => {
+      const wrapper = mount(BreedingEventCard, { props: { event: CALVING } })
+      expect(wrapper.find('.linked-calves').exists()).toBe(false)
+    })
+
+    it('shows each linked calf tag with its sex mark', () => {
+      const wrapper = mount(BreedingEventCard, {
+        props: {
+          event: CALVING,
+          calves: [
+            { id: 'k1', tag_number: '26017', sex: 'male' },
+            { id: 'k2', tag_number: '26018', sex: 'female' },
+          ],
+        },
+      })
+      const chips = wrapper.findAll('.calf-chip')
+      expect(chips).toHaveLength(2)
+      expect(chips[0].text()).toContain('26017')
+      expect(chips[0].text()).toContain('♂')
+      expect(chips[1].text()).toContain('♀')
+    })
+
+    it('opens the calf, not the mother, when a calf tag is tapped', async () => {
+      const wrapper = mount(BreedingEventCard, {
+        props: {
+          event: CALVING,
+          showCow: true,
+          calves: [{ id: 'k1', tag_number: '26017', sex: 'male' }],
+        },
+      })
+      await wrapper.find('.calf-chip').trigger('click')
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      expect(mockRouter.push).toHaveBeenCalledWith('/animals/k1')
+    })
   })
 })
