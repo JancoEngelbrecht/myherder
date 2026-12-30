@@ -18,10 +18,19 @@ import { join, relative, resolve } from 'node:path'
 const APP_SOURCES = ['src', 'public', 'index.html', 'vite.config.js', 'package-lock.json']
 const NOT_APP = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[jt]sx?$/
 
-/** Runs git without a shell (quoting differs between cmd.exe and sh). */
+/**
+ * Runs git without a shell (quoting differs between cmd.exe and sh). Without the GIT_*
+ * variables a git hook sets (the pre-commit build): with GIT_DIR set, git takes this
+ * folder for the repo root, so `src` would mean the root's src and the version
+ * would come from the wrong commit.
+ */
 function git(...args) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
+  )
   return execFileSync('git', args, {
     cwd: import.meta.dirname,
+    env,
     stdio: ['ignore', 'pipe', 'ignore'],
   })
     .toString()
