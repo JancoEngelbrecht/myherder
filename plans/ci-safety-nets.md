@@ -88,7 +88,7 @@ Inside `checks.yml`:
   - [ ] `actions/upload-artifact@v4` with the log dir, `if: failure()`, retention 7 days.
 - [ ] `deploy.yml`: replace the `quality-gates` job with `checks: uses: ./.github/workflows/checks.yml`. Set `deploy: needs: checks`, so the deploy waits for **both** jobs.
 - [ ] `concurrency: { group: checks-${{ github.ref }}, cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} }` in `checks.yml` (never cancel a main run).
-- [ ] **Deploy lock:** on the `deploy` job in `deploy.yml`, set `concurrency: { group: production-deploy, cancel-in-progress: false }`. A second push to main waits for the first deploy to finish and never runs alongside it. This was already a gap before this plan; longer pipelines make it more likely.
+- [ ] **Deploy lock:** at the **workflow level** of `deploy.yml`, set `concurrency: { group: production-deploy, cancel-in-progress: false }`. A second push to main waits until the first whole run (checks + deploy) is finished, so deploys go live in push order. (Built first on the deploy job only; /code-review found that a later push's checks could then finish first and the older deploy go live last.) This was already a gap before this plan; longer pipelines make it more likely.
 - [ ] Keep Phase 35's `fetch-depth: 0` on the deploy job's checkout.
 - [ ] Docs: `docs/reference/testing-ci.md` lists each safety net, when it runs, and whether it blocks the deploy (the table from the explanation, kept up to date by every slice).
 
@@ -96,7 +96,7 @@ Inside `checks.yml`:
 
 1. `npm run test:mysql` passes locally first (if not, fixing that is a separate task; don't turn on a red gate).
 2. Push the branch (no deploy, since it's not main). The `checks` run shows both jobs green, and the mysql job reports every test file passed on MySQL, including `analytics/…` (69 on main 8c1b3dc9).
-3. Confirm the deploy lock: the deploy job's page in Actions shows the `production-deploy` concurrency group.
+3. Confirm the deploy lock: a second push to main while a run is busy shows as waiting for `production-deploy` in Actions.
 4. Deliberately break one MySQL-only thing on a throw-away branch (e.g. a test comparing a DECIMAL with `===`). The mysql job goes red and the log artifact is downloadable. Delete the branch afterwards.
 
 **Commit:** `ci: shared checks workflow; backend tests also run on MariaDB, on every branch; one deploy at a time`
@@ -255,3 +255,4 @@ Why: migrations are tested on empty test databases. The real risk is real data, 
 - 2026-12-30: audited against origin/main 3e01f446 + phase-35-app-versions: PASS WITH CHANGES. Fixes applied: start after Phase 35 merge; no `ops` commit type; test-mysql includes `analytics/`; deploy concurrency lock; zero/missing base in S3; S7 runs from DEPLOY_DIR with node_modules link, rollback check is a warning; knip config for TS before gating; own limiter for /api/health and why not /api/sync/health; smoke checks /version.json; PREVIOUS pointer; GHSA ids; PRs from forks only. Out of scope, noted: the push e2e image uses Node 22, prod uses 24.
 - 2026-12-30: Phase 35 merged (main 8c1b3dc9). S1 built in worktree `myherder.worktrees/phase-37`. Main now holds 69 backend test files (4 in `analytics/`), all green on MariaDB locally. A plain fresh MariaDB container took 518 s for the suite; on a RAM disk with `innodb-flush-log-at-trx-commit=0` + `innodb-doublewrite=0` it took 73 s (sql_mode unchanged), so CI uses that. **Found:** main has `npm run test:prod-e2e` (Phase 26.T: production stack in Docker, Playwright at phone size, 5 network profiles, `--smoke`, `--update-from`). Re-plan S2 and S8 on it before building them: it may replace the weak-signal job and the mobile profile.
 - 2026-12-30: branch CI run 52780897428 green: `quality-gates` 3m23s, `mysql` 2m20s alongside it (69/69 on MariaDB), so deploys get no slower. Still open for S1: the deliberate-break check (verify 4) and seeing the deploy lock on the first main deploy (verify 3).
+- 2026-12-30: /code-review on the branch: 1 finding (job-level lock didn't keep push order). Fixed: lock moved to the workflow level of `deploy.yml`.

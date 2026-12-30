@@ -6,7 +6,7 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 
 - **Git hooks (your machine, `.husky/`):** pre-commit runs lint-staged and rebuilds `client/dist` when `client/src` changed; commit-msg runs commitlint (conventional types only: `feat`, `fix`, `ci`, `test`, `docs`, `chore`, `build`, `refactor`, `perf`, `style`, `revert`); pre-push runs the backend and frontend tests and refuses while `client/` has uncommitted changes. Hooks don't run in a git worktree: run the checks by hand there.
 - **`checks.yml` (GitHub Actions):** runs for every push to a branch other than main, and for pull requests from forks. A newer push to the same branch cancels the older run.
-- **`deploy.yml`:** on a push to main it first calls `checks.yml`; the deploy starts only when **every** job there passed. Only one deploy runs at a time (`concurrency: production-deploy`): a second push waits for the first.
+- **`deploy.yml`:** on a push to main it first calls `checks.yml`; the deploy starts only when **every** job there passed. One whole run (checks + deploy) at a time, in push order (workflow-level `concurrency: production-deploy`): a later push waits until the earlier run is finished; while it waits, a newer push replaces it. A lock on the deploy job alone would not keep push order (a later push's checks can finish first).
 
 ## The nets
 
