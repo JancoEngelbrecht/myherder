@@ -254,8 +254,15 @@ jobs:
             echo "::warning::Update test skipped: the earlier version ($base) is not known here"
             exit 0
           fi
-          if [ -z "$ASKED" ] && git diff --quiet "$base" HEAD -- client/dist; then
-            echo "::notice::Update test skipped: the app is the same as in $base (server-only change)"
+          # What changed the app: on main, this push since the live version; on a branch or
+          # PR, the branch's own commits since it split from main (main moving on alone is
+          # no reason to test, and would test a downgrade)
+          since="$base"
+          if [ "$REF" != refs/heads/main ] || [ "$EVENT" = pull_request ]; then
+            since=$(git merge-base "$base" HEAD)
+          fi
+          if [ -z "$ASKED" ] && git diff --quiet "$since" HEAD -- client/dist; then
+            echo "::notice::Update test skipped: this change does not touch the app (client/dist)"
             exit 0
           fi
           echo "base=$(git rev-parse "$base")" >> "$GITHUB_OUTPUT"
