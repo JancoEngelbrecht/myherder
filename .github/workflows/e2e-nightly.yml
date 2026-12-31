@@ -5,7 +5,8 @@ name: E2E nightly
 # scripts/prod-e2e-parallel.js runs on its own machine, so the groups overlap without
 # sharing a CPU (sharing would make the timers flaky). Never deploys and never blocks a
 # deploy; GitHub emails the repo owner when a scheduled run fails. A red run can be
-# repeated locally: the flapping seed is printed in its log (`--seed <n>`).
+# repeated locally: the flapping seed is printed in its log (`--seed <n>`). Also runs the
+# push delivery test (scripts/push-e2e.js) every night.
 
 on:
   schedule:
@@ -144,3 +145,24 @@ jobs:
           path: ws-shots/
           if-no-files-found: ignore
           retention-days: 7
+
+  push-e2e:
+    # Every night as well, not only when alert code changed (checks.yml): a new Node,
+    # MariaDB or Docker image on GitHub's machines could break delivery on its own
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Push delivery test (real alert cron, fake clock, fake push service)
+        run: npm run test:push-e2e

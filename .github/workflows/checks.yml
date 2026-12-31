@@ -315,3 +315,63 @@ jobs:
           path: plans/phase-26-reports/screens/
           if-no-files-found: ignore
           retention-days: 7
+
+  push-e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    # Blocking: it runs on a fake clock, so no real-time waits that could flake
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # compares with the earlier version
+
+      - name: Did phone alert (push) code change?
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Run anyway when there is nothing sure to compare with: run by hand, a branch's first
+          # push, or the earlier commit is gone (force push)
+          if [ "$EVENT" = workflow_dispatch ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" = pull_request ]; then base="$PR_BASE"
+          elif [ "$REF" = refs/heads/main ]; then base="$BEFORE"
+          else base=origin/main; fi
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
+            || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "::notice::Push delivery test runs: no earlier version to compare with ($base)"
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # main: this push since the live version; a branch or PR: its own commits since it
+          # split from main (main moving on alone is no reason to test)
+          since="$base"
+          if [ "$REF" != refs/heads/main ] || [ "$EVENT" = pull_request ]; then
+            since=$(git merge-base "$base" HEAD)
+          fi
+          # Everything the alert cron and push sending use, the test itself, and the
+          # dependencies (a web-push upgrade could break delivery)
+          if git diff --name-only "$since" HEAD | grep -qE \
+            '^(server/cron/|server/services/breedingAlert|server/services/breedingDueService|server/helpers/push|server/helpers/farmTime|server/helpers/lifePhase|server/helpers/breedingSchemas|server/services/writes/jsonColumns|server/config/env|knexfile\.js$|server/routes/push|server/routes/breedingAlerts|server/migrations/|docker/push-e2e/|scripts/push-e2e\.js|package(-lock)?\.json$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Push delivery test skipped: this change does not touch phone alert code"
+          fi
+
+      - name: Set up Node.js
+        if: steps.changed.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.changed.outputs.run == 'true'
+        run: npm ci
+
+      - name: Push delivery test (real alert cron, fake clock, fake push service)
+        if: steps.changed.outputs.run == 'true'
+        run: npm run test:push-e2e
+        timeout-minutes: 15

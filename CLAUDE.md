@@ -27,7 +27,7 @@ cd client && npm run test:run    # frontend (Vitest); one file: npx vitest run s
 npm run test:weak-signal  # Playwright, weak/no signal (~10 min; `-- main late` runs only those). Build client first
 npm run test:prod-e2e     # production stack in Docker, 5 network profiles (~30 min); `-- --slice 26.4`, `-- --update-from origin/main`, `-- --dist client/dist`; CI: smoke/data truth every push, update test when the app changed, whole suite nightly (testing-ci.md)
 npm run test:first-save   # the app gets saved on a dropping connection (~3 min). Build client first
-npm run test:push-e2e     # Docker push delivery test
+npm run test:push-e2e     # Docker push delivery test; CI: when alert/push code changed (blocking) + nightly
 
 npm run lint              # lint:fix to repair
 npm run typecheck         # server; client: npm --prefix client run typecheck
