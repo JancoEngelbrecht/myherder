@@ -12,7 +12,6 @@ export const ALERT_TYPES = [
   'overdue',
   'heifer_ready',
 ] as const
-export type AlertType = (typeof ALERT_TYPES)[number]
 
 /** Namespace of mute ids: same as MUTE_NS in server/helpers/constants.ts (server test checks). */
 const MUTE_NS = '6f1d5a52-3c1e-4b7a-9d2f-8a4c0e7b1d93'

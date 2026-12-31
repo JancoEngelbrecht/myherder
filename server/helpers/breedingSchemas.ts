@@ -2,7 +2,6 @@ import Joi, { ObjectSchema } from 'joi'
 const { ISO_DATE_RE } = require('./constants')
 
 export const PREG_CHECK_METHODS = ['manual', 'ultrasound', 'blood_test'] as const
-export type PregCheckMethod = (typeof PREG_CHECK_METHODS)[number]
 
 // Status transitions triggered by certain event types
 export const STATUS_TRANSITIONS: Record<string, string> = {
@@ -38,7 +37,6 @@ export const VALID_EVENT_TYPES = [
   'abortion',
   'dry_off',
 ] as const
-export type ValidEventType = (typeof VALID_EVENT_TYPES)[number]
 
 // Phase 20E: an alert raised by an event's expected date clears once the animal
 // has a LATER event (event_date >) of one of these types; a later positive check

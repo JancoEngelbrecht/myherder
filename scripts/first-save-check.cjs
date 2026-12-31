@@ -25,7 +25,7 @@ const fs = require('fs')
 const http = require('http')
 const os = require('os')
 const path = require('path')
-const { chromium } = require('playwright')
+const { chromium } = require('@playwright/test')
 
 const DIST = path.resolve(
   process.env.FIRST_SAVE_DIST || path.join(__dirname, '..', 'client', 'dist')

@@ -1,16 +1,23 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["server/app.js"],
-      "project": ["server/**/*.js", "!server/tests/**"]
+      "entry": [
+        "app.js",
+        "server/app.ts",
+        "server/cron/*.{js,ts}",
+        "server/scripts/*.{js,ts}",
+        "server/seeds/*.js",
+        "server/migrations/*.js",
+        "server/tests/**/*.{js,ts}",
+        "scripts/*.{js,cjs}"
+      ],
+      "project": ["server/**/*.{js,ts}"]
     },
     "client": {
-      "project": ["src/**/*.{js,vue}"],
-      "ignoreDependencies": ["@fontsource/dm-sans", "@fontsource/jetbrains-mono"],
-      "entry": ["src/sw.js"]
+      "project": ["src/**/*.{js,ts,vue}"],
+      "ignoreDependencies": ["@fontsource/dm-sans", "@fontsource/jetbrains-mono"]
     }
   },
-  "ignore": ["server/config/env.js"],
   "ignoreExportsUsedInFile": true
 }

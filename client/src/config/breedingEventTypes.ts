@@ -64,6 +64,7 @@ export const PREGNANCY_END_EVENTS: readonly string[] = [
 /**
  * Alert types of an event that can be dismissed one by one (Phase 25,
  * `dismissed_alerts`). Mirrors DISMISSABLE_ALERTS in server/helpers/breedingSchemas.ts.
+ * @public read by server/tests/clientParity.test.ts, which knip cannot trace
  */
 export const DISMISSABLE_ALERTS: readonly string[] = ['heat', 'preg_check', 'calving', 'dry_off']
 

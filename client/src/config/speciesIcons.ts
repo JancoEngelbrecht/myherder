@@ -54,13 +54,3 @@ const FALLBACK_ICONS: SpeciesIconSet = {
 export function getSpeciesIcons(speciesCode: string): SpeciesIconSet {
   return SPECIES_ICONS[speciesCode] ?? FALLBACK_ICONS
 }
-
-/**
- * Get a single icon name for a species+sex combination.
- * @param speciesCode - e.g. 'cattle', 'sheep'
- * @param sex - 'female', 'male', or 'young'
- */
-export function getSpeciesIcon(speciesCode: string, sex: keyof SpeciesIconSet = 'default'): string {
-  const icons = getSpeciesIcons(speciesCode)
-  return icons[sex] ?? icons.default
-}

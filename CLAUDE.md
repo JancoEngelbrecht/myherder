@@ -32,7 +32,8 @@ npm run test:push-e2e     # Docker push delivery test; CI: when alert/push code 
 npm run lint              # lint:fix to repair
 npm run typecheck         # server; client: npm --prefix client run typecheck
 npm run format:check      # Prettier; `npm run format` to write
-npm run knip              # dead code
+npm run knip              # dead code (knip 6, blocks the deploy); used only in an untraceable way: `@public` + reason
+node scripts/audit-check.js  # security audit of shipped packages (server + app); exceptions: .audit-allowlist.json (testing-ci.md)
 
 npm run cron:alerts       # breeding push alerts; `-- --dry-run` sends nothing (prod setup: breeding.md)
 npm run cron:retention    # trims audit_log (>2y), sync_log + sync_tombstones (>90d); `-- --dry-run` counts only. Prod cron needs NODE_ENV=production

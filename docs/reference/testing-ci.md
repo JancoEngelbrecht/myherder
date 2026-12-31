@@ -19,8 +19,9 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 | Frontend tests                           | `cd client && npm run test:run`                   | yes                                 | yes                |
 | Boot test (compiled server starts)       | (CI step)                                         | yes                                 | yes                |
 | **Backend tests on MariaDB 11.4**        | `npm run test:mysql`                              | yes (`mysql`)                       | yes                |
-| Dependency audit                         | `npm audit --audit-level=high`                    | yes                                 | no (warns only)    |
-| Dead code (knip)                         | `npm run knip`                                    | yes                                 | no (warns only)    |
+| Security audit, shipped packages         | `node scripts/audit-check.js`                     | yes                                 | not yet (warns)    |
+| Security audit, dev tools                | `npm audit --audit-level=high`                    | yes                                 | no (warns only)    |
+| **Dead code (knip)**                     | `npm run knip`                                    | yes                                 | yes                |
 | **Push delivery e2e (Docker)**           | `npm run test:push-e2e`                           | when alert code changed; nightly    | yes, when it runs  |
 | **Prod-stack e2e: smoke**                | `npm run test:prod-e2e -- --smoke`                | yes (`e2e`)                         | yes                |
 | Prod-stack e2e: data truth               | `npm run test:prod-e2e -- --data-truth`           | yes (`e2e`)                         | not yet (warns)    |
@@ -54,3 +55,10 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 
 - **`push-e2e` job (`checks.yml`):** runs only when the change touches phone alert code: `server/cron/`, `server/services/breedingAlert*`, `server/services/breedingDueService*`, `server/helpers/push*`, `server/helpers/farmTime*`, `server/helpers/lifePhase*`, `server/helpers/breedingSchemas*`, `server/services/writes/jsonColumns*`, `server/config/env*`, `knexfile.js`, `server/routes/push*`, `server/routes/breedingAlerts*`, `server/migrations/`, `docker/push-e2e/`, `scripts/push-e2e.js`, or the root `package.json` / `package-lock.json` (a web-push upgrade). Compared like the update test: on main since the live version, on a branch its own commits since it split from main. Runs anyway when started by hand or when there is nothing to compare with (a branch's first push, a force push). Otherwise it skips with a notice, which counts as passed for the deploy. Code it uses that is not on the list (for example a new helper) needs adding to the pattern in the job.
 - **Nightly (`e2e-nightly.yml`):** runs every night regardless, so a change on GitHub's machines (Node, Docker, MariaDB image) is noticed without a code change.
+
+## Security audit and dead code
+
+- **`scripts/audit-check.js`:** `npm audit --omit=dev` for the root (server) and `client/` (bundled into the app on every device). Fails on any high or critical advisory not listed in `.audit-allowlist.json`, and on an allowlist entry that has expired or misses a field. Entry: `{ "id": "GHSA-…", "package": "…", "reason": "…", "expires": "YYYY-MM-DD" }`; `id` is the GHSA id from the advisory URL. A listed advisory that no longer appears is reported as a note: remove the entry. **Warns only** until the backlog found on 2026-12-31 (41 advisories, nearly all fixable without a major version) is cleared by the safe package update step; then its `continue-on-error` goes.
+- **Urgent fix past a brand-new advisory with no fix yet:** add an allowlist entry with a 14-day expiry and a reason, in the same commit. When it expires the check fails again, so it can't be forgotten.
+- **Dev tools:** `npm audit --audit-level=high` over everything, warning only: they never reach production.
+- **knip (v6, blocking):** checks the server's TypeScript (knip 5 did not follow `require()` in `.ts` files and saw nothing), scripts, migrations, seeds and server tests as entries, and the client. An export used only in a way knip cannot trace gets `@public` in its doc comment with the reason (see `DISMISSABLE_ALERTS` in `client/src/config/breedingEventTypes.ts`). Unused code it finds is removed, or kept with such a reason.
