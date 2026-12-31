@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                         |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------ |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a   |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)           |
-| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | IN PROGRESS (built, CI verify) |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                        |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                        |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                        |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                        |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                        |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
+| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                      |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                      |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                      |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -318,3 +318,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2026-12-31: a plain branch push ran the update test (40/40) although the branch never touched the app: main had moved on (5f6b3474), so `client/dist` differed. On a branch or PR the change is now measured from the merge-base; the update itself still starts from the live version.
 - 2026-12-31: S2 merged and DEPLOYED (main d5c94cf4; user chose to merge without /code-review). Deploy run: e2e job 7 min, update test skipped (app unchanged), deploy green. First nightly run (52944743533, dispatched by hand) took 19 min in all: core 7, s261 18, s264 8, s31a 15, s31b 4, baseline 3.5, tooold 1.5 min. **Flake:** `baseline good` failed once (67/68): 5 GETs of the animal-detail screen ended `net::ERR_ABORTED` on the good network, not cut off by a `goto` the collector knows about; the rerun passed 68/68. Nightly only, never blocks. If it comes back, look at what aborts those reads (the app's own cancel on leaving a screen vs the collector's `leftAt` window in `e2e/browser.js`).
 - 2026-12-31: S3 built. Changes from the plan: the no-change run is in `e2e-nightly.yml` every night instead of a weekly `schedule` (minutes are free; one scheduled workflow); no `build:server` step (`push-e2e.js` runs tsc itself); branches compare their own commits since the merge-base with main (as S2b), so every later push of a branch that touched alert code runs it again; the watch list gained what the alert code imports: `helpers/lifePhase`, `helpers/breedingSchemas`, `services/writes/jsonColumns`, `config/env`, `knexfile.js`, plus `server/migrations/` and the root `package(-lock).json`. Local run: 46/46 in 71 s.
+- 2026-12-31: S3 verified in CI: branch push (no alert code changed) skipped with the notice in seconds; run by hand (52955872950) 46/46 in 66 s, alongside the e2e job (5.5 min), so no longer deploys. Not yet seen: a real push that changes alert code (the pattern was checked locally on sample paths); the first nightly run after the merge covers the nightly job.
