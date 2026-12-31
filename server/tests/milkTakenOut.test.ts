@@ -14,10 +14,11 @@ const {
   tokenForFarm,
 } = require('./helpers/setup')
 const { adminToken, workerTokenWith } = require('./helpers/tokens')
-const { localDate } = require('../routes/analytics/helpers')
+// The farm's date, as the routes use: the machine's own date differs on a UTC machine 00:00-02:00 SAST
+const { farmClock } = require('../helpers/farmTime')
 
 const MILK = ['can_record_milk']
-const today = () => localDate(new Date())
+const today = () => farmClock().date
 
 const post = (body: Record<string, unknown>, token: string = adminToken()) =>
   request(app)

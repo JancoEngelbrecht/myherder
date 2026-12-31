@@ -7,7 +7,8 @@ const app = require('../app')
 const db = require('../config/database')
 const { ADMIN_ID, DEFAULT_FARM_ID, seedUsers } = require('./helpers/setup')
 const { adminToken } = require('./helpers/tokens')
-const { localDate } = require('../routes/analytics/helpers')
+// The farm's date, as the routes use: the machine's own date differs on a UTC machine 00:00-02:00 SAST
+const { farmClock } = require('../helpers/farmTime')
 
 const DATES = ['2018-05-01', '2018-05-02', '2018-05-03']
 const RANGE = 'from=2018-05-01&to=2018-05-31'
@@ -169,7 +170,7 @@ it('top and bottom producers still count calf milk (milk given)', async () => {
 })
 
 it('daily KPIs count usable milk only', async () => {
-  const today = localDate(new Date())
+  const today = farmClock().date
   const cow = await createAnimal('US-TODAY')
   const other = await createAnimal('US-TODAY-CALF')
   await milking(cow, today, 'morning', 11, 'used')
