@@ -1,3 +1,5 @@
+// @vitest-environment node
+// The worker code runs without a page: plain Node gives the real fetch Response/Blob (jsdom's Blob breaks new Response(blob) on Node 24).
 import { describe, it, expect, vi } from 'vitest'
 import { saveAppFiles, type AppFile } from '../sw/saveAppFiles'
 
