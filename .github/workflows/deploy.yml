@@ -74,117 +74,50 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
 
-      - name: Upload deploy tarball
+      - name: SSH options for the server
         run: |
-          # Upload to user's home dir — always writable on cPanel shared hosting
-          # (some cPanel hosts restrict /tmp). Skip known_hosts dance — trust IP.
-          scp \
-            -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null \
-            -o ConnectTimeout=30 \
-            deploy.tar.gz \
-            myherder@myherder.co.za:/home/myherder/deploy.tar.gz
+          # Trust the host without a known_hosts entry (shared hosting IP), fail fast on no answer
+          mkdir -p ~/.ssh
+          printf 'Host myherder.co.za\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ConnectTimeout 30\n' >> ~/.ssh/config
+
+      - name: Upload deploy tarball and scripts
+        run: |
+          # To the home dir: always writable on cPanel shared hosting (some hosts restrict /tmp)
+          ssh myherder@myherder.co.za 'mkdir -p ~/deploy-scripts'
+          scp deploy.tar.gz myherder@myherder.co.za:/home/myherder/deploy.tar.gz
+          scp scripts/deploy/*.sh myherder@myherder.co.za:/home/myherder/deploy-scripts/
           echo "Upload OK"
 
-      - name: Run remote deploy
-        env:
-          GITHUB_SHA: ${{ github.sha }}
+      - name: Run remote deploy (scripts/deploy/remote-deploy.sh)
+        id: remote
         run: |
-          ssh \
-            -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null \
-            -o ConnectTimeout=30 \
-            myherder@myherder.co.za \
-            "GITHUB_SHA='${GITHUB_SHA}' bash -s" << 'DEPLOY'
-            set -euo pipefail
+          # Saves the live release, backs up the database when migrations are pending, deploys.
+          # pipefail: the default shell lacks it, and `| tee` would hide a failed deploy
+          set -o pipefail
+          # shellcheck disable=SC2029 # the commit is meant to expand here, before ssh
+          ssh myherder@myherder.co.za "bash ~/deploy-scripts/remote-deploy.sh '$GITHUB_SHA'" | tee remote.log
+          pending=$(grep -o '^PENDING_MIGRATIONS=[0-9]*' remote.log | cut -d= -f2)
+          echo "pending=${pending:-unknown}" >> "$GITHUB_OUTPUT"
 
-            DEPLOY_DIR=/home/myherder/repositories/myherder
-            TARBALL=/home/myherder/deploy.tar.gz
+      - name: Post-deploy smoke test (scripts/deploy/smoke.sh)
+        id: smoke
+        continue-on-error: true # a failure is handled by the two steps below
+        run: bash scripts/deploy/smoke.sh https://myherder.co.za "$GITHUB_SHA" client/dist/version.json
 
-            echo ">>> [1/8] Activating nodevenv"
-            set +u
-            source /home/myherder/nodevenv/repositories/myherder/24/bin/activate
-            set -u
-
-            echo ">>> [2/8] Verifying tarball exists"
-            if [ ! -f "$TARBALL" ]; then
-              echo "FATAL: $TARBALL not found" >&2
-              exit 1
-            fi
-            ls -lh "$TARBALL"
-
-            echo ">>> [3/8] Entering deploy dir"
-            cd "$DEPLOY_DIR"
-            if [ "$(pwd)" != "$DEPLOY_DIR" ]; then
-              echo "FATAL: cwd is $(pwd), expected $DEPLOY_DIR" >&2
-              exit 1
-            fi
-
-            echo ">>> [4/8] Stopping app (pkill lsnode)"
-            pkill -u myherder -f 'lsnode:' 2>/dev/null || true
-
-            echo ">>> [5/9] Clean-slate: removing everything except .env, .htaccess, tmp/, node_modules symlink"
-            # node_modules is a CloudLinux-managed symlink into the nodevenv —
-            # never delete it, or the Node.js Selector breaks.
-            find . -maxdepth 1 -mindepth 1 \
-              ! -name '.env' \
-              ! -name '.htaccess' \
-              ! -name 'tmp' \
-              ! -name 'node_modules' \
-              -exec rm -rf {} +
-            echo "After clean:"
-            ls -la
-
-            echo ">>> [6/9] Extracting tarball"
-            tar xzf "$TARBALL"
-            rm -f "$TARBALL"
-            mkdir -p tmp
-            echo "After extract:"
-            ls -la
-
-            echo ">>> [7/9] Installing production deps into nodevenv"
-            # --ignore-scripts skips the husky prepare hook (dev-only tool)
-            npm ci --omit=dev --ignore-scripts
-
-            echo ">>> [8/9] Running migrations"
-            npx knex migrate:latest --env production
-
-            echo ">>> [9/9] Restarting Passenger"
-            touch tmp/restart.txt
-
-            echo "Deployed commit: ${GITHUB_SHA:-unknown}"
-          DEPLOY
-
-      - name: Post-deploy smoke test
-        env:
-          SITE: https://myherder.co.za
+      - name: Smoke test failed and no migration ran - roll the code back
+        if: steps.smoke.outcome == 'failure' && steps.remote.outputs.pending == '0'
         run: |
-          # Proves the NEW build is live, not only that something answers: the server commit,
-          # the database, the built app and its files, and the app version devices update to.
-          # Retries for up to 60 s while Passenger starts the new process.
-          want_version=$(cat client/dist/version.json)
-          check() {
-            health=$(curl -fsS --max-time 10 "$SITE/api/health") || { echo "health: no answer"; return 1; }
-            [ "$(echo "$health" | jq -r '.db')" = true ] || { echo "health: database not ok ($health)"; return 1; }
-            commit=$(echo "$health" | jq -r '.commit')
-            [ "$commit" = "$GITHUB_SHA" ] || { echo "health: commit $commit, expected $GITHUB_SHA (old process?)"; return 1; }
-            page=$(curl -fsS --max-time 10 "$SITE/") || { echo "app page: no answer"; return 1; }
-            echo "$page" | grep -q '<div id="app"' || { echo "app page: no app root"; return 1; }
-            asset=$(echo "$page" | grep -o '/assets/[^"]*\.js' | head -1)
-            [ -n "$asset" ] || { echo "app page: no script found"; return 1; }
-            curl -fsS --max-time 10 -o /dev/null "$SITE$asset" || { echo "app script $asset: not served"; return 1; }
-            for f in /sw.js /sw-custom.js; do
-              curl -fsS --max-time 10 -o /dev/null "$SITE$f" || { echo "$f: not served"; return 1; }
-            done
-            live_version=$(curl -fsS --max-time 10 -H 'Cache-Control: no-cache' "$SITE/version.json") || { echo "version.json: no answer"; return 1; }
-            [ "$(echo "$live_version" | jq -c .)" = "$(echo "$want_version" | jq -c .)" ] \
-              || { echo "version.json: $live_version, expected $want_version"; return 1; }
-            echo "Smoke test passed: commit $commit, database ok, app $asset served, version $want_version"
-          }
-          for i in $(seq 1 12); do
-            echo "Attempt $i:"
-            if check; then exit 0; fi
-            sleep 5
-          done
-          echo "Smoke test FAILED: the new build is not fully live after 60 s"
+          set -o pipefail
+          ssh myherder@myherder.co.za 'bash ~/deploy-scripts/rollback.sh' | tee rollback.log
+          target=$(grep -o '^ROLLED_BACK_TO=.*' rollback.log | cut -d= -f2)
+          echo "::error::Deploy of $GITHUB_SHA failed its smoke test; the code was rolled back to $target (database untouched)"
+          bash scripts/deploy/smoke.sh https://myherder.co.za "$target"
+          exit 1
+
+      - name: Smoke test failed after a migration - no automatic rollback
+        if: steps.smoke.outcome == 'failure' && steps.remote.outputs.pending != '0'
+        env:
+          PENDING: ${{ steps.remote.outputs.pending }}
+        run: |
+          echo "::error::Deploy of $GITHUB_SHA failed its smoke test after running $PENDING migration(s). No automatic rollback: old code on the new database may write wrong data. Check the site now; runbook: docs/reference/testing-ci.md (Something broke after a deploy). The pre-deploy dump is ~/backups/pre-deploy-$GITHUB_SHA.sql.gz"
           exit 1

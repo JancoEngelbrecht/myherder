@@ -22,6 +22,7 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 | **Security audit, shipped packages**     | `node scripts/audit-check.js`                     | yes                                 | yes                |
 | Security audit, dev tools                | `npm audit --audit-level=high`                    | yes                                 | no (warns only)    |
 | **Dead code (knip)**                     | `npm run knip`                                    | yes                                 | yes                |
+| **Deploy scripts (shellcheck)**          | `shellcheck -x scripts/deploy/*.sh`               | yes                                 | yes                |
 | **Push delivery e2e (Docker)**           | `npm run test:push-e2e`                           | when alert code changed; nightly    | yes, when it runs  |
 | **Prod-stack e2e: smoke**                | `npm run test:prod-e2e -- --smoke`                | yes (`e2e`)                         | yes                |
 | Prod-stack e2e: data truth               | `npm run test:prod-e2e -- --data-truth`           | yes (`e2e`)                         | not yet (warns)    |
@@ -30,7 +31,7 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 | Prod-stack e2e: whole suite (7 groups)   | `npm run test:prod-e2e:parallel`                  | nightly                             | no                 |
 | Weak signal, `tooold` scenario           | `npm run test:weak-signal -- tooold`              | nightly                             | no                 |
 | Weak signal, other scenarios             | `npm run test:weak-signal`                        | via the suite's slice 26.1          | no                 |
-| Post-deploy smoke test                   | (CI step, see below)                              | yes, after the deploy               | n/a (already live) |
+| Post-deploy smoke test                   | `scripts/deploy/smoke.sh`                         | yes, after the deploy               | n/a (already live) |
 
 ## Backend tests on MariaDB
 
@@ -72,4 +73,23 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 3. `/sw.js` and `/sw-custom.js` are served.
 4. `/version.json` equals the `client/dist/version.json` that same job built (the app version devices update to; the deploy builds the client fresh, so the committed copy may differ).
 
-A failing smoke test turns the run red after the files are already live: look at the site at once (rollback is S6).
+The smoke test is `scripts/deploy/smoke.sh <site> <commit> [version.json]` (also run after a rollback). What happens when it fails: see the next section.
+
+## The deploy on the server
+
+`deploy.yml` uploads the tarball and `scripts/deploy/*.sh` to the server (`~/deploy-scripts/`) and runs `remote-deploy.sh <commit>`:
+
+1. Counts the migrations the live database has not run yet (installed knex, the **new** migration files). Prints `PENDING_MIGRATIONS=<n>`.
+2. When that is more than 0: dumps the database to `~/backups/pre-deploy-<commit>.sql.gz` (`mariadb-dump --single-transaction`, checked with `gunzip -t` and the "Dump completed" line; newest 5 kept). **If the dump fails, the deploy stops before anything is changed.**
+3. Saves the live files (same list as the tarball) to `~/releases/<live commit>.tar.gz`; newest 3 kept, plus whatever `~/releases/CURRENT` and `PREVIOUS` name.
+4. Stops the app, clears the folder (keeps `.env`, `.htaccess`, `tmp/`, the `node_modules` symlink), unpacks, `npm ci --omit=dev`, migrates, restarts Passenger, writes `PREVIOUS`/`CURRENT`.
+
+Server facts the scripts rely on: the database login lives in the Node.js Selector app settings, which only `node` sees (its wrapper injects them), so the dump gets it from a node-written owner-only file deleted right after, never from the command line. The server's CageFS has no `/dev/fd`: no `< <(...)` in these scripts. 2027-01-01: database 75 MB (36 tables), a dump 3 MB gzipped in under a second, a saved release 1.4 MB; quota 25 GB, about 1 GB used.
+
+## Something broke after a deploy
+
+- **Smoke test failed, no migration ran:** the deploy job rolls the code back by itself (`rollback.sh`, to `PREVIOUS`), runs the smoke test against that release, and still turns red. Find out why before deploying again.
+- **Smoke test failed after a migration ran:** no automatic rollback (old code on the new schema may write wrong data). The job fails and names the dump. Check the site at once. Then either fix forward with a new deploy, or, only when the migration is backward-compatible (it only added things the old code ignores), run **Actions → Rollback → Run workflow** (empty = previous release, or a full commit from `ls ~/releases`).
+- **The deploy step itself failed** (red at "Run remote deploy", no smoke test): if it failed at the backup or before, nothing changed. If it failed later (install, migration), the site may be half-deployed: run the Rollback workflow **with the commit the log names after "Live now:"** (saved in step 6). Leave it empty only after a successful deploy: `PREVIOUS` is written at the end, so after a half-way failure it still names the release before that one.
+- **Rollback (`rollback.yml`)** puts saved code back and runs the smoke test; it **never touches the database**, and it shares the deploy lock, so it never runs during a deploy. It saves the live release first, so a rollback can itself be undone by rolling back to that commit.
+- **Restoring the database** is always a person's decision, done by hand: it loses everything farmers saved since the dump (milkings, treatments). Over SSH: stop the app, `zcat ~/backups/pre-deploy-<commit>.sql.gz | mariadb <db>` with a login file as in `scripts/deploy/common.sh`, then roll the code back to the matching release and restart.

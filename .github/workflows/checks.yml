@@ -98,6 +98,11 @@ jobs:
       - name: Dead code check (knip)
         run: npx knip
 
+      - name: Deploy scripts (shellcheck)
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y -qq shellcheck
+          shellcheck -x scripts/deploy/*.sh
+
   # The backend suite again, on the production database engine. Day-to-day tests use
   # in-memory SQLite, which differs from MariaDB in dates, counts, GROUP BY and text
   # encoding. Same image and sql_mode as production; the runner's clock is UTC.

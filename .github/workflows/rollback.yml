@@ -1,0 +1,62 @@
+name: Rollback
+
+# Puts the code of a saved release back on the production server (scripts/deploy/rollback.sh),
+# then runs the smoke test against it. NEVER touches the database. Before rolling back past
+# a deploy that ran a migration, check the migration is backward-compatible (runbook:
+# docs/reference/testing-ci.md, "Something broke after a deploy"). The server keeps the last
+# 3 releases in ~/releases; leave `commit` empty for the one before the live release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Release to put back (full commit sha); empty = the previous release'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Same lock as deploy.yml: never runs while a deploy runs, and the other way round
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: SSH options for the server
+        run: |
+          # Trust the host without a known_hosts entry (shared hosting IP), fail fast on no answer
+          mkdir -p ~/.ssh
+          printf 'Host myherder.co.za\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ConnectTimeout 30\n' >> ~/.ssh/config
+
+      - name: Upload scripts
+        run: |
+          ssh myherder@myherder.co.za 'mkdir -p ~/deploy-scripts'
+          scp scripts/deploy/*.sh myherder@myherder.co.za:/home/myherder/deploy-scripts/
+
+      - name: Roll back (code only)
+        id: rollback
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -o pipefail
+          case "$COMMIT" in *[!0-9a-zA-Z-]*) echo "::error::commit may only hold letters, digits and -"; exit 1 ;; esac
+          # shellcheck disable=SC2029 # the commit is meant to expand here, before ssh
+          ssh myherder@myherder.co.za "bash ~/deploy-scripts/rollback.sh '$COMMIT'" | tee rollback.log
+          echo "target=$(grep -o '^ROLLED_BACK_TO=.*' rollback.log | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test against the release put back
+        run: bash scripts/deploy/smoke.sh https://myherder.co.za "$TARGET"
+        env:
+          TARGET: ${{ steps.rollback.outputs.target }}
