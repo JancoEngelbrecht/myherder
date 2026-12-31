@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
-| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged) |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged) |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                      |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                      |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                                |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a          |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)                  |
+| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged)          |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged)          |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | IN PROGRESS (built, verify on deploy) |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                               |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                               |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                               |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -326,3 +326,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2026-12-31: **Safe package updates** (user's choice after S4): `npm audit fix` without --force in root and client, in the worktree's own node_modules (junctions removed). No major version; shipped changes: server mysql2 3.22.2 to 3.27.0, joi 18.0.2 to 18.3.2, express-rate-limit 8.3.1 to 8.7.6, body-parser, proxy-addr, qs, ip-address, uuid 13.0.2; app vue 3.5.32 to 3.5.48, vue-i18n 11.3 to 11.7.3, axios 1.15.1 to 1.23.0, postcss, nanoid. Advisories 41 to 6; the 6 left (brace-expansion x5, unzipper) come only via exceljs 4.4.0 (latest, write-only use) and are allowlisted to 2027-03-31. The audit step now **blocks**. **Found by test:mysql:** mysql2 3.27 returns MariaDB JSON columns (`affected_teats`, `users.permissions`) already parsed; every server read goes through `decodeJson` or a typeof check (sync pull too), only `syncPersistence.test.ts` assumed text: fixed; CLAUDE.md rule updated. Local: lint, typecheck, 1492 backend + 2101 client tests, MariaDB 69/69. `client/dist` rebuilt (Vue changed), so the update test runs in CI. express-rate-limit now warns its default export is deprecated (still works; switch to `{ rateLimit }` some time).
 - 2026-12-31: Package updates green in CI (53044623925, 1a3a750c): audit ok (6 allowlisted, blocking), MariaDB 69/69, smoke 24/24, data truth 23/23, first save 8/8, update test from live 87aabf11 40/40 (2/3... first real run with an app change: 2/3 counting the S2 dispatch), push 46/46. **Commit trap:** with its own node_modules the worktree runs the husky hooks; new files under `client/dist` are gitignored, so `git add` skips them (85ce7754 deleted the old assets without adding the new ones; fixed in 1a3a750c with `git add -f client/dist`, tree checked against the build).
 - 2027-01-01: Package updates DEPLOYED (main 6499bd5c, deploy 00:42 SAST). The first try was blocked by CI: two more daily-KPI tests (milkSummary, milkTakenOut) used the machine's local date, wrong on a UTC runner 00:00-02:00 SAST; found all of them by running the whole suite with TZ=UTC inside that window (only those 2 plus kpi/structure). All four now use farmClock / the UTC year. Deploy run green: audit ok, MariaDB, e2e, update test from 87aabf11, push 46/46; server installs the new lockfile (npm ci --omit=dev). Counters: data truth 4/10, first save 4/10, update test 3/3 (S2 dispatch + branch + this deploy): its continue-on-error can go.
+- 2027-01-01: S5 built. `GET /api/health` (public, 60/min, `SELECT 1` with 3 s timeout, `commit` from `build-info.json`); the DB call sits behind `probe.database()` because the MySQL knex instance is read-only for `jest.spyOn` (the first test version failed only on MariaDB). Tests 5/5 on SQLite and MariaDB, incl. `/api/health-issues` still reaching its own route. deploy.yml writes `build-info.json` into the tarball; the smoke step now checks commit + db, the app page and its first script, `/sw.js` + `/sw-custom.js`, and `/version.json` against that job's own build (the deploy builds the client fresh: live version.json differs from the committed one). Checks 2-4 tried by hand against the live site: all served. The update test reached 3/3 green, so its `continue-on-error` is removed (blocking). Only the first deploy proves the smoke step.

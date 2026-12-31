@@ -26,11 +26,11 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 | **Prod-stack e2e: smoke**                | `npm run test:prod-e2e -- --smoke`                | yes (`e2e`)                         | yes                |
 | Prod-stack e2e: data truth               | `npm run test:prod-e2e -- --data-truth`           | yes (`e2e`)                         | not yet (warns)    |
 | First save (app saved on a weak signal)  | `npm run test:first-save`                         | yes (`e2e`)                         | not yet (warns)    |
-| Prod-stack e2e: update from live version | `npm run test:prod-e2e -- --update-from <commit>` | when the app changed (`e2e-update`) | not yet (warns)    |
+| Prod-stack e2e: update from live version | `npm run test:prod-e2e -- --update-from <commit>` | when the app changed (`e2e-update`) | yes                |
 | Prod-stack e2e: whole suite (7 groups)   | `npm run test:prod-e2e:parallel`                  | nightly                             | no                 |
 | Weak signal, `tooold` scenario           | `npm run test:weak-signal -- tooold`              | nightly                             | no                 |
 | Weak signal, other scenarios             | `npm run test:weak-signal`                        | via the suite's slice 26.1          | no                 |
-| Post-deploy smoke test                   | (CI step: login route answers)                    | yes, after the deploy               | n/a (already live) |
+| Post-deploy smoke test                   | (CI step, see below)                              | yes, after the deploy               | n/a (already live) |
 
 ## Backend tests on MariaDB
 
@@ -45,7 +45,7 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 `scripts/prod-e2e.js` runs what the deploy ships, the way production runs it, in Docker: MariaDB 11.4, the compiled server (`NODE_ENV=production`), the built client behind nginx with gzip, the real CSP. Playwright drives a phone-sized Chromium (412×915, farm time zone) through five network profiles; data is checked in MariaDB. Each CI job builds the app fresh (`vite build`, like the deploy) and tests that build. Each run uses its own Docker project (`E2E_PROJECT`).
 
 - **`e2e` job, every push:** smoke (~1 min, blocking), data truth (~3 min) and first save (~3 min). The last two use real timers and only warn until they have passed 10 times in a row; then their `continue-on-error` is removed (plan S2a).
-- **`e2e-update` job:** a phone on the version farms run now, with unsent work, gets this version, and nothing may be lost. The earlier version is the previous main tip on main (deploys run in push order), `origin/main` on a branch, the PR base for a fork PR, or the `update_from` input. It runs only when the change touches the app (`client/dist`): on main, since the live version; on a branch or PR, the branch's own commits since it split from main (main moving on alone would only test a downgrade). Otherwise it skips with a notice; with identical apps the test would report "the new version is served" as failed. About 8 min, plus up to 15 min when a milk session is about to start (the harness waits it out). Warns only until 3 green runs, then blocking (plan S2b).
+- **`e2e-update` job:** a phone on the version farms run now, with unsent work, gets this version, and nothing may be lost. The earlier version is the previous main tip on main (deploys run in push order), `origin/main` on a branch, the PR base for a fork PR, or the `update_from` input. It runs only when the change touches the app (`client/dist`): on main, since the live version; on a branch or PR, the branch's own commits since it split from main (main moving on alone would only test a downgrade). Otherwise it skips with a notice; with identical apps the test would report "the new version is served" as failed. About 8 min, plus up to 15 min when a milk session is about to start (the harness waits it out). Blocking since 2027-01-01 (3 green runs, plan S2b).
 - **Nightly:** every group of `scripts/prod-e2e-parallel.js` (`--list` prints them) on its own machine, plus the weak-signal `tooold` scenario, which only the standalone script has. To repeat a red flapping run locally, use the seed printed in its log: `--seed <n>`.
 - On failure, the screenshots (`plans/phase-26-reports/screens/`) are kept as an artifact for 7 days; the server log is in the job log. All data is the harness's throw-away seed.
 
@@ -62,3 +62,14 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 - **Urgent fix past a brand-new advisory with no fix yet:** add an allowlist entry with a 14-day expiry and a reason, in the same commit. When it expires the check fails again, so it can't be forgotten.
 - **Dev tools:** `npm audit --audit-level=high` over everything, warning only: they never reach production.
 - **knip (v6, blocking):** checks the server's TypeScript (knip 5 did not follow `require()` in `.ts` files and saw nothing), scripts, migrations, seeds and server tests as entries, and the client. An export used only in a way knip cannot trace gets `@public` in its doc comment with the reason (see `DISMISSABLE_ALERTS` in `client/src/config/breedingEventTypes.ts`). Unused code it finds is removed, or kept with such a reason.
+
+## After the deploy: smoke test
+
+`deploy.yml` writes `build-info.json` (`{ "commit": "<sha>" }`) into the tarball; `GET /api/health` reads it at startup. After the restart the smoke step retries for up to 60 s until all of these hold:
+
+1. `/api/health` answers `db: true` and `commit` equals the deployed commit (so the **new** process runs, not an old one Passenger kept alive).
+2. `/` is the app page (`<div id="app"`), and its first `/assets/*.js` file is served.
+3. `/sw.js` and `/sw-custom.js` are served.
+4. `/version.json` equals the `client/dist/version.json` that same job built (the app version devices update to; the deploy builds the client fresh, so the committed copy may differ).
+
+A failing smoke test turns the run red after the files are already live: look at the site at once (rollback is S6).

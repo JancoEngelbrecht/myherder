@@ -69,3 +69,4 @@ docker/prod-e2e/build-*/
 docker/prod-e2e/live-src-*/
 plans/phase-26-reports/parallel-logs/
 plans/phase-26-reports/screens/
+build-info.json

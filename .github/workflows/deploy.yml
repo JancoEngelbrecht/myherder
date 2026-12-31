@@ -54,7 +54,10 @@ jobs:
           # No node_modules: CloudLinux Node.js Selector requires node_modules
           # to be a symlink into the nodevenv; server runs `npm ci --omit=dev`
           # inside the activated venv instead.
+          # The server commit, read by GET /api/health: the smoke test checks the new build runs
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build-info.json
           tar czf deploy.tar.gz \
+            build-info.json \
             app.js \
             package.json \
             package-lock.json \
@@ -153,18 +156,35 @@ jobs:
           DEPLOY
 
       - name: Post-deploy smoke test
+        env:
+          SITE: https://myherder.co.za
         run: |
-          echo "Waiting for server to restart..."
-          for i in 1 2 3 4 5 6; do
-            HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' \
-              -X POST -H 'Content-Type: application/json' -d '{}' \
-              https://myherder.co.za/api/auth/login 2>/dev/null || echo "000")
-            echo "Attempt $i: HTTP $HTTP_CODE"
-            if [ "$HTTP_CODE" != "000" ] && [ "$HTTP_CODE" != "502" ] && [ "$HTTP_CODE" != "503" ]; then
-              echo "Smoke test passed: server responding (HTTP $HTTP_CODE)"
-              exit 0
-            fi
+          # Proves the NEW build is live, not only that something answers: the server commit,
+          # the database, the built app and its files, and the app version devices update to.
+          # Retries for up to 60 s while Passenger starts the new process.
+          want_version=$(cat client/dist/version.json)
+          check() {
+            health=$(curl -fsS --max-time 10 "$SITE/api/health") || { echo "health: no answer"; return 1; }
+            [ "$(echo "$health" | jq -r '.db')" = true ] || { echo "health: database not ok ($health)"; return 1; }
+            commit=$(echo "$health" | jq -r '.commit')
+            [ "$commit" = "$GITHUB_SHA" ] || { echo "health: commit $commit, expected $GITHUB_SHA (old process?)"; return 1; }
+            page=$(curl -fsS --max-time 10 "$SITE/") || { echo "app page: no answer"; return 1; }
+            echo "$page" | grep -q '<div id="app"' || { echo "app page: no app root"; return 1; }
+            asset=$(echo "$page" | grep -o '/assets/[^"]*\.js' | head -1)
+            [ -n "$asset" ] || { echo "app page: no script found"; return 1; }
+            curl -fsS --max-time 10 -o /dev/null "$SITE$asset" || { echo "app script $asset: not served"; return 1; }
+            for f in /sw.js /sw-custom.js; do
+              curl -fsS --max-time 10 -o /dev/null "$SITE$f" || { echo "$f: not served"; return 1; }
+            done
+            live_version=$(curl -fsS --max-time 10 -H 'Cache-Control: no-cache' "$SITE/version.json") || { echo "version.json: no answer"; return 1; }
+            [ "$(echo "$live_version" | jq -c .)" = "$(echo "$want_version" | jq -c .)" ] \
+              || { echo "version.json: $live_version, expected $want_version"; return 1; }
+            echo "Smoke test passed: commit $commit, database ok, app $asset served, version $want_version"
+          }
+          for i in $(seq 1 12); do
+            echo "Attempt $i:"
+            if check; then exit 0; fi
             sleep 5
           done
-          echo "Smoke test FAILED: server not responding after 30 seconds"
+          echo "Smoke test FAILED: the new build is not fully live after 60 s"
           exit 1

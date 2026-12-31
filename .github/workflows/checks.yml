@@ -231,8 +231,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     # Pinned: Playwright 1.59 has no Chromium for ubuntu-latest (26.04) yet. Move with a Playwright upgrade.
     runs-on: ubuntu-24.04
-    # A warning only until 3 green runs (plans/ci-safety-nets.md S2b), then blocking
-    continue-on-error: true
+    # Blocking since 2027-01-01 (3 green runs, plans/ci-safety-nets.md S2b)
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
