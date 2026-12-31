@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                         |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------ |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a   |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)           |
-| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged)   |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | IN PROGRESS (built, CI verify) |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                        |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                        |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                        |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                        |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
+| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                      |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                      |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -321,3 +321,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2026-12-31: S3 verified in CI: branch push (no alert code changed) skipped with the notice in seconds; run by hand (52955872950) 46/46 in 66 s, alongside the e2e job (5.5 min), so no longer deploys. Not yet seen: a real push that changes alert code (the pattern was checked locally on sample paths); the first nightly run after the merge covers the nightly job.
 - 2026-12-31: S3 DEPLOYED (main 9caca2f3): deploy run green, push-e2e skipped (no alert code), smoke 24/24, data truth 23/23 (2/10), first save 8/8 (2/10).
 - 2026-12-31: S4 built. **knip 5 did not follow `require()` in `.ts` files** (minimal repro: a.ts requiring b.ts reports b.ts unused), so with server entries it called 92 server files unused; knip 6.59 follows them (dev tool only, lockfile-only change: no production package version changed in either lockfile). Findings shown to the user, who chose to remove them: devDeps `nodemon`, `@types/bcryptjs`, `@types/uuid` (bcryptjs 3 and uuid 13 ship types), client `vue-eslint-parser` (root ESLint has its own; took 53 dev-only lock entries with it); `getSpeciesIcon`, types `AlertType`, `PregCheckMethod`, `ValidEventType`; `first-save-check.cjs` requires `@playwright/test`. Client `DISMISSABLE_ALERTS` stays (`@public`: read by `clientParity.test.ts`); server tests are knip entries now. knip blocks. `client/dist` unchanged after a rebuild. **Audit:** 41 high/critical advisories (22 packages) in shipped deps today, nearly all fixable without a major version; `exceljs` (Excel reports: unzipper, tmp, uuid) has no clean fix. User chose: `scripts/audit-check.js` warns for now; a separate safe package update step (no majors, tested by S1-S3 nets, deployed outside milking), then blocking. Allowlist checked by hand: valid entry accepted (41 to 40), expired and incomplete entries fail with a message.
+- 2026-12-31: S4 green in CI (52995437639, clean npm ci): server + client typecheck pass without the removed @types, knip clean (blocking), audit reports 41 as a warning, push-e2e ran on the lockfile change (46/46). **Next step (user's choice): safe package updates** to clear the 41, then drop the audit step's continue-on-error.
