@@ -1,0 +1,38 @@
+[
+  {
+    "id": "GHSA-3jxr-9vmj-r5cp",
+    "package": "brace-expansion",
+    "reason": "exceljs > archiver > glob/readdir-glob > minimatch: only expands glob patterns hard-coded in archiver; the server only writes workbooks from buffers, no user input reaches a glob. No fixed version. Revisit or replace exceljs.",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "GHSA-mh99-v99m-4gvg",
+    "package": "brace-expansion",
+    "reason": "exceljs > archiver > glob/readdir-glob > minimatch: only expands glob patterns hard-coded in archiver; the server only writes workbooks from buffers, no user input reaches a glob. No fixed version. Revisit or replace exceljs.",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "GHSA-rgw5-rvv9-x895",
+    "package": "brace-expansion",
+    "reason": "exceljs > archiver > glob/readdir-glob > minimatch: only expands glob patterns hard-coded in archiver; the server only writes workbooks from buffers, no user input reaches a glob. No fixed version. Revisit or replace exceljs.",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "GHSA-qhr7-859c-m2p7",
+    "package": "brace-expansion",
+    "reason": "exceljs > archiver > glob/readdir-glob > minimatch: only expands glob patterns hard-coded in archiver; the server only writes workbooks from buffers, no user input reaches a glob. No fixed version. Revisit or replace exceljs.",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "GHSA-6j4f-fj2g-mc7p",
+    "package": "brace-expansion",
+    "reason": "exceljs > archiver > glob/readdir-glob > minimatch: only expands glob patterns hard-coded in archiver; the server only writes workbooks from buffers, no user input reaches a glob. No fixed version. Revisit or replace exceljs.",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "GHSA-2756-j7rr-9464",
+    "package": "unzipper",
+    "reason": "exceljs > unzipper: only used to READ xlsx files; the server only writes reports (reading happens in tests only), so no uploaded zip is ever extracted. exceljs 4.4.0 is the latest release.",
+    "expires": "2027-03-31"
+  }
+]

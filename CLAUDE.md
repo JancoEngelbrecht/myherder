@@ -56,7 +56,7 @@ npm run cron:retention    # trims audit_log (>2y), sync_log + sync_tombstones (>
 - **Reads mirror writes:** a GET needs the same permission as its write route (`authorize(permission)`); sync pull leaves out entities the user may not read. A worker must not see data for a feature they have no permission for.
 - All routes except `/api/auth/*` need `Authorization: Bearer <token>`, unless `api.md` marks them public.
 - IDs are UUIDs: never `Number(route.params.id)`. The animal date field is `dob`. `GET /api/animals` returns a plain array.
-- `affected_teats` is a JSON string in SQLite: always `JSON.parse()` when reading.
+- `affected_teats` and `users.permissions` are JSON columns: text from SQLite, already parsed from MariaDB (mysql2 3.27+). Read them through `decodeJson()` (`services/writes/jsonColumns.ts`) or a `typeof === 'string'` check, never a bare `JSON.parse()`.
 - Breeding `event_date` and treatment dates are sent as UTC ISO (`new Date(local).toISOString()`).
 - Some helpers exist on server and client and must stay identical (life phase, in milk, milk sessions, alert rules): parity tests fail otherwise.
 

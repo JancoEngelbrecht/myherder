@@ -89,10 +89,8 @@ jobs:
           fi
 
       - name: Security audit of shipped packages (server + app)
+        # Blocking. Exceptions: .audit-allowlist.json, each with a reason and an end date
         run: node scripts/audit-check.js
-        # A warning only until the safe package updates are done (plans/ci-safety-nets.md S4),
-        # then blocking: remove this line
-        continue-on-error: true
 
       - name: Security audit of dev tools (never reach production, warning only)
         run: npm audit --audit-level=high || true

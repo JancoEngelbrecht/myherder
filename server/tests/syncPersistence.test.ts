@@ -166,7 +166,10 @@ describe('sync: health issues', () => {
     expect(res.body.results[0].status).toBe('applied')
     const row = await db('health_issues').where({ id: c.id }).first()
     expect(JSON.parse(row.issue_types)).toEqual(['mastitis'])
-    expect(JSON.parse(row.affected_teats)).toEqual(['front_left'])
+    // A JSON column: SQLite gives text, mysql2 >= 3.27 gives MariaDB JSON already parsed
+    const teats =
+      typeof row.affected_teats === 'string' ? JSON.parse(row.affected_teats) : row.affected_teats
+    expect(teats).toEqual(['front_left'])
     expect(row.reported_by).toBe(WORKER_ID)
   })
 
