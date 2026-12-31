@@ -9,6 +9,10 @@
 // Local MariaDB matching production (11.4, non-strict sql_mode, UTC):
 //   docker run -d --name mh-rehearsal -e MARIADB_ROOT_PASSWORD=rehearsal -p 33061:3306 \
 //     mariadb:11.4 --sql-mode="NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"
+// About 7x faster (data in RAM, no flush per commit; SQL behaviour unchanged), as CI runs it
+// (.github/workflows/checks.yml): add `--tmpfs /var/lib/mysql:rw` before the image and
+// `--innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0` after it.
+// Includes the tests in subfolders (analytics/).
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -58,8 +62,11 @@ async function main() {
   }
   const patterns = process.argv.slice(2)
   const testDir = path.join(__dirname, '..', 'server', 'tests')
+  // Subfolders too (analytics/), as plain `npm test` runs them. Paths are relative to
+  // server/tests with forward slashes; helpers/ only holds setup code, no tests.
   const files = fs
-    .readdirSync(testDir)
+    .readdirSync(testDir, { recursive: true })
+    .map((f) => String(f).split(path.sep).join('/'))
     .filter((f) => /\.test\.(ts|js)$/.test(f))
     .filter((f) => !patterns.length || patterns.some((p) => f.includes(p)))
     .sort()
@@ -77,7 +84,10 @@ async function main() {
       if (code !== 0) {
         failed.push(file)
         fs.writeFileSync(
-          path.join(process.env.TEST_LOG_DIR || require('os').tmpdir(), `mysql-${file}.log`),
+          path.join(
+            process.env.TEST_LOG_DIR || require('os').tmpdir(),
+            `mysql-${file.replace(/\//g, '_')}.log`
+          ),
           output
         )
       }

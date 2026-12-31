@@ -41,14 +41,14 @@
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "MyHerder dashboard on desktop"
+      "label": "Herd analytics on desktop"
     },
     {
       "src": "/screenshots/mobile.png",
       "sizes": "750x1334",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "MyHerder dashboard on mobile"
+      "label": "MyHerder home screen on mobile"
     }
   ]
 }

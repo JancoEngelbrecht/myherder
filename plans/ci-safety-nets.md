@@ -1,0 +1,258 @@
+# Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback
+
+> Status: **S1 BUILT 2026-12-30** (branch `phase-37-ci-safety-nets`); S2-S8 PLANNED. Parent: `PLAN.md` Phase 37.
+>
+> **Start condition:** branch `phase-35-app-versions` changes `deploy.yml` (adds `fetch-depth: 0` to the deploy job's checkout) and `scripts/weak-signal-check.cjs` (+159 lines: `tooold` scenario, `MIN_APP_VERSION`, `COWS_NEEDED = 16`). Build Phase 37 from `main` **after** Phase 35 is merged, and keep both of those changes.
+
+## Why
+
+Production is protected by lint, type checks, about 2,400 SQLite-based tests, a boot test and a login-route smoke test. Six gaps remain:
+
+| #   | Gap                                                                                     | Slice that closes it |
+| --- | --------------------------------------------------------------------------------------- | -------------------- |
+| G1  | Tests never run on MariaDB (prod engine) in CI; branches get no CI at all before `main` | S1                   |
+| G2  | Weak-signal (Playwright) and push e2e (Docker) only run when someone remembers          | S2, S3               |
+| G3  | `npm audit` and knip never block (`\|\| true`)                                          | S4                   |
+| G4  | Smoke test only proves the server answers, not that the DB, app files or new code work  | S5                   |
+| G5  | No backup right before migrations, no rollback, migrations first meet real data live    | S6, S7               |
+| G6  | Nothing checks the phone experience (small screen, slow CPU, slow link)                 | S8                   |
+
+A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses migrations on a copy of the real database instead, which covers the riskiest part of staging at no hosting cost. See the open questions.
+
+## Facts the plan relies on (checked 2026-12-30)
+
+- The repo is **public**: standard GitHub runners are free, with no minute limit and 4 vCPU. **CI logs and artifacts are public**, so nothing uploaded may contain real farm data or secrets (test data is throw-away and fine).
+- `.github/workflows/deploy.yml` is identical on `main` and this checkout. Jobs: `quality-gates` → `deploy`. Recent runs take 4-5 min.
+- `scripts/test-mysql.js` needs `TEST_DB_HOST/PORT/PASSWORD`, makes one DB per worker (`TEST_CONCURRENCY`, default 5) and writes failing logs to `TEST_LOG_DIR`. `knexfile.js` `test` env switches to mysql2 when `TEST_DB_HOST` is set. **It only reads the top level of `server/tests/`**, so the 5 files in `server/tests/analytics/` never run on MySQL (48 top-level + 5 = 53 test files).
+- Neither workflow has a `concurrency` setting: two quick pushes to main start two deploys that race on the server.
+- commitlint uses `@commitlint/config-conventional`. Allowed types: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test (**no `ops`**).
+- `knip.json` is stale: entry `server/app.js` doesn't exist (the server is `server/app.ts` + `server/index.ts`), and `project: server/**/*.js` misses every `.ts` file. Knip checks almost nothing on the server today.
+- There is no shared rate limiter; each route file defines its own (`routes/auth/session.ts`, `routes/sync.ts`, `routes/push.ts`). `app.set('trust proxy', 1)` is already there.
+- `GET /api/sync/health` is public (`{ ok, timestamp }`), but it is the **phones' weak-signal probe** (two 4 s probes bring a phone back online). A DB check there would make a slow database look like bad signal on every phone, so the deploy check gets its own route.
+- Phase 35 writes `client/dist/version.json` (the app version = the last commit that changed the client, **not** the deployed commit). A server-commit file is still needed.
+- Some migrations deliberately refuse to roll back on real data (046 throws when `late_morning` milkings exist; 053's `down` is empty).
+- The documented MariaDB: `mariadb:11.4 --sql-mode="NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"`, TZ=UTC. GitHub `services:` containers **cannot take command args**, so S1 starts it with `docker run`.
+- `scripts/weak-signal-check.cjs` builds nothing itself (needs `client/dist`), needs Playwright Chromium, supports MariaDB via the same `TEST_DB_*` vars and keeps screenshots in `WEAK_SIGNAL_SHOT_DIR`.
+- `scripts/push-e2e.js` uses `docker compose` (`docker/push-e2e/`) and cleans up after itself. GitHub's Ubuntu runners include Docker + compose.
+- The only status route, `/api/system`, is super-admin only. There is **no public health endpoint**.
+- The remote deploy deletes the old files **before** unpacking the new ones and runs `knex migrate:latest` straight on the live DB.
+
+## Agent Protocol
+
+1. **Claim:** set the slice's board row to `IN PROGRESS (<agent/session>)` before touching files.
+2. Work only in the slice's **Owns** paths. `git add` only those paths: the working tree often holds other sessions' uncommitted work.
+3. Tick the slice's boxes as you go, then run its **Verify** steps.
+4. Commit with the given message (conventional types only: `ci`, `feat`, `test`, `chore`, `docs`…; `ops` is refused by commitlint), then mark the row `DONE <sha>` and add a Progress Log line.
+5. Anything pushed to `main` **deploys to production**: ask the user right before every push (no deploy during milking, see memory), and push from a worktree if the main checkout is dirty.
+
+**Never touch:** files owned by other in-flight plans (Phase 36 offline-ready panel; Phase 35 code other than the `deploy.yml` and `weak-signal-check.cjs` lines this plan builds on after the merge), `client/src/**`, migrations.
+
+## Progress Board
+
+| Slice | What                                                 | Depends on      | Can run alongside | Status                                                 |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------------------------------ |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | BUILT f132fdf3, branch CI green; merge to main pending |
+| S2    | Weak-signal test in CI                               | S1              | S5, S8            | PLANNED                                                |
+| S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                                                |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                                                |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                                                |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                                                |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                                                |
+| S8    | Mobile profile run + real-phone release checklist    | S2              | S5-S7             | PLANNED                                                |
+
+S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
+
+---
+
+## S1: Shared checks workflow + MariaDB tests on every branch
+
+**Owns:** `.github/workflows/checks.yml` (new), `.github/workflows/deploy.yml` (the `quality-gates` job + a `concurrency` block on the deploy job), `scripts/test-mysql.js` (include subfolders), `docs/reference/testing-ci.md` (new), `CLAUDE.md` (the commands block line + one row in "Read before you touch": CI, deploy, rollback → `docs/reference/testing-ci.md`).
+
+Design: move today's `quality-gates` steps into a reusable workflow `checks.yml` that runs in three ways:
+
+- `on: workflow_call`, so `deploy.yml` uses it
+- `on: push` with `branches-ignore: [main]`, so every branch push gets CI without running twice on main
+- `on: pull_request` from forks only (`if: github.event.pull_request.head.repo.fork`), so a branch with an open PR doesn't run twice
+
+Inside `checks.yml`:
+
+- [ ] `scripts/test-mysql.js`: collect test files from `server/tests/` **and its subfolders** (skip `helpers/` and `jest.setup.ts`; keep the `\.test\.(ts|js)$` filter). Pass the path relative to `server/tests` to jest. Name the log file with `/` replaced by `_`. Afterwards the summary says `53/53` (or the count at build time).
+
+- [ ] Job `static-and-unit`: today's steps unchanged (lint, both typechecks, `npm test`, client tests, build server, boot test, audit, knip).
+- [ ] Job `mysql` (runs alongside, its own runner):
+  - [ ] `npm ci` (server only, no client).
+  - [ ] `docker run -d --name mh-mysql -e MARIADB_ROOT_PASSWORD=ci -p 33061:3306 mariadb:11.4 --sql-mode="NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"`.
+  - [ ] Wait until ready: `until docker exec mh-mysql healthcheck.sh --connect; do sleep 2; done`, capped at 60 s (`timeout 60 bash -c ...`).
+  - [ ] Run `npm run test:mysql` with env `TEST_DB_HOST=127.0.0.1`, `TEST_DB_PORT=33061`, `TEST_DB_PASSWORD=ci`, `TZ=UTC`, `TEST_CONCURRENCY=4`, `TEST_LOG_DIR=${{ runner.temp }}/mysql-logs`, with `timeout-minutes: 10`.
+  - [ ] Before running, `mkdir -p` the log dir. The script writes to it but doesn't create it.
+  - [ ] `actions/upload-artifact@v4` with the log dir, `if: failure()`, retention 7 days.
+- [ ] `deploy.yml`: replace the `quality-gates` job with `checks: uses: ./.github/workflows/checks.yml`. Set `deploy: needs: checks`, so the deploy waits for **both** jobs.
+- [ ] `concurrency: { group: checks-${{ github.ref }}, cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} }` in `checks.yml` (never cancel a main run).
+- [ ] **Deploy lock:** at the **workflow level** of `deploy.yml`, set `concurrency: { group: production-deploy, cancel-in-progress: false }`. A second push to main waits until the first whole run (checks + deploy) is finished, so deploys go live in push order. (Built first on the deploy job only; /code-review found that a later push's checks could then finish first and the older deploy go live last.) This was already a gap before this plan; longer pipelines make it more likely.
+- [ ] Keep Phase 35's `fetch-depth: 0` on the deploy job's checkout.
+- [ ] Docs: `docs/reference/testing-ci.md` lists each safety net, when it runs, and whether it blocks the deploy (the table from the explanation, kept up to date by every slice).
+
+**Verify:**
+
+1. `npm run test:mysql` passes locally first (if not, fixing that is a separate task; don't turn on a red gate).
+2. Push the branch (no deploy, since it's not main). The `checks` run shows both jobs green, and the mysql job reports every test file passed on MySQL, including `analytics/…` (69 on main 8c1b3dc9).
+3. Confirm the deploy lock: a second push to main while a run is busy shows as waiting for `production-deploy` in Actions.
+4. Deliberately break one MySQL-only thing on a throw-away branch (e.g. a test comparing a DECIMAL with `===`). The mysql job goes red and the log artifact is downloadable. Delete the branch afterwards.
+
+**Commit:** `ci: shared checks workflow; backend tests also run on MariaDB, on every branch; one deploy at a time`
+
+---
+
+## S2: Weak-signal test in CI
+
+**Owns:** `.github/workflows/checks.yml` (new job), `scripts/weak-signal-check.cjs` (only if a CI-only tweak is needed), `docs/reference/testing-ci.md`.
+
+- [ ] Job `weak-signal`: `npm ci` + `client npm ci`, `npm --prefix client run build`, `npx playwright install --with-deps chromium` (cache `~/.cache/ms-playwright` keyed on the Playwright version).
+- [ ] Run it on MariaDB (the prod engine) with the same `docker run` as S1 (copy the step; a composite action is not worth it for two uses).
+- [ ] Env `WEAK_SIGNAL_SHOT_DIR=${{ runner.temp }}/ws-shots`, with `timeout-minutes: 20`. Upload screenshots on failure.
+- [ ] **First 2 weeks: `continue-on-error: true`.** The scenarios use real timers (8 s write limit, 2 min hold), and a shared runner may be slower than a laptop. Log every red run in the Progress Log. Turn the gate on (drop `continue-on-error`) after 10 green runs in a row, as a separate one-line commit.
+
+**Cost:** the deploy waits for the slowest job, which grows from about 5 to about 13 min. Only while blocking.
+
+**Verify:** a branch push shows `weak-signal` green with the pass/fail table in the log. Make a branch that shortens the hold in the script so a check fails: the job goes red, but the run stays overall green while non-blocking.
+
+**Commit:** `ci: weak-signal Playwright check runs on every push (non-blocking at first)`
+
+---
+
+## S3: Push e2e in CI
+
+**Owns:** `.github/workflows/checks.yml` (new job + `schedule`), `.github/workflows/push-e2e.yml` (only if `schedule` is better split out), `docs/reference/testing-ci.md`.
+
+- [ ] Job `push-e2e` runs when push/alert code changed, or on a weekly schedule (Mon 02:00 UTC). A scheduled run never deploys, so its time doesn't matter.
+- [ ] Changed-files check: a first step runs `git diff --name-only <base>...HEAD` (fetch-depth 0). The base is `github.event.before` on push or the PR base. **Run the job anyway** (no diff) when the event is `schedule`, when the base is `0000000000000000000000000000000000000000` (a branch's first push), or when `git cat-file -e <base>` fails (force push, old commit gone). Set an output when anything matches `server/cron/`, `server/services/push`, `server/routes/push`, `server/routes/breedingAlerts`, `server/helpers/breedingAlert`, `docker/push-e2e/` or `scripts/push-e2e.js`. Use plain git, no third-party paths-filter action.
+- [ ] When the output is false, the job **skips** (it counts as success for `needs`). When true, it runs `npm run build:server` then `npm run test:push-e2e`, with `timeout-minutes: 15`.
+- [ ] Blocking from day one when it runs: it needs no real timers, since it uses a fake clock.
+
+**Verify:** a branch touching a cron file runs it green. A second push to it that touches only `client/` skips it. A brand-new branch runs it (zero base). Measure the run time and write it in the Progress Log.
+
+**Commit:** `ci: push delivery e2e runs when alert/push code changes and weekly`
+
+---
+
+## S4: Audit and knip block the deploy
+
+**Owns:** `.github/workflows/checks.yml`, `knip.json`, `scripts/audit-check.js` (new), `.audit-allowlist.json` (new), `docs/reference/testing-ci.md`.
+
+- [ ] Knip config first: today it checks almost nothing on the server (stale `server/app.js` entry, `*.js`-only glob). Update `knip.json`:
+  - root workspace `entry`: `app.js`, `server/index.ts`, `server/app.ts`, `server/cron/*.{js,ts}`, `scripts/*.{js,cjs}`, `knexfile.js`, `server/migrations/*.js`
+  - `project`: `server/**/*.{js,ts}`, `!server/tests/**`
+  - client `project`: `src/**/*.{js,ts,vue}`
+- [ ] Run `npx knip` on main with the new config. **Show the user the findings.** Removing dead code is not this slice; the user decides what goes, in a separate commit or plan. Drop `|| true` only once it is clean (or the remaining items are listed in `ignore` with a reason).
+- [ ] Audit: `scripts/audit-check.js` runs `npm audit --omit=dev --json` for the root and for `client/` (the client's prod deps ship to phones). It fails on `high`/`critical` unless the advisory is listed in `.audit-allowlist.json` as `{ id, package, reason, expires: "YYYY-MM-DD" }`. `id` is the **GHSA id** taken from `via[].url` in `npm audit --json` (`https://github.com/advisories/GHSA-…`), not npm's numeric `source`, which is not stable. An **expired** allowlist entry fails too, so exceptions can't be forgotten. No new dependency.
+- [ ] Dev-deps audit stays a warning (`npm audit --audit-level=high || true`). Those never reach the server.
+- [ ] Escape hatch documented in `testing-ci.md`: to ship an urgent fix past a brand-new advisory with no fix yet, add an allowlist entry with a 14-day expiry in the same commit.
+
+**Verify:** `npx knip` with the new config reports server `.ts` files (proof it now looks at them). `node scripts/audit-check.js` exits 0 on main today (or lists what needs an allowlist decision from the user). Expire an allowlist entry by hand, and the script exits 1 with a clear message.
+
+**Commit:** `ci: knip covers the TypeScript server; prod-dependency audit and dead-code check block the deploy`
+
+---
+
+## S5: Public `/api/health` + deeper smoke test
+
+**Owns:** `server/routes/health.ts` (new), one `app.use` line in `server/app.ts`, `server/tests/health.test.ts` (new), `docs/reference/api.md` (one entry, marked public), the `deploy.yml` deploy job (tarball step + smoke step), `docs/reference/testing-ci.md`.
+
+- [ ] Why not reuse `GET /api/sync/health`: it is the phones' weak-signal probe. A DB query there would make a slow database look like bad signal on every phone. Leave it untouched.
+- [ ] `GET /api/health`, public. There is no shared limiter, so define one in `routes/health.ts` with `express-rate-limit`, copying `syncPushLimiter` in `routes/sync.ts` (e.g. 60 per minute per IP). It runs `SELECT 1` (with a 3 s timeout) and reads `build-info.json`. Returns `{ ok: true, db: true, commit: "<sha>" }`, or HTTP 503 `{ ok: false, db: false }`. Nothing else: no versions, counts or paths (the repo is public anyway, but keep the surface tiny).
+- [ ] The tarball step writes `build-info.json` (`{ "commit": "$GITHUB_SHA" }`) at the repo root and adds it to the tar list. The route reads it once at startup from `path.join(__dirname, '../../build-info.json')`, which is the repo root from both `server/routes` (dev) and `dist/routes` (prod). If it is missing, `commit` is `"unknown"`. This is the **server** commit. It is separate from Phase 35's `client/dist/version.json` (the app version, which only changes when the client changes); don't merge the two.
+- [ ] Smoke test (replaces the login POST), with retries over up to 60 s:
+  1. `GET /api/health` → 200, `db: true`, and `commit == GITHUB_SHA`. This proves the **new** code is what's running, not an old process Passenger kept alive.
+  2. `GET /` → 200 and HTML containing `<div id="app"`. Pull the first `/assets/*.js` path out of it and `GET` it → 200. This proves the built app shipped and is served.
+  3. `GET /sw.js` and `GET /sw-custom.js` (both in `client/dist`) → 200.
+  4. `GET /version.json` (Phase 35) equals the `client/dist/version.json` this job built. This proves phones will be offered the new app version. A broken service worker means phones never update.
+- [ ] Unit test: health returns 200 + commit, and 503 when the DB query throws (mock `db.raw`).
+
+**Verify:** `npm test -- --testPathPatterns=health`. Locally, `node -e` fetches `/api/health` on a dev server. After the first deploy, the smoke log shows the commit match.
+
+**Commit:** `feat(ops): public health check; smoke test proves the new build and DB are live`
+
+---
+
+## S6: Deploy script as a file, backup before migrating, rollback
+
+**Owns:** `scripts/deploy/remote-deploy.sh` (new), `scripts/deploy/rollback.sh` (new), `.github/workflows/deploy.yml` (deploy job), `.github/workflows/rollback.yml` (new), `docs/reference/testing-ci.md`, the memory file `cpanel-deployment.md` (troubleshooting section).
+
+**Server checks first (Claude over SSH, read-only):** is `mysqldump` on PATH, free disk vs DB size (`du -sh`, `SELECT SUM(data_length+index_length)`), does `~/releases` exist. Write the numbers in the Progress Log. **Stop and ask the user** if 5 dumps + 3 releases would use more than about 20% of the free quota.
+
+- [ ] Move the heredoc from `deploy.yml` into `scripts/deploy/remote-deploy.sh`, behaviour unchanged. CI scp's it next to the tarball and runs `bash ~/remote-deploy.sh "$GITHUB_SHA"`. The heredoc is gone, and the script can be read and `shellcheck`ed (add a `shellcheck` step to `checks.yml`).
+- [ ] New steps in the script, in order:
+  1. **Save current release:** before the clean-slate step, `tar czf ~/releases/<current-commit>.tar.gz` of the same allowlist the tarball uses, with `<current-commit>` from the old `build-info.json` (`unknown-<date>` the first time). Write that name to `~/releases/PREVIOUS` and the new commit to `~/releases/CURRENT`, so the rollback default never has to guess. Keep the newest 3 tarballs.
+  2. **Note pending migrations:** `node -e` with the production knexfile, `knex.migrate.list()` → `[completed, pending]`, printing `pending.length` (don't parse the CLI's text output). If there are none pending, skip step 3 and S7.
+  3. **Backup:** `mysqldump --single-transaction --routines` with credentials from `.env`, passed via a temporary `--defaults-extra-file` (mode 600, deleted after), never on the command line. Gzip to `~/backups/pre-deploy-<sha>.sql.gz`, keep the newest 5. **If the dump fails, abort the deploy before anything is deleted.**
+- [ ] `scripts/deploy/rollback.sh <commit>` unpacks `~/releases/<commit>.tar.gz` the same way as a deploy and touches `tmp/restart.txt`. **It never touches the database.**
+- [ ] `rollback.yml` (`workflow_dispatch`, input `commit`; empty means the name in `~/releases/PREVIOUS`; uses the same `production-deploy` concurrency group, so it never runs during a deploy) scp's and runs it, then runs the S5 smoke test against that commit.
+- [ ] **Automatic code rollback** when the smoke test fails **and** no migration ran in this deploy. If a migration ran, do no automatic rollback: old code on a new schema may write wrong data. The job then fails loudly and the docs say: run the rollback workflow only after checking the migration is backward-compatible, or restore the dump by hand. A DB restore loses everything farmers saved since the deploy, so it is always a user decision.
+- [ ] Docs: a "Something broke after a deploy" runbook in `testing-ci.md` (rollback workflow, finding the dump, why the DB is never restored automatically).
+
+**Verify:** run `shellcheck` on both scripts. On the server, dry-run the backup step against prod to `~/backups/test.sql.gz`, check it `gunzip -t`s and lists the tables, then delete it. Deploy once: `~/releases/` holds the previous commit. Run `rollback.yml` with the current commit (a harmless "rollback to itself") and the smoke test passes. **Ask the user before each push and each rollback run.**
+
+**Commit:** `ci(deploy): deploy script in repo, DB dump before migrations, one-click code rollback`
+
+---
+
+## S7: Rehearse migrations on a copy of the real database
+
+**Owns:** `scripts/deploy/remote-deploy.sh` (one new step), `docs/reference/testing-ci.md`.
+
+Why: migrations are tested on empty test databases. The real risk is real data, e.g. a new `NOT NULL` column when old rows hold nulls, or a unique index over existing duplicates. The data never leaves the server.
+
+**Server check first:** can the cPanel user create a database (`uapi Mysql create_database name=myherder_rehearsal`) and give the app's DB user rights on it? If not, **stop and ask the user** to create `<prefix>_rehearsal` once in cPanel.
+
+- [ ] Only when S6 step 2 found pending migrations: load the S6 dump into `<prefix>_rehearsal` (drop + recreate first). Run the **new** release's migrations against it:
+  - `ln -s "$DEPLOY_DIR/node_modules" ~/deploy-tmp/node_modules` first. Node looks up `require('dotenv')`/`knex` next to the file that asks, and `deploy-tmp` has none.
+  - Run from `DEPLOY_DIR` (so dotenv finds the live `.env`) as `DB_NAME=<prefix>_rehearsal npx knex migrate:latest --env production --knexfile ~/deploy-tmp/knexfile.js`. dotenv never overwrites a variable that is already set, so the override holds. The knexfile's migrations folder must resolve relative to the knexfile (check at build time; pass `--migrations-directory ~/deploy-tmp/server/migrations` if not).
+  - Limitation (write it in the docs): a new migration that needs a package not yet in the live `node_modules` can't be rehearsed. The step then fails, and the user decides whether to deploy without rehearsal.
+- [ ] **Blocking:** if `migrate:latest` fails, **abort the deploy before the clean-slate step**: the live site keeps running the old version, untouched. Print the migration error.
+- [ ] **Warning only:** then run `migrate:rollback` + `migrate:latest` again. A failure here is printed as a warning and doesn't stop the deploy. Some migrations rightly refuse to undo on real data (046 throws when late-morning milkings exist; 053's `down` is empty), and blocking on that would stop valid deploys. The warning tells the user that code rollback after this deploy needs care.
+- [ ] Always drop the rehearsal DB's tables afterwards, so a copy of farm data doesn't sit around.
+- [ ] Ordering note: the new release's `server/migrations` must be unpacked to a temp folder for the rehearsal **before** the live clean-slate. So the script unpacks to `~/deploy-tmp/` first, rehearses from there, then continues as before.
+
+**Verify:** on a throw-away branch, add a migration that adds a `NOT NULL` column without a default to `animals`. Run **only** the rehearsal part over SSH against the rehearsal DB (not a real deploy): it fails, and the live DB is unchanged (`migrate:list` the same). Delete the branch.
+
+**Commit:** `ci(deploy): migrations are rehearsed on a copy of the live DB before going live`
+
+---
+
+## S8: Phone conditions + real-phone release checklist
+
+**Owns:** `scripts/weak-signal-check.cjs` (a `--mobile` option), the `weak-signal` job in `checks.yml` (one extra run), `docs/reference/release-checklist.md` (new).
+
+- [ ] `--mobile`: Playwright `devices['Pixel 7']` (small screen, touch), CPU throttled 4× via CDP `Emulation.setCPUThrottlingRate`. Runs the `main` and `offline` scenarios only.
+- [ ] CI: a second, non-blocking `weak-signal` step with `--mobile main offline`, following S2's rule for when it becomes blocking. Each run starts its own server process and fresh database, so the login limit (10 per 15 min in production; Phase 35 notes every scenario logs in afresh) starts over. Check at build time how the script raises that limit for its server, and that a second run in the same job gets the same treatment.
+- [ ] `release-checklist.md`: a 10-minute manual check on a **real Android device**, only for releases that touch offline, sync, milk or the service worker. Steps: install from the site, log in, airplane mode, record 3 milkings, close the app, reopen, signal back, records on the server, update banner appears outside forms only. The user (or Kirslee) runs it. The plan only writes the list.
+- [ ] Paid real-device clouds (BrowserStack etc.) are not planned. Revisit if a device-specific bug ever reaches a farm.
+
+**Verify:** `npm run test:weak-signal -- --mobile main` passes locally (after a client build). The CI log shows the mobile run.
+
+**Commit:** `test(e2e): weak-signal runs on a throttled phone profile; real-device release checklist`
+
+---
+
+## Risks
+
+- **Flaky timer tests block deploys.** S2 and S8 start non-blocking and only turn on after 10 green runs.
+- **Slower deploys** (about 5 → 13 min). This is only a problem for an urgent fix during milking, which is never deployed anyway.
+- **The audit gate blocks an urgent fix.** The allowlist with expiry is the escape hatch (S4).
+- **Disk quota on cPanel** (S6 dumps, S7 rehearsal DB). Checked first, and the user is asked before continuing.
+- **Public CI artifacts.** Only throw-away test data is uploaded. S6/S7 dumps stay on the server and are never printed to the log (the script prints sizes, not contents).
+- **S6 rewrites the deploy itself.** The first deploy after S6 is done when the user is available. If the new script fails, the fix is re-running the old heredoc from git history.
+
+## Open questions for the user
+
+1. Should the weak-signal check become **blocking** after 2 green weeks, or stay a warning forever (faster deploys)?
+2. Do you want a **real staging site** (`staging.myherder.co.za`, own DB, auto-deploys a `staging` branch)? It costs RAM on the shared host (see capacity notes). S7 covers migrations without it. My recommendation: not now.
+3. Should the smoke test also **log in** with a dedicated smoke account (password in a GitHub secret)? That proves auth end to end, but adds a user to production. My recommendation: no; `/api/health` + asset checks are enough.
+
+## Progress Log
+
+- 2026-12-30: plan written (not audited).
+- 2026-12-30: audited against origin/main 3e01f446 + phase-35-app-versions: PASS WITH CHANGES. Fixes applied: start after Phase 35 merge; no `ops` commit type; test-mysql includes `analytics/`; deploy concurrency lock; zero/missing base in S3; S7 runs from DEPLOY_DIR with node_modules link, rollback check is a warning; knip config for TS before gating; own limiter for /api/health and why not /api/sync/health; smoke checks /version.json; PREVIOUS pointer; GHSA ids; PRs from forks only. Out of scope, noted: the push e2e image uses Node 22, prod uses 24.
+- 2026-12-30: Phase 35 merged (main 8c1b3dc9). S1 built in worktree `myherder.worktrees/phase-37`. Main now holds 69 backend test files (4 in `analytics/`), all green on MariaDB locally. A plain fresh MariaDB container took 518 s for the suite; on a RAM disk with `innodb-flush-log-at-trx-commit=0` + `innodb-doublewrite=0` it took 73 s (sql_mode unchanged), so CI uses that. **Found:** main has `npm run test:prod-e2e` (Phase 26.T: production stack in Docker, Playwright at phone size, 5 network profiles, `--smoke`, `--update-from`). Re-plan S2 and S8 on it before building them: it may replace the weak-signal job and the mobile profile.
+- 2026-12-30: branch CI run 52780897428 green: `quality-gates` 3m23s, `mysql` 2m20s alongside it (69/69 on MariaDB), so deploys get no slower. Still open for S1: the deliberate-break check (verify 4) and seeing the deploy lock on the first main deploy (verify 3).
+- 2026-12-30: /code-review on the branch: 1 finding (job-level lock didn't keep push order). Fixed: lock moved to the workflow level of `deploy.yml`.

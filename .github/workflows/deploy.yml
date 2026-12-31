@@ -4,70 +4,23 @@ on:
   push:
     branches: [main]
 
+# One whole run (checks + deploy) at a time, in push order: a later push waits until
+# this run is finished and never deploys alongside it (two would race on the server's
+# files and migrations). A lock on the deploy job alone is not enough: a later push's
+# checks can finish first, and the older deploy would then go live last. While one run
+# waits, a newer push replaces it (the newer one holds all its commits).
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 jobs:
-  quality-gates:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            client/package-lock.json
-
-      - name: Install server dependencies
-        run: npm ci
-
-      - name: Install client dependencies
-        run: cd client && npm ci
-
-      - name: Lint (includes security rules)
-        run: npm run lint
-
-      - name: Backend type check
-        run: npm run typecheck
-
-      - name: Frontend type check
-        run: cd client && npx vue-tsc --noEmit
-
-      - name: Backend tests
-        run: npm test
-        timeout-minutes: 5
-
-      - name: Frontend tests
-        run: cd client && npm run test:run
-
-      - name: Build server (for boot test)
-        run: npm run build:server
-
-      - name: Production boot test
-        run: |
-          # Verify compiled server starts without crashing (catches missing modules)
-          NODE_ENV=test timeout 10 node dist/index.js &
-          SERVER_PID=$!
-          sleep 3
-          if kill -0 $SERVER_PID 2>/dev/null; then
-            echo "Boot test passed — server started successfully"
-            kill $SERVER_PID
-            wait $SERVER_PID 2>/dev/null || true
-          else
-            echo "Boot test FAILED — server crashed on startup"
-            exit 1
-          fi
-
-      - name: Dependency audit
-        run: npm audit --audit-level=high || true
-
-      - name: Dead code check (knip)
-        run: npx knip || true
+  # All checks (lint, types, tests on SQLite and on MariaDB, boot test): checks.yml.
+  # The deploy only starts when every one of its jobs passed.
+  checks:
+    uses: ./.github/workflows/checks.yml
 
   deploy:
-    needs: quality-gates
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
