@@ -1287,7 +1287,7 @@ When all 7 phases are complete:
 
 > Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md)
 
-### Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback — S1 DEPLOYED 2026-12-30 (main 09599f4a); S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c); S5-S8 next
+### Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback — S1 DEPLOYED 2026-12-30 (main 09599f4a); S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6-S8 next
 
 **Goal:** Asked by the user (2026-12-30) after a walk-through of the test setup: close the gaps between "tests pass" and "production is safe". Backend tests on MariaDB (the production engine) in CI and on every branch, one deploy at a time (S1); the browser and Docker e2e tests in CI (S2, S3); blocking dependency audit and dead-code check (S4); a health check that proves the new build and database are live (S5); a database dump before migrations and a one-click code rollback (S6); migrations rehearsed on a copy of the live database (S7); phone conditions and a real-device checklist (S8). No migration, no Dexie change.
 
