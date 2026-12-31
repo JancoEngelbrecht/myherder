@@ -4,6 +4,7 @@ const app = require('../../app')
 const db = require('../../config/database')
 const { ADMIN_ID, DEFAULT_FARM_ID, seedUsers } = require('../helpers/setup')
 const { adminToken } = require('../helpers/tokens')
+const { farmClock } = require('../../helpers/farmTime')
 
 beforeAll(async () => {
   await db.migrate.latest()
@@ -81,7 +82,8 @@ describe('GET /api/analytics/daily-kpis', () => {
 
   it('counts today milk correctly', async () => {
     const animalId = await createAnimal()
-    const today = new Date().toISOString().slice(0, 10)
+    // The farm's today, as the route uses (UTC's date differs between 00:00 and 02:00 SAST)
+    const today = farmClock().date
     await createMilkRecord(animalId, { litres: 12, recording_date: today, session: 'evening' })
 
     const res = await request(app)

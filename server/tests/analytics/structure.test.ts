@@ -302,8 +302,9 @@ describe('GET /api/analytics/herd-turnover', () => {
 
   it('counts sold/dead cows as removals', async () => {
     const now = new Date()
-    const from = `${now.getFullYear()}-01-01`
-    const to = `${now.getFullYear()}-12-31`
+    // UTC year: the removal is dated by its UTC timestamp (a local year differs around New Year)
+    const from = `${now.getUTCFullYear()}-01-01`
+    const to = `${now.getUTCFullYear()}-12-31`
 
     await createAnimal({ status: 'sold', updated_at: now.toISOString() })
 
