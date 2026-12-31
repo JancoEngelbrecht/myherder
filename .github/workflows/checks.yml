@@ -157,7 +157,8 @@ jobs:
   # real CSP) with a phone-sized Chromium: scripts/prod-e2e.js. Every push.
   e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no Chromium for ubuntu-latest (26.04) yet. Move with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -224,7 +225,8 @@ jobs:
   # may be lost (e2e/update.js). Only when the app build changed, or when asked by hand.
   e2e-update:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no Chromium for ubuntu-latest (26.04) yet. Move with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     # A warning only until 3 green runs (plans/ci-safety-nets.md S2b), then blocking
     continue-on-error: true
     steps:

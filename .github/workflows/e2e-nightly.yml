@@ -34,7 +34,8 @@ jobs:
 
   suite:
     needs: groups
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no Chromium for ubuntu-latest (26.04) yet. Move with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90 # slice 31 and the baseline wait out slow links and milk-session boundaries
     strategy:
       fail-fast: false
@@ -97,7 +98,8 @@ jobs:
   # Phase 35's "app too old" scenario lives only in the standalone weak-signal script
   # (the stack's slice 26.1 runs its other scenarios).
   weak-signal-tooold:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no Chromium for ubuntu-latest (26.04) yet. Move with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout code
