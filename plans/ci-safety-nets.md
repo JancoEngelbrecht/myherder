@@ -8,14 +8,14 @@
 
 Production is protected by lint, type checks, about 2,400 SQLite-based tests, a boot test and a login-route smoke test. Six gaps remain:
 
-| #   | Gap                                                                                     | Slice that closes it |
-| --- | --------------------------------------------------------------------------------------- | -------------------- |
-| G1  | Tests never run on MariaDB (prod engine) in CI; branches get no CI at all before `main` | S1                   |
-| G2  | Weak-signal (Playwright) and push e2e (Docker) only run when someone remembers          | S2, S3               |
-| G3  | `npm audit` and knip never block (`\|\| true`)                                          | S4                   |
-| G4  | Smoke test only proves the server answers, not that the DB, app files or new code work  | S5                   |
-| G5  | No backup right before migrations, no rollback, migrations first meet real data live    | S6, S7               |
-| G6  | Nothing checks the phone experience (small screen, slow CPU, slow link)                 | S8                   |
+| #   | Gap                                                                                         | Slice that closes it |
+| --- | ------------------------------------------------------------------------------------------- | -------------------- |
+| G1  | Tests never run on MariaDB (prod engine) in CI; branches get no CI at all before `main`     | S1                   |
+| G2  | The production-stack e2e (Docker + Playwright) and push e2e only run when someone remembers | S2, S3               |
+| G3  | `npm audit` and knip never block (`\|\| true`)                                              | S4                   |
+| G4  | Smoke test only proves the server answers, not that the DB, app files or new code work      | S5                   |
+| G5  | No backup right before migrations, no rollback, migrations first meet real data live        | S6, S7               |
+| G6  | The e2e phone has a small screen and slow links, but no touch mode or slow CPU              | S8                   |
 
 A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses migrations on a copy of the real database instead, which covers the riskiest part of staging at no hosting cost. See the open questions.
 
@@ -37,6 +37,8 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 - The only status route, `/api/system`, is super-admin only. There is **no public health endpoint**.
 - The remote deploy deletes the old files **before** unpacking the new ones and runs `knex migrate:latest` straight on the live DB.
 
+- (2026-12-31) `npm run test:prod-e2e` (Phase 26.T, `scripts/prod-e2e.js` + `e2e/`, `docker/prod-e2e/`) runs the production stack in Docker with Playwright at phone size and five network profiles. `--smoke`, `--data-truth`, `--slice <id>`, `--profile <name>`, `--update-from <ref>`, `--dist <folder>`; without `--dist` it builds the client itself. `E2E_PROJECT` keeps parallel runs apart. `scripts/prod-e2e-parallel.js` splits the whole suite into 7 groups.
+
 ## Agent Protocol
 
 1. **Claim:** set the slice's board row to `IN PROGRESS (<agent/session>)` before touching files.
@@ -52,13 +54,13 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 | Slice | What                                                 | Depends on      | Can run alongside | Status                       |
 | ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
 | S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
-| S2    | Weak-signal test in CI                               | S1              | S5, S8            | PLANNED                      |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | PLANNED                      |
 | S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                      |
 | S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                      |
 | S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                      |
 | S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                      |
 | S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
-| S8    | Mobile profile run + real-phone release checklist    | S2              | S5-S7             | PLANNED                      |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -103,20 +105,65 @@ Inside `checks.yml`:
 
 ---
 
-## S2: Weak-signal test in CI
+## S2: Production-stack e2e in CI (`test:prod-e2e`)
 
-**Owns:** `.github/workflows/checks.yml` (new job), `scripts/weak-signal-check.cjs` (only if a CI-only tweak is needed), `docs/reference/testing-ci.md`.
+Re-planned 2026-12-31 around `npm run test:prod-e2e` (Phase 26.T). That harness runs the deploy tarball's contents in Docker the way production runs them: MariaDB 11.4, the compiled server with `NODE_ENV=production`, the built client behind nginx with gzip, and the real CSP. Playwright drives a phone-sized browser (412×915, farm time zone) through five network profiles (good, offline, hanging, slow, flapping), and every data check is read from MariaDB. Its slice 26.1 runs the weak-signal scenarios (`main offline reload syncnow late flapping`) on that stack, so a separate CI job for `test:weak-signal` would mostly repeat it. The exception is Phase 35's `tooold` scenario, which only the standalone script has; it goes in the nightly run.
 
-- [ ] Job `weak-signal`: `npm ci` + `client npm ci`, `npm --prefix client run build`, `npx playwright install --with-deps chromium` (cache `~/.cache/ms-playwright` keyed on the Playwright version).
-- [ ] Run it on MariaDB (the prod engine) with the same `docker run` as S1 (copy the step; a composite action is not worth it for two uses).
-- [ ] Env `WEAK_SIGNAL_SHOT_DIR=${{ runner.temp }}/ws-shots`, with `timeout-minutes: 20`. Upload screenshots on failure.
-- [ ] **First 2 weeks: `continue-on-error: true`.** The scenarios use real timers (8 s write limit, 2 min hold), and a shared runner may be slower than a laptop. Log every red run in the Progress Log. Turn the gate on (drop `continue-on-error`) after 10 green runs in a row, as a separate one-line commit.
+Measured locally 2026-12-31 (main 09599f4a, committed `client/dist`, own `E2E_PROJECT`):
 
-**Cost:** the deploy waits for the slowest job, which grows from about 5 to about 13 min. Only while blocking.
+| Run                      | Checks | Time                                                   | Note                                                                  |
+| ------------------------ | ------ | ------------------------------------------------------ | --------------------------------------------------------------------- |
+| `--smoke`                | 24/24  | 59 s                                                   | main screens + one milking found in MariaDB, good connection          |
+| `--data-truth`           | 23/23  | 189 s                                                  | milkings under flapping/offline, read from MariaDB                    |
+| `--update-from 341bb641` | 39/40  | 465 s                                                  | 1 fail **expected**: old and new app identical (S1 changed no client) |
+| whole suite, `:parallel` | 436    | ~20 min on 7 groups (60-90 min serial; Phase 31 notes) |
 
-**Verify:** a branch push shows `weak-signal` green with the pass/fail table in the log. Make a branch that shortens the hold in the script so a check fails: the job goes red, but the run stays overall green while non-blocking.
+So S2 has three parts, from cheap to expensive.
 
-**Commit:** `ci: weak-signal Playwright check runs on every push (non-blocking at first)`
+**Owns:** `.github/workflows/checks.yml` (jobs `e2e`, `e2e-update`), `.github/workflows/e2e-nightly.yml` (new), `scripts/prod-e2e-parallel.js` (export the groups, `--list`), `scripts/prod-e2e.js` (only if a CI-only tweak is needed), `docs/reference/testing-ci.md`.
+
+### S2a: smoke + data truth on every push (`e2e` job)
+
+- [ ] Job `e2e` in `checks.yml`, alongside the others, so deploys wait for it too. Checkout with `fetch-depth: 0` (the Phase 35 app version is read from git history). Then `npm ci`, `cd client && npm ci`, and `npx playwright install --with-deps chromium`, caching `~/.cache/ms-playwright` keyed on the Playwright version from `package-lock.json`.
+- [ ] **Test what ships:** run without `--dist`, so the harness builds the client itself (`buildClient`) the same way the deploy job does (`npm run build`), not the committed `client/dist`.
+- [ ] Step 1: `node scripts/prod-e2e.js --smoke`. **Blocking.**
+- [ ] Step 2: `node scripts/prod-e2e.js --data-truth`. It uses real timers (flapping/offline), so it is `continue-on-error: true` until 10 green runs in a row, then blocking (separate one-line commit).
+- [ ] Each step gets its own `E2E_PROJECT` (`mh-ci-smoke`, `mh-ci-dt`) and `timeout-minutes` (10 and 15).
+- [ ] On failure, upload `plans/phase-26-reports/screens/` as an artifact (7 days). The server log is already printed to the job log when a run aborts. Public repo: the seed data and passwords are throw-away (`e2e/seed.js`), so that's fine.
+- [ ] Cost: about 5-6 min of wall time including setup, alongside the 2-min checks. Deploys go from about 3½ to about 7 min.
+
+### S2b: the update test when the app changed (`e2e-update` job)
+
+This automates the standing rule "prove unsent offline recordings survive the update" before every deploy that changes the app.
+
+- [ ] Job `e2e-update` in `checks.yml`. It needs the version that farms run now:
+  - on main, `github.event.before` (the previous main tip; with the S1 deploy lock that is the live version, unless its deploy failed)
+  - on a branch, `origin/main`
+  - after S5, prefer the `commit` from `https://myherder.co.za/api/health`, the truth about what's live
+- [ ] Run only when the **app build differs** from that version: `git diff --quiet <base> HEAD -- client/dist` (the committed build, which the pre-commit hook rebuilds whenever `client/src` changes). With no difference, skip with a notice: the update test has nothing to update, and it reports "the new version is served" as failed (seen in the local trial).
+- [ ] Skip with a warning (don't fail) when the base is all zeros or `git cat-file -e` can't find it.
+- [ ] Run `node scripts/prod-e2e.js --update-from <base>` with `E2E_PROJECT=mh-ci-update` and `timeout-minutes: 15`, uploading screens on failure.
+- [ ] **Blocking**, after 3 green branch runs that changed the client. If a farm's unsent milkings could be lost by an update, that update must not deploy.
+- [ ] Cost: about 8 min, only when the app changed. A server-only push isn't slowed down.
+
+### S2c: the whole suite every night (`e2e-nightly.yml`)
+
+- [ ] `on: schedule` at 00:30 UTC (02:30 SAST; it never deploys, so milking times don't matter), plus `workflow_dispatch` to run it on demand.
+- [ ] `scripts/prod-e2e-parallel.js`: export `GROUPS` and add `--list`, which prints the group names as JSON. Running the file itself stays the same.
+- [ ] Job `groups` prints the list; job `suite` is a **matrix** over it. Each group runs `node scripts/prod-e2e.js <its args>` with `E2E_PROJECT=mh-nightly-<group>` and its `env` (e.g. `SLICE31_ONLY`) on **its own runner**, so the 7 groups overlap without sharing a CPU (sharing would make the timers flaky). `fail-fast: false`.
+- [ ] Extra matrix entry `weak-signal`: `npm --prefix client run build`, then `npm run test:weak-signal -- tooold` (the scenario the stack slices lack). Only this scenario: the others already run in slice 26.1.
+- [ ] The flapping profile's seed is printed in each log, so a red run can be repeated locally with `--seed`.
+- [ ] Failures: GitHub emails the repo owner when a scheduled run fails. Screens are uploaded per group (7 days).
+- [ ] Nightly runs don't block anything. They exist to catch slow-link and big-farm problems that are too slow for every push.
+
+**Verify:**
+
+1. Branch push: `e2e` green (smoke 24/24, data truth 23/23 in the log).
+2. A branch commit that changes a client file (rebuilt `client/dist`): `e2e-update` runs and is green (40/40). A server-only commit skips it with the notice.
+3. `workflow_dispatch` of `e2e-nightly.yml` on the branch: every group green, or failures written in the Progress Log with their seed. Note each group's time.
+4. Break one thing on purpose on a throw-away branch (only with the user's OK, public repo), e.g. `PROD_E2E_BREAK=delete-milking` in the data-truth step's env: the job goes red and screens are uploaded.
+
+**Commit:** `ci: production-stack e2e on every push, update test when the app changes, whole suite nightly`
 
 ---
 
@@ -219,33 +266,39 @@ Why: migrations are tested on empty test databases. The real risk is real data, 
 
 ---
 
-## S8: Phone conditions + real-phone release checklist
+## S8: Cheap-phone conditions + real-device release checklist
 
-**Owns:** `scripts/weak-signal-check.cjs` (a `--mobile` option), the `weak-signal` job in `checks.yml` (one extra run), `docs/reference/release-checklist.md` (new).
+Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), the farm time zone, and slow/hanging/flapping/offline networks (`e2e/profiles.js`; slow = 2 s latency, 20 kbit/s). What it lacks: **touch/mobile mode** (it runs as a desktop browser with a small window) and a **slow CPU**. A cheap Android phone is 4-6× slower than a dev PC, so limits like the 8 s write timeout and the 2-min weak hold are hit sooner there.
 
-- [ ] `--mobile`: Playwright `devices['Pixel 7']` (small screen, touch), CPU throttled 4× via CDP `Emulation.setCPUThrottlingRate`. Runs the `main` and `offline` scenarios only.
-- [ ] CI: a second, non-blocking `weak-signal` step with `--mobile main offline`, following S2's rule for when it becomes blocking. Each run starts its own server process and fresh database, so the login limit (10 per 15 min in production; Phase 35 notes every scenario logs in afresh) starts over. Check at build time how the script raises that limit for its server, and that a second run in the same job gets the same treatment.
-- [ ] `release-checklist.md`: a 10-minute manual check on a **real Android device**, only for releases that touch offline, sync, milk or the service worker. Steps: install from the site, log in, airplane mode, record 3 milkings, close the app, reopen, signal back, records on the server, update banner appears outside forms only. The user (or Kirslee) runs it. The plan only writes the list.
+**Owns:** `e2e/browser.js` (`newPhone`, `phoneOptions`), the `session()` context options in `scripts/weak-signal-check.cjs` (one place), the S2c matrix in `.github/workflows/e2e-nightly.yml` (extra entries), `docs/reference/release-checklist.md` (new), `docs/reference/testing-ci.md`.
+
+- [ ] Opt-in `E2E_PHONE=cheap` (unset = today's behaviour, so nothing existing changes):
+  - context options gain `isMobile: true`, `hasTouch: true`, `deviceScaleFactor: 2.625` (a common Android density)
+  - every new page gets CDP `Emulation.setCPUThrottlingRate { rate: 4 }`
+  - one helper in `e2e/browser.js` returns the extra context options and applies the throttle; `newPhone` and weak-signal's `session()` both call it, so the setting is never copied
+- [ ] Nightly (S2c) gains two matrix entries with `E2E_PHONE=cheap`: `--smoke --data-truth` and `--slice 29` (the milk screens: Calf/Use, totals). Nightly only, never blocking. A failure here is a finding to look at (a timeout too tight for real phones), not automatically a bug.
+- [ ] `docs/reference/release-checklist.md`: a 10-minute check on a **real Android device**, for releases where S2b's update test ran (the app changed) **and** the change touches offline, sync, milk or the service worker. Steps: install from the site, log in, airplane mode, record 3 milkings, close the app, reopen, signal back, records on the server, update banner appears outside forms only. The user (or Kirslee) runs it; the plan only writes the list.
 - [ ] Paid real-device clouds (BrowserStack etc.) are not planned. Revisit if a device-specific bug ever reaches a farm.
 
-**Verify:** `npm run test:weak-signal -- --mobile main` passes locally (after a client build). The CI log shows the mobile run.
+**Verify:** locally `E2E_PHONE=cheap node scripts/prod-e2e.js --smoke --dist client/dist` is green, and the log or a `navigator.maxTouchPoints > 0` check proves touch mode is on. Without `E2E_PHONE`, `--smoke` is unchanged (24/24). The nightly dispatch shows both cheap-phone entries with their times.
 
-**Commit:** `test(e2e): weak-signal runs on a throttled phone profile; real-device release checklist`
+**Commit:** `test(e2e): cheap-phone mode (touch, 4x slower CPU) in the nightly run; real-device release checklist`
 
 ---
 
 ## Risks
 
-- **Flaky timer tests block deploys.** S2 and S8 start non-blocking and only turn on after 10 green runs.
-- **Slower deploys** (about 5 → 13 min). This is only a problem for an urgent fix during milking, which is never deployed anyway.
+- **Flaky timer tests block deploys.** S2a's data truth starts non-blocking (10 green runs, then blocking), S2b after 3 green runs, the nightly suite and S8 never block. Each e2e run in CI uses its own `E2E_PROJECT`, so runs never share containers.
+- **Slower deploys:** about 3½ → 7 min on every push (S2a), and about 11 min when the app changed (S2b). Server-only pushes skip S2b.
 - **The audit gate blocks an urgent fix.** The allowlist with expiry is the escape hatch (S4).
 - **Disk quota on cPanel** (S6 dumps, S7 rehearsal DB). Checked first, and the user is asked before continuing.
+- **The e2e harness has only run on Windows so far.** First CI runs may show Linux-only issues (paths, Docker networking, `docker compose` version). S2's Verify catches them on a branch before anything blocks main.
 - **Public CI artifacts.** Only throw-away test data is uploaded. S6/S7 dumps stay on the server and are never printed to the log (the script prints sizes, not contents).
 - **S6 rewrites the deploy itself.** The first deploy after S6 is done when the user is available. If the new script fails, the fix is re-running the old heredoc from git history.
 
 ## Open questions for the user
 
-1. Should the weak-signal check become **blocking** after 2 green weeks, or stay a warning forever (faster deploys)?
+1. S2a's data-truth check (3 min, real timers) becomes **blocking** after 10 green runs, and S2b's update test after 3. OK, or keep either as a warning only?
 2. Do you want a **real staging site** (`staging.myherder.co.za`, own DB, auto-deploys a `staging` branch)? It costs RAM on the shared host (see capacity notes). S7 covers migrations without it. My recommendation: not now.
 3. Should the smoke test also **log in** with a dedicated smoke account (password in a GitHub secret)? That proves auth end to end, but adds a user to production. My recommendation: no; `/api/health` + asset checks are enough.
 
@@ -257,3 +310,4 @@ Why: migrations are tested on empty test databases. The real risk is real data, 
 - 2026-12-30: branch CI run 52780897428 green: `quality-gates` 3m23s, `mysql` 2m20s alongside it (69/69 on MariaDB), so deploys get no slower. Still open for S1: the deliberate-break check (verify 4) and seeing the deploy lock on the first main deploy (verify 3).
 - 2026-12-30: /code-review on the branch: 1 finding (job-level lock didn't keep push order). Fixed: lock moved to the workflow level of `deploy.yml`.
 - 2026-12-30: S1 merged and deployed (main 09599f4a, run 52799055411): checks 2m10s, mysql 1m50s side by side (69/69), deploy 1m26s, smoke passed. Verify 3 (lock seen with two pushes) and verify 4 (deliberate break) still open.
+- 2026-12-31: S2 and S8 re-planned around `test:prod-e2e` (Phase 26.T), which supersedes the planned weak-signal CI job (its slice 26.1 runs those scenarios on the production stack; only `tooold` is standalone-only). Local timings: smoke 59 s (24/24), data truth 189 s (23/23), update-from 465 s (39/40; the one fail is expected when the client didn't change, so S2b runs only when `client/dist` differs). S8: the harness already has a phone screen and slow networks; it gains an opt-in touch + 4x slower CPU mode for the nightly run.
