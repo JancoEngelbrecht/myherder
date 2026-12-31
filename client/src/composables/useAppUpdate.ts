@@ -40,6 +40,84 @@ export function pollForUpdates(registration: ServiceWorkerRegistration): () => v
   }
 }
 
+/** While the app is not saved on this device, how often to start saving it again. */
+export const SAVE_RETRY_MS = 30 * 1000
+
+/** Where vite-plugin-pwa registers the service worker (vite.config.js: filename 'sw.js'). */
+const SW_URL = `${import.meta.env.BASE_URL}sw.js`
+const SW_SCOPE = import.meta.env.BASE_URL
+
+type SaveErrorListener = (reason: string) => void
+const saveErrorListeners = new Set<SaveErrorListener>()
+
+/**
+ * Hears why saving the app on this device failed: the browser refused or threw on
+ * registering the service worker (at start or on a retry). `reason` is the error's
+ * name, e.g. 'SecurityError', 'TypeError', 'QuotaExceededError', or 'register' when
+ * it has none. Not called on success. Returns a function that stops listening.
+ * For the sync panel (Phase 36.1).
+ */
+export function onAppSaveError(listener: SaveErrorListener): () => void {
+  saveErrorListeners.add(listener)
+  return () => saveErrorListeners.delete(listener)
+}
+
+function reportSaveError(error: unknown) {
+  const name = error instanceof Error || error instanceof DOMException ? error.name : ''
+  for (const listener of saveErrorListeners) listener(name || 'register')
+}
+
+/**
+ * Keeps trying to save the app on this device until it is saved (Kirslee,
+ * 2026-12-30). When an install fails (one file not getting through on a weak
+ * signal), the browser drops the registration, and `registration.update()` can no
+ * longer start a new attempt: before this, only opening the app again did. So
+ * every 30 s, and when the tab comes back into view or the signal returns, register
+ * again if no worker is active, installing or waiting. Each attempt keeps the files
+ * already saved (src/sw/saveAppFiles.ts). Stops once a worker is active.
+ * `onSaved` runs when a registration made here got the app saved: the page still
+ * holds the dropped one (vite-plugin-pwa's update banner and `pollForUpdates`), so
+ * the caller must pick up the new one.
+ */
+export function keepSavingApp(onSaved?: () => void): () => void {
+  if (!('serviceWorker' in navigator)) return () => {}
+  let intervalId: ReturnType<typeof setInterval> | null = null
+  let busy = false
+  let registeredHere = false
+
+  function stop() {
+    if (intervalId) clearInterval(intervalId)
+    intervalId = null
+    document.removeEventListener('visibilitychange', attempt)
+    window.removeEventListener('online', attempt)
+  }
+
+  async function attempt() {
+    if (busy || document.hidden || !navigator.onLine) return
+    busy = true
+    try {
+      const registration = await navigator.serviceWorker.getRegistration(SW_SCOPE)
+      if (registration?.active) {
+        stop()
+        if (registeredHere) onSaved?.()
+        return
+      }
+      if (registration?.installing || registration?.waiting) return
+      await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE })
+      registeredHere = true
+    } catch (error) {
+      reportSaveError(error)
+    } finally {
+      busy = false
+    }
+  }
+
+  intervalId = setInterval(attempt, SAVE_RETRY_MS)
+  document.addEventListener('visibilitychange', attempt)
+  window.addEventListener('online', attempt)
+  return stop
+}
+
 /**
  * New-version handling (registerType: 'prompt').
  *
@@ -64,7 +142,18 @@ export function useAppUpdate() {
       registration = reg
       stopPolling = pollForUpdates(reg)
     },
+    onRegisterError: reportSaveError,
   })
+  // Only a build has a service worker (none in `npm run dev` or the unit tests).
+  // When a retry saved the app, reload once at the next safe moment (as for an
+  // update: leaving a screen, never onto a form) so the plugin and the update
+  // checks start on the registration that now exists.
+  let reloadToPickUpSavedApp = false
+  const stopSaving = import.meta.env.PROD
+    ? keepSavingApp(() => {
+        reloadToPickUpSavedApp = true
+      })
+    : null
 
   let applying = false
   function applyUpdate() {
@@ -86,6 +175,7 @@ export function useAppUpdate() {
   const removeAfterEach = router.afterEach((to, from, failure) => {
     // Same screen with a new query/hash (filters, tabs) is not "moving on"
     if (failure || to.meta.form || to.path === from.path) return
+    if (reloadToPickUpSavedApp) return window.location.reload()
     applyUpdate()
   })
 
@@ -93,6 +183,7 @@ export function useAppUpdate() {
     disposed = true
     removeAfterEach()
     stopPolling?.()
+    stopSaving?.()
   })
 
   /** Ask for a new version now (the server refused this one as too old). */
