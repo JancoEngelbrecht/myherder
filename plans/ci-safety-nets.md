@@ -1,6 +1,6 @@
 # Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback
 
-> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2-S8 PLANNED (re-plan S2 + S8 around `test:prod-e2e` first). Parent: `PLAN.md` Phase 37.
+> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2 DEPLOYED 2026-12-31 (main d5c94cf4); S3-S8 PLANNED. Parent: `PLAN.md` Phase 37.
 >
 > **Start condition:** branch `phase-35-app-versions` changes `deploy.yml` (adds `fetch-depth: 0` to the deploy job's checkout) and `scripts/weak-signal-check.cjs` (+159 lines: `tooold` scenario, `MIN_APP_VERSION`, `COWS_NEEDED = 16`). Build Phase 37 from `main` **after** Phase 35 is merged, and keep both of those changes.
 
@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                         |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------ |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a   |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | IN PROGRESS (built, CI verify) |
-| S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                        |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                        |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                        |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                        |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                        |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                        |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
+| S3    | Push e2e in CI (when push code changes + weekly)     | S1              | S5, S8            | PLANNED                      |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | PLANNED                      |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | PLANNED                      |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | PLANNED                      |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -316,3 +316,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2026-12-31: audit of re-planned S2 + S8 (main c9d279e0): PASS WITH CHANGES. Fixed: timeouts include `avoidBoundary` waits (update 35 min, nightly 90); main's new `test:first-save` added to S2a; one fresh client build per job; `workflow_dispatch` `update_from` input so S2b can be verified (and run by hand). Checked fine: `sourcesOf` (git archive, needs fetch-depth 0), `buildClient` = `vite build` like the deploy, no `host.docker.internal`, `tooold` scenario exists, the context option spots S8 needs (`e2e/browser.js:113`, `weak-signal-check.cjs:351`). Minor: images come from Docker Hub (mariadb, nginx) without login; fine unless pull limits show up.
 - 2026-12-31: S2 built (8cb7af19, pin ee3aeb4c). First CI run: `ubuntu-latest` is now 26.04, which Playwright 1.59 does not support, so the browser jobs are pinned to `ubuntu-24.04` (move with a Playwright upgrade). Dispatch run 52921854451 (`update_from=09599f4a`): e2e smoke 24/24, data truth 23/23, first save 8/8 (job 5m14s); e2e-update 40/40 (real update over the precache-save change, 5m13s); mysql + quality-gates green. Nightly not yet verifiable: GitHub only allows dispatching a workflow that exists on main, so it is verified right after the merge. Green-run counts toward blocking: data truth 1/10, first save 1/10, update 1/3.
 - 2026-12-31: a plain branch push ran the update test (40/40) although the branch never touched the app: main had moved on (5f6b3474), so `client/dist` differed. On a branch or PR the change is now measured from the merge-base; the update itself still starts from the live version.
+- 2026-12-31: S2 merged and DEPLOYED (main d5c94cf4; user chose to merge without /code-review). Deploy run: e2e job 7 min, update test skipped (app unchanged), deploy green. First nightly run (52944743533, dispatched by hand) took 19 min in all: core 7, s261 18, s264 8, s31a 15, s31b 4, baseline 3.5, tooold 1.5 min. **Flake:** `baseline good` failed once (67/68): 5 GETs of the animal-detail screen ended `net::ERR_ABORTED` on the good network, not cut off by a `goto` the collector knows about; the rerun passed 68/68. Nightly only, never blocks. If it comes back, look at what aborts those reads (the app's own cancel on leaving a screen vs the collector's `leftAt` window in `e2e/browser.js`).
