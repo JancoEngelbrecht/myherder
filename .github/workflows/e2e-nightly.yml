@@ -1,0 +1,144 @@
+name: E2E nightly
+
+# The whole production-stack end-to-end suite (scripts/prod-e2e.js), too slow for every
+# push: slow links, a farm as big as ANGORA's, the five network profiles. Each group of
+# scripts/prod-e2e-parallel.js runs on its own machine, so the groups overlap without
+# sharing a CPU (sharing would make the timers flaky). Never deploys and never blocks a
+# deploy; GitHub emails the repo owner when a scheduled run fails. A red run can be
+# repeated locally: the flapping seed is printed in its log (`--seed <n>`).
+
+on:
+  schedule:
+    - cron: '30 0 * * *' # 00:30 UTC = 02:30 SAST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  groups:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: List the groups
+        id: list
+        run: echo "list=$(node scripts/prod-e2e-parallel.js --list)" >> "$GITHUB_OUTPUT"
+
+  suite:
+    needs: groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # slice 31 and the baseline wait out slow links and milk-session boundaries
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.groups.outputs.list) }}
+    name: suite (${{ matrix.group.name }})
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the app version (Phase 35) is read from git history
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && cd client && npm ci
+
+      - name: Cache Playwright's Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and its system libraries
+        run: npx playwright install --with-deps chromium
+
+      - name: Build the app
+        run: npm --prefix client run build
+
+      - name: The group's own settings
+        env:
+          GROUP_ENV: ${{ toJSON(matrix.group.env) }}
+        run: echo "$GROUP_ENV" | jq -r 'to_entries[] | "\(.key)=\(.value)"' >> "$GITHUB_ENV"
+
+      - name: Run ${{ matrix.group.name }}
+        env:
+          ARGS: ${{ join(matrix.group.args, ' ') }}
+          E2E_PROJECT: mh-nightly-${{ matrix.group.name }}
+        # ARGS is a list of plain flags and slice names (from --list)
+        run: |
+          # shellcheck disable=SC2086 # ARGS must split into separate flags
+          node scripts/prod-e2e.js $ARGS --dist client/dist --shots "nightly-${{ matrix.group.name }}"
+
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-${{ matrix.group.name }}
+          path: plans/phase-26-reports/screens/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Phase 35's "app too old" scenario lives only in the standalone weak-signal script
+  # (the stack's slice 26.1 runs its other scenarios).
+  weak-signal-tooold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && cd client && npm ci
+
+      - name: Cache Playwright's Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and its system libraries
+        run: npx playwright install --with-deps chromium
+
+      - name: Build the app
+        run: npm --prefix client run build
+
+      - name: Weak signal, app too old
+        run: npm run test:weak-signal -- tooold
+        env:
+          WEAK_SIGNAL_SHOT_DIR: ${{ github.workspace }}/ws-shots
+
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-weak-signal-tooold
+          path: ws-shots/
+          if-no-files-found: ignore
+          retention-days: 7

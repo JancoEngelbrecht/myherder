@@ -7,9 +7,20 @@ name: Checks
 
 on:
   workflow_call:
+    inputs:
+      update_from: # declared here too, so `inputs.update_from` is defined when deploy.yml calls
+        type: string
+        required: false
+        default: ''
   push:
     branches-ignore: [main] # main runs this through deploy.yml, never twice
   pull_request: # own branches already run on push; the jobs below only take forks
+  workflow_dispatch: # run every check by hand, e.g. the update test from any version
+    inputs:
+      update_from:
+        description: 'Run the update test from this commit (the version farms run), even if the app did not change'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -140,4 +151,158 @@ jobs:
         with:
           name: mysql-test-logs
           path: mysql-logs/
+          retention-days: 7
+
+  # The production stack in Docker (MariaDB, compiled server, built client behind nginx,
+  # real CSP) with a phone-sized Chromium: scripts/prod-e2e.js. Every push.
+  e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the app version (Phase 35) is read from git history
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && cd client && npm ci
+
+      - name: Cache Playwright's Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and its system libraries
+        run: npx playwright install --with-deps chromium
+
+      - name: Build the app (fresh, like the deploy job)
+        # Every step below tests this build, not the committed client/dist
+        run: npm --prefix client run build
+
+      - name: Smoke (main screens + one milking found in MariaDB)
+        run: node scripts/prod-e2e.js --smoke --dist client/dist
+        env:
+          E2E_PROJECT: mh-ci-smoke
+        timeout-minutes: 10
+
+      - name: Data truth (milkings under flapping and offline, read from MariaDB)
+        id: data_truth
+        # Real timers: a warning only until 10 green runs in a row (plans/ci-safety-nets.md S2a)
+        continue-on-error: true
+        run: node scripts/prod-e2e.js --data-truth --dist client/dist
+        env:
+          E2E_PROJECT: mh-ci-dt
+        timeout-minutes: 15
+
+      - name: First save (the app gets saved on a dropping connection)
+        id: first_save
+        # Real timers: a warning only until 10 green runs in a row
+        continue-on-error: true
+        run: npm run test:first-save
+        timeout-minutes: 8
+
+      - name: Keep the screenshots of a failed run
+        if: failure() || steps.data_truth.outcome == 'failure' || steps.first_save.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screens
+          path: plans/phase-26-reports/screens/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # A phone on the version farms run now, with unsent work, gets this version: nothing
+  # may be lost (e2e/update.js). Only when the app build changed, or when asked by hand.
+  e2e-update:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    # A warning only until 3 green runs (plans/ci-safety-nets.md S2b), then blocking
+    continue-on-error: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # needs the earlier version's commit, and the app version history
+
+      - name: Which version do farms run now, and did the app change?
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          ASKED: ${{ inputs.update_from }}
+        run: |
+          # main: the previous tip is what the last deploy put live (deploys run in push order)
+          if [ -n "$ASKED" ]; then base="$ASKED"
+          elif [ "$EVENT" = pull_request ]; then base="$PR_BASE"
+          elif [ "$REF" = refs/heads/main ]; then base="$BEFORE"
+          else base=origin/main; fi
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
+            || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "::warning::Update test skipped: the earlier version ($base) is not known here"
+            exit 0
+          fi
+          if [ -z "$ASKED" ] && git diff --quiet "$base" HEAD -- client/dist; then
+            echo "::notice::Update test skipped: the app is the same as in $base (server-only change)"
+            exit 0
+          fi
+          echo "base=$(git rev-parse "$base")" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "Update test from $(git log --oneline -1 "$base")"
+
+      - name: Set up Node.js
+        if: steps.base.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install dependencies
+        if: steps.base.outputs.run == 'true'
+        run: npm ci && cd client && npm ci
+
+      - name: Cache Playwright's Chromium
+        if: steps.base.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and its system libraries
+        if: steps.base.outputs.run == 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Build the app (fresh, like the deploy job)
+        if: steps.base.outputs.run == 'true'
+        run: npm --prefix client run build
+
+      - name: Update test (unsent work on the old app survives the update)
+        if: steps.base.outputs.run == 'true'
+        run: node scripts/prod-e2e.js --update-from "$BASE" --dist client/dist
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          E2E_PROJECT: mh-ci-update
+        # The test may first wait up to 15 min for a new milk session, then runs ~8 min
+        timeout-minutes: 35
+
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-update-screens
+          path: plans/phase-26-reports/screens/
+          if-no-files-found: ignore
           retention-days: 7

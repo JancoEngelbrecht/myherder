@@ -4,6 +4,8 @@
 // containers, database and port: E2E_PROJECT), so the slow-link waits overlap.
 //
 //   npm run test:prod-e2e:parallel -- --dist client/dist [--update-from origin/main]
+//   node scripts/prod-e2e-parallel.js --list   the groups as JSON [{ name, args, env }]
+//                                                (the nightly CI run gives each its own machine)
 //
 // Waits for every group, prints each group's failures and exits 1 if any group failed.
 // Needs Docker with ~1 GB free per group (7 groups) and a PC that stays awake.
@@ -43,8 +45,6 @@ const GROUPS = {
 }
 if (updateFrom) GROUPS.update = { args: ['--update-from', updateFrom] }
 
-fs.mkdirSync(LOGS, { recursive: true })
-
 function run(name, group) {
   return new Promise((resolve) => {
     const log = fs.createWriteStream(path.join(LOGS, `${name}.log`))
@@ -62,6 +62,7 @@ function run(name, group) {
 }
 
 async function main() {
+  fs.mkdirSync(LOGS, { recursive: true })
   console.log(`Starting ${Object.keys(GROUPS).length} groups: ${Object.keys(GROUPS).join(', ')}`)
   const started = Date.now()
   const done = await Promise.all(
@@ -86,4 +87,9 @@ async function main() {
   process.exit(failed ? 1 : 0)
 }
 
-main()
+if (args.includes('--list')) {
+  const list = Object.entries(GROUPS).map(([name, g]) => ({ name, args: g.args, env: g.env || {} }))
+  console.log(JSON.stringify(list))
+} else {
+  main()
+}

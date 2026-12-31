@@ -5,25 +5,31 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 ## Where checks run
 
 - **Git hooks (your machine, `.husky/`):** pre-commit runs lint-staged and rebuilds `client/dist` when `client/src` changed; commit-msg runs commitlint (conventional types only: `feat`, `fix`, `ci`, `test`, `docs`, `chore`, `build`, `refactor`, `perf`, `style`, `revert`); pre-push runs the backend and frontend tests and refuses while `client/` has uncommitted changes. Hooks don't run in a git worktree: run the checks by hand there.
-- **`checks.yml` (GitHub Actions):** runs for every push to a branch other than main, and for pull requests from forks. A newer push to the same branch cancels the older run.
+- **`checks.yml` (GitHub Actions):** runs for every push to a branch other than main, and for pull requests from forks. A newer push to the same branch cancels the older run. Can also be started by hand (Actions → Checks → Run workflow), optionally with `update_from` = a commit to run the update test from that version.
+- **`e2e-nightly.yml`:** the whole production-stack suite every night at 00:30 UTC (02:30 SAST), and by hand. Never deploys, never blocks; GitHub emails the repo owner when it fails.
 - **`deploy.yml`:** on a push to main it first calls `checks.yml`; the deploy starts only when **every** job there passed. One whole run (checks + deploy) at a time, in push order (workflow-level `concurrency: production-deploy`): a later push waits until the earlier run is finished; while it waits, a newer push replaces it. A lock on the deploy job alone would not keep push order (a later push's checks can finish first).
 
 ## The nets
 
-| Net                                       | Command                                   | Runs in CI            | Blocks deploy      |
-| ----------------------------------------- | ----------------------------------------- | --------------------- | ------------------ |
-| Lint (incl. security rules)               | `npm run lint`                            | yes (`quality-gates`) | yes                |
-| Type checks, server + client              | `npm run typecheck`, client `typecheck`   | yes                   | yes                |
-| Backend tests on SQLite                   | `npm test`                                | yes                   | yes                |
-| Frontend tests                            | `cd client && npm run test:run`           | yes                   | yes                |
-| Boot test (compiled server starts)        | (CI step)                                 | yes                   | yes                |
-| **Backend tests on MariaDB 11.4**         | `npm run test:mysql`                      | yes (`mysql`)         | yes                |
-| Dependency audit                          | `npm audit --audit-level=high`            | yes                   | no (warns only)    |
-| Dead code (knip)                          | `npm run knip`                            | yes                   | no (warns only)    |
-| Weak signal (Playwright, real browser)    | `npm run test:weak-signal`                | no                    | n/a                |
-| Push delivery e2e (Docker)                | `npm run test:push-e2e`                   | no                    | n/a                |
-| Production stack e2e (Docker, Playwright) | `npm run test:prod-e2e` (see script head) | no                    | n/a                |
-| Post-deploy smoke test                    | (CI step: login route answers)            | yes, after the deploy | n/a (already live) |
+| Net                                      | Command                                           | Runs in CI                          | Blocks deploy      |
+| ---------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------ |
+| Lint (incl. security rules)              | `npm run lint`                                    | yes (`quality-gates`)               | yes                |
+| Type checks, server + client             | `npm run typecheck`, client `typecheck`           | yes                                 | yes                |
+| Backend tests on SQLite                  | `npm test`                                        | yes                                 | yes                |
+| Frontend tests                           | `cd client && npm run test:run`                   | yes                                 | yes                |
+| Boot test (compiled server starts)       | (CI step)                                         | yes                                 | yes                |
+| **Backend tests on MariaDB 11.4**        | `npm run test:mysql`                              | yes (`mysql`)                       | yes                |
+| Dependency audit                         | `npm audit --audit-level=high`                    | yes                                 | no (warns only)    |
+| Dead code (knip)                         | `npm run knip`                                    | yes                                 | no (warns only)    |
+| Push delivery e2e (Docker)               | `npm run test:push-e2e`                           | no                                  | n/a                |
+| **Prod-stack e2e: smoke**                | `npm run test:prod-e2e -- --smoke`                | yes (`e2e`)                         | yes                |
+| Prod-stack e2e: data truth               | `npm run test:prod-e2e -- --data-truth`           | yes (`e2e`)                         | not yet (warns)    |
+| First save (app saved on a weak signal)  | `npm run test:first-save`                         | yes (`e2e`)                         | not yet (warns)    |
+| Prod-stack e2e: update from live version | `npm run test:prod-e2e -- --update-from <commit>` | when the app changed (`e2e-update`) | not yet (warns)    |
+| Prod-stack e2e: whole suite (7 groups)   | `npm run test:prod-e2e:parallel`                  | nightly                             | no                 |
+| Weak signal, `tooold` scenario           | `npm run test:weak-signal -- tooold`              | nightly                             | no                 |
+| Weak signal, other scenarios             | `npm run test:weak-signal`                        | via the suite's slice 26.1          | no                 |
+| Post-deploy smoke test                   | (CI step: login route answers)                    | yes, after the deploy               | n/a (already live) |
 
 ## Backend tests on MariaDB
 
@@ -32,3 +38,12 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 - **CI (`mysql` job):** MariaDB 11.4 with production's `sql_mode` in Docker, data on a RAM disk and no flush per commit (durability only; SQL behaviour is the same). About 1-2 minutes. When a file fails, its full log is kept as the `mysql-test-logs` artifact for 7 days. The repo is public, so artifacts are too: they only ever hold throw-away test data.
 - **Locally:** the docker command is at the top of `scripts/test-mysql.js` (add the RAM-disk flags noted there for the CI speed). Then `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=33061 TEST_DB_PASSWORD=rehearsal TZ=UTC npm run test:mysql [file-pattern ...]`. Set `TEST_DB_NAME=<own name>` when another session might use the same container.
 - Tests must stay dialect-neutral: no `PRAGMA` (use `setForeignKeys`), no dates past 2038, compare DECIMALs with `Number()`.
+
+## Production-stack e2e in CI
+
+`scripts/prod-e2e.js` runs what the deploy ships, the way production runs it, in Docker: MariaDB 11.4, the compiled server (`NODE_ENV=production`), the built client behind nginx with gzip, the real CSP. Playwright drives a phone-sized Chromium (412×915, farm time zone) through five network profiles; data is checked in MariaDB. Each CI job builds the app fresh (`vite build`, like the deploy) and tests that build. Each run uses its own Docker project (`E2E_PROJECT`).
+
+- **`e2e` job, every push:** smoke (~1 min, blocking), data truth (~3 min) and first save (~3 min). The last two use real timers and only warn until they have passed 10 times in a row; then their `continue-on-error` is removed (plan S2a).
+- **`e2e-update` job:** a phone on the version farms run now, with unsent work, gets this version, and nothing may be lost. The earlier version is the previous main tip on main (deploys run in push order), `origin/main` on a branch, the PR base for a fork PR, or the `update_from` input. It runs only when `client/dist` differs from that version (a server-only change skips it with a notice; with identical apps the test reports "the new version is served" as failed). About 8 min, plus up to 15 min when a milk session is about to start (the harness waits it out). Warns only until 3 green runs, then blocking (plan S2b).
+- **Nightly:** every group of `scripts/prod-e2e-parallel.js` (`--list` prints them) on its own machine, plus the weak-signal `tooold` scenario, which only the standalone script has. To repeat a red flapping run locally, use the seed printed in its log: `--seed <n>`.
+- On failure, the screenshots (`plans/phase-26-reports/screens/`) are kept as an artifact for 7 days; the server log is in the job log. All data is the harness's throw-away seed.
