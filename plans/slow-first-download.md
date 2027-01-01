@@ -1,6 +1,6 @@
 # Phase 31: First Download on a Slow Link
 
-> Status: BUILT and gated (2026-12-27), review done, NOT pushed. Decisions answered 2026-12-24 (all three as recommended). Start with 31.T. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
+> Status: DEPLOYED (2026-12-28, main bbca9d9b). COMPLETE. Decisions answered 2026-12-24 (all three as recommended). Start with 31.T. Follow-up to Phase 26 ([weak-signal-local-first.md](weak-signal-local-first.md)), measured 2026-12-23.
 
 ## Why
 

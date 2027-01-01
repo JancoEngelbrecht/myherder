@@ -68,3 +68,4 @@ Claim a step on the board → do it → run Verify → commit only the paths tha
 - 2026-12-29: plan written.
 - 2026-12-29: audited against origin/main 77f34388. Added 6 fixes: offline file path, switch saved in syncMeta, device-side hiding, time filter, mute switch, migration 053.
 - 2026-12-29: built S1-S3 in one session (server 1412, client 1994 tests green, typechecks, lint clean). One change from the plan: the time filter (see S2). Next: /code-review, then deploy.
+- 2026-12-29: /code-review: no important findings. Pushed to main c41dd87a, deploy green, migration 053 ran on prod (ANGORA heifer_ready off).

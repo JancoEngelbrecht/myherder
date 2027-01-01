@@ -1,5 +1,7 @@
 # Phase 35: See Each User's Devices and App Version
 
+> Status: DEPLOYED (2026-12-30, main 475ee04c), all 4 slices; minimum version check (MIN_APP_VERSION) off. COMPLETE.
+
 Branch `phase-35-app-versions`, worktree `C:/projects/myherder.worktrees/phase-35` (from origin/main 0bd765df).
 
 ## Why

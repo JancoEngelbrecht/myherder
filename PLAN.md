@@ -1146,11 +1146,11 @@ The sync hard-delete gap was fixed by **Phase 19.5 (unified write path)**, merge
 
 ---
 
-### Phase 30: Late Morning Milk Session — BUILT (review and deploy pending)
+### Phase 30: Late Morning Milk Session — DEPLOYED 2026-12-18
 
 A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning session. New session Late morning (09:00-11:59) for every farm; Afternoon starts at 12:00. Migration 046.
 
-> Sub-plan: [plans/late-morning-session.md](plans/late-morning-session.md)
+> Sub-plan: [plans/late-morning-session.md](plans/late-morning-session.md) (COMPLETE)
 
 ---
 
@@ -1158,7 +1158,7 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 **Goal:** From a check of every setting (2026-12-17): (A) changing a medicine's withdrawal time doesn't update cows already on withdrawal, so a longer time lets their milk count as clean too early: recalculate running withdrawals, discard milk recorded in the added days, and show the admin what changed; (B) a worker's permissions/role live in the login token and only change when it renews (up to 7 days): read them from the user row on each request and let the app renew its login quietly.
 
-> Sub-plan: [plans/settings-follow-through.md](plans/settings-follow-through.md)
+> Sub-plan: [plans/settings-follow-through.md](plans/settings-follow-through.md) (COMPLETE)
 
 **Deliverable:** A medicine or worker setting change takes effect on existing records and sessions at once, and the admin sees what it changed.
 
@@ -1182,19 +1182,19 @@ A farm that milks at 04:00, 10:00 and 15:00 had two milkings in the Morning sess
 
 ---
 
-### Phase 31: First Download on a Slow Link — BUILT and gated 2026-12-27, waiting for the push
+### Phase 31: First Download on a Slow Link — DEPLOYED 2026-12-28 (main bbca9d9b)
 
 **Goal:** A new device's first download of the farm never finishes on a weak signal: the app gives up after 60 s from the start and begins again from zero, over and over (ANGORA: 8.4 MB, sent compressed as ~740 KB by LiteSpeed, about 5 minutes at 20 kbit/s). Give up only when nothing arrives for 30 s, make the Docker harness compress like production, and prove it with a farm as big as ANGORA.
 
-> Sub-plan: [plans/slow-first-download.md](plans/slow-first-download.md)
+> Sub-plan: [plans/slow-first-download.md](plans/slow-first-download.md) (COMPLETE)
 
 **Deliverable:** On the harness's slow profile (20 kbit/s), a fresh device downloads a farm the size of ANGORA in one attempt and becomes ready to work offline; a milking saved meanwhile arrives exactly once.
 
-### Phase 34: Late Heifers (replaces "Ready to breed") — BUILT 2026-12-29 (review and deploy pending)
+### Phase 34: Late Heifers (replaces "Ready to breed") — DEPLOYED 2026-12-29 (main c41dd87a)
 
 The "heifers ready to breed" alert becomes "late heifers": 18+ months old and not confirmed pregnant. It is off by default.
 
-> Sub-plan: [plans/late-heifers.md](plans/late-heifers.md)
+> Sub-plan: [plans/late-heifers.md](plans/late-heifers.md) (COMPLETE)
 
 ---
 
@@ -1269,11 +1269,11 @@ When all 7 phases are complete:
 17. ✅ Single cPanel server deployment
 18. ✅ Database-migration-ready via Knex ORM
 
-### Phase 32: Milk Taken Out in Milk History — BUILT 2026-12-28, gate done, not pushed yet
+### Phase 32: Milk Taken Out in Milk History — DEPLOYED 2026-12-28 (main 0034a174)
 
 **Goal:** Asked by the user (2026-12-24): milk taken out (Phase 29 B) also shows on Milk History ("Sien rekords"), as its own card above the cows' milkings, following the date, session and recorder filters, with delete for the owner or an admin. Client only: no server change, no migration, no Dexie version change.
 
-> Sub-plan: [plans/milk-history-taken-out.md](plans/milk-history-taken-out.md)
+> Sub-plan: [plans/milk-history-taken-out.md](plans/milk-history-taken-out.md) (COMPLETE)
 
 ### Phase 33: Suggested Tag and Name for New Animals — DEPLOYED 2026-12-29 (main 608ec16d)
 
@@ -1281,14 +1281,20 @@ When all 7 phases are complete:
 
 > Sub-plan: [plans/auto-animal-numbers.md](plans/auto-animal-numbers.md) (COMPLETE)
 
-### Phase 35: See Each User's Devices and App Version — Slices 1-3 BUILT 2026-12-29; Slice 4 (minimum version check) BUILT 2026-12-30; reviewed + fixed 2026-12-30, ready to push
+### Phase 35: See Each User's Devices and App Version — DEPLOYED 2026-12-30 (main 475ee04c), all 4 slices; minimum version check off
 
 **Goal:** Asked by the user (2026-12-29) after Kirslee's device seemed behind: every build gets a version, the app sends it with each sync, and admins see per user which devices they use (e.g. "Android · Chrome", installed or browser tab), which version each runs and whether it is behind. Super admins see it across farms in System Health; Profile shows the version so a farmer can read it out. Migration 054 (`app_devices`), no Dexie change. Also fixes pulls being logged as device `unknown`.
 
-> Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md)
+> Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md) (COMPLETE)
 
-### Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback — S1 DEPLOYED 2026-12-30 (main 09599f4a); S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6 DEPLOYED 2027-01-01 (main 648f8ebc); S7 DEPLOYED 2027-01-01 (main 9fbd6e0a); S8 next
+### Phase 36: Sync Panel Says What Keeps a Device From Working Offline — PLANNED + AUDITED 2026-12-30; phone save fix DEPLOYED 2026-12-31 (main c9d279e0); 36.1 (panel names the missing part) builds from main next; www move parked
+
+**Goal:** Kirslee's device couldn't work offline (2026-12-30) and the panel only said "Not ready yet". The panel now names the missing part (app not saved / saving / browser can't save it / farm not downloaded) and why saving the app failed, and shows the address and app version. No migration, no Dexie change. The www vs myherder.co.za question (two separate offline copies) is parked in the sub-plan; the farm works on www.
+
+> Sub-plan: [plans/offline-ready-panel.md](plans/offline-ready-panel.md)
+
+### Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback — S1 DEPLOYED 2026-12-30 (main 09599f4a); S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6 DEPLOYED 2027-01-01 (main 648f8ebc); S7 DEPLOYED 2027-01-01 (main 9fbd6e0a); S8 DEPLOYED 2027-01-01 (main 1eb3004b) — COMPLETE
 
 **Goal:** Asked by the user (2026-12-30) after a walk-through of the test setup: close the gaps between "tests pass" and "production is safe". Backend tests on MariaDB (the production engine) in CI and on every branch, one deploy at a time (S1); the browser and Docker e2e tests in CI (S2, S3); blocking dependency audit and dead-code check (S4); a health check that proves the new build and database are live (S5); a database dump before migrations and a one-click code rollback (S6); migrations rehearsed on a copy of the live database (S7); phone conditions and a real-device checklist (S8). No migration, no Dexie change.
 
-> Sub-plan: [plans/ci-safety-nets.md](plans/ci-safety-nets.md)
+> Sub-plan: [plans/ci-safety-nets.md](plans/ci-safety-nets.md) (COMPLETE)
