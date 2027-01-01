@@ -1,6 +1,6 @@
 # Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback
 
-> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c, audit blocking); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6-S8 next. Parent: `PLAN.md` Phase 37.
+> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c, audit blocking); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6 DEPLOYED 2027-01-01 (main 648f8ebc); S7-S8 next. Parent: `PLAN.md` Phase 37.
 >
 > **Start condition:** branch `phase-35-app-versions` changes `deploy.yml` (adds `fetch-depth: 0` to the deploy job's checkout) and `scripts/weak-signal-check.cjs` (+159 lines: `tooold` scenario, `MIN_APP_VERSION`, `COWS_NEEDED = 16`). Build Phase 37 from `main` **after** Phase 35 is merged, and keep both of those changes.
 
@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                                |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ------------------------------------- |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a          |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)                  |
-| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged)          |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged)          |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | DONE (main f7b38fe0)                  |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | IN PROGRESS (built, verify on deploy) |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                               |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                               |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
+| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | DONE (main f7b38fe0)         |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | DONE (main 648f8ebc)         |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | PLANNED                      |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | PLANNED                      |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -329,3 +329,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2027-01-01: S5 built. `GET /api/health` (public, 60/min, `SELECT 1` with 3 s timeout, `commit` from `build-info.json`); the DB call sits behind `probe.database()` because the MySQL knex instance is read-only for `jest.spyOn` (the first test version failed only on MariaDB). Tests 5/5 on SQLite and MariaDB, incl. `/api/health-issues` still reaching its own route. deploy.yml writes `build-info.json` into the tarball; the smoke step now checks commit + db, the app page and its first script, `/sw.js` + `/sw-custom.js`, and `/version.json` against that job's own build (the deploy builds the client fresh: live version.json differs from the committed one). Checks 2-4 tried by hand against the live site: all served. The update test reached 3/3 green, so its `continue-on-error` is removed (blocking). Only the first deploy proves the smoke step.
 - 2027-01-01: S5 DEPLOYED (main f7b38fe0). New smoke step passed on attempt 1: commit f7b38fe0 matched, database ok, app script served, version.json matched the job's build. Live `/api/health`: `{ok:true,db:true,commit:f7b38fe0…}`.
 - 2027-01-01: S6 server checks (SSH, read-only): `mariadb-dump` present; quota 25 GB, 1.06 GB used; DB 75 MB / 36 tables (MariaDB 11.4.14); `~/backups` exists (one old JSON), `~/releases` not yet. **No `.env` on the server: DB\_\* reach only `node`** (CloudLinux wrapper), not the shell even after `activate`, so the dump's login is a node-written 0600 file. Dry-run dump of prod: under 1 s, 3.0 MB gz, 36 tables, `gunzip -t` ok, deleted. 5 dumps + 3 releases ~ 20 MB: far below the 20% ask-the-user line. Built `scripts/deploy/{common,remote-deploy,rollback,smoke}.sh`, `rollback.yml`, deploy.yml calls the scripts (pipefail added: the default shell lacks it and `| tee` would hide a failed deploy), shellcheck in checks.yml. Tested the functions on the server in a throwaway folder: found and fixed knexfile's dotenv log mixing into the migration count, and CageFS having no `/dev/fd` (process substitution); pending=0, release 1.4 MB, prune keeps newest 3 plus CURRENT/PREVIOUS. Not yet proven: a real deploy (step 3 saves the first release), auto-rollback (only on a failed smoke test), and `rollback.yml` (the plan's "roll back to itself" run, user's OK first).
+- 2027-01-01: S6 DEPLOYED (main 648f8ebc, user's OK, no milking). First deploy through `remote-deploy.sh`: log shows the 11 steps, `PENDING_MIGRATIONS=0` so no dump (correct), `Saved release f7b38fe0… (1.4M)`, smoke passed (commit, db, app script, service workers, version.json). `~/releases` now exists with CURRENT/PREVIOUS; `~/backups` untouched. **`rollback.yml` proven** (run 53115286771, user's OK): "roll back to itself" 648f8ebc saved the live release, unpacked, installed, restarted, database untouched, `ROLLED_BACK_TO=648f8ebc…`, smoke passed; live `/api/health` ok. Side effect of the self-test: PREVIOUS now also names 648f8ebc (a default rollback would be a no-op until the next deploy rewrites it); the f7b38fe0 tarball stays. Still unproven: the auto-rollback (only triggers on a failed smoke test) and a real pre-migration dump in a deploy (first migration deploy).
