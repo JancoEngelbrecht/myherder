@@ -3,6 +3,7 @@
 const path = require('path')
 const { newLink, waitUntil, idb } = require('../scripts/weak-signal-check.cjs')
 const { ZONE } = require('./clock')
+const { contextOptions, applyCheapPhone } = require('./cheapPhone')
 
 const VIEWPORT = { width: 412, height: 915 }
 // A request that got no answer shows in the console like this; allowed on a bad network only
@@ -110,8 +111,13 @@ const phoneOptions = (login, watch) => ({
 
 /** A new phone with the network wrapper, not logged in yet. */
 async function newPhone(browser, watch) {
-  const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: ZONE })
+  const context = await browser.newContext({
+    viewport: VIEWPORT,
+    timezoneId: ZONE,
+    ...contextOptions(),
+  })
   const page = await context.newPage()
+  await applyCheapPhone(context, page)
   watch.attach(context, page)
   const link = await newLink(context)
   return { context, page, link }

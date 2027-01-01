@@ -48,6 +48,7 @@ const fs = require('fs')
 const net = require('net')
 const os = require('os')
 const path = require('path')
+const cheapPhone = require('../e2e/cheapPhone')
 
 const ROOT = path.resolve(__dirname, '..')
 const USER = process.env.WEAK_SIGNAL_USER || 'admin'
@@ -348,8 +349,13 @@ async function newLink(context) {
 /** Fresh browser context, logged in, first sync done, on the milk screen. */
 async function session(browser, base, phone = DEFAULT_PHONE) {
   const { user, password, farm, viewport, timezoneId, attach } = { ...DEFAULT_PHONE, ...phone }
-  const context = await browser.newContext({ viewport, ...(timezoneId ? { timezoneId } : {}) })
+  const context = await browser.newContext({
+    viewport,
+    ...(timezoneId ? { timezoneId } : {}),
+    ...cheapPhone.contextOptions(),
+  })
   const page = await context.newPage()
+  await cheapPhone.applyCheapPhone(context, page)
   page.on('pageerror', (e) => console.log('  page error:', e.message))
   attach?.(context, page)
   const link = await newLink(context)

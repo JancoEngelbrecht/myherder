@@ -11,27 +11,29 @@ What protects production, when each net runs, and whether it can stop a deploy. 
 
 ## The nets
 
-| Net                                      | Command                                           | Runs in CI                          | Blocks deploy      |
-| ---------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------ |
-| Lint (incl. security rules)              | `npm run lint`                                    | yes (`quality-gates`)               | yes                |
-| Type checks, server + client             | `npm run typecheck`, client `typecheck`           | yes                                 | yes                |
-| Backend tests on SQLite                  | `npm test`                                        | yes                                 | yes                |
-| Frontend tests                           | `cd client && npm run test:run`                   | yes                                 | yes                |
-| Boot test (compiled server starts)       | (CI step)                                         | yes                                 | yes                |
-| **Backend tests on MariaDB 11.4**        | `npm run test:mysql`                              | yes (`mysql`)                       | yes                |
-| **Security audit, shipped packages**     | `node scripts/audit-check.js`                     | yes                                 | yes                |
-| Security audit, dev tools                | `npm audit --audit-level=high`                    | yes                                 | no (warns only)    |
-| **Dead code (knip)**                     | `npm run knip`                                    | yes                                 | yes                |
-| **Deploy scripts (shellcheck)**          | `shellcheck -x scripts/deploy/*.sh`               | yes                                 | yes                |
-| **Push delivery e2e (Docker)**           | `npm run test:push-e2e`                           | when alert code changed; nightly    | yes, when it runs  |
-| **Prod-stack e2e: smoke**                | `npm run test:prod-e2e -- --smoke`                | yes (`e2e`)                         | yes                |
-| Prod-stack e2e: data truth               | `npm run test:prod-e2e -- --data-truth`           | yes (`e2e`)                         | not yet (warns)    |
-| First save (app saved on a weak signal)  | `npm run test:first-save`                         | yes (`e2e`)                         | not yet (warns)    |
-| Prod-stack e2e: update from live version | `npm run test:prod-e2e -- --update-from <commit>` | when the app changed (`e2e-update`) | yes                |
-| Prod-stack e2e: whole suite (7 groups)   | `npm run test:prod-e2e:parallel`                  | nightly                             | no                 |
-| Weak signal, `tooold` scenario           | `npm run test:weak-signal -- tooold`              | nightly                             | no                 |
-| Weak signal, other scenarios             | `npm run test:weak-signal`                        | via the suite's slice 26.1          | no                 |
-| Post-deploy smoke test                   | `scripts/deploy/smoke.sh`                         | yes, after the deploy               | n/a (already live) |
+| Net                                                    | Command                                            | Runs in CI                                                            | Blocks deploy      |
+| ------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------- | ------------------ |
+| Lint (incl. security rules)                            | `npm run lint`                                     | yes (`quality-gates`)                                                 | yes                |
+| Type checks, server + client                           | `npm run typecheck`, client `typecheck`            | yes                                                                   | yes                |
+| Backend tests on SQLite                                | `npm test`                                         | yes                                                                   | yes                |
+| Frontend tests                                         | `cd client && npm run test:run`                    | yes                                                                   | yes                |
+| Boot test (compiled server starts)                     | (CI step)                                          | yes                                                                   | yes                |
+| **Backend tests on MariaDB 11.4**                      | `npm run test:mysql`                               | yes (`mysql`)                                                         | yes                |
+| **Security audit, shipped packages**                   | `node scripts/audit-check.js`                      | yes                                                                   | yes                |
+| Security audit, dev tools                              | `npm audit --audit-level=high`                     | yes                                                                   | no (warns only)    |
+| **Dead code (knip)**                                   | `npm run knip`                                     | yes                                                                   | yes                |
+| **Deploy scripts (shellcheck)**                        | `shellcheck -x scripts/deploy/*.sh`                | yes                                                                   | yes                |
+| **Push delivery e2e (Docker)**                         | `npm run test:push-e2e`                            | when alert code changed; nightly                                      | yes, when it runs  |
+| **Prod-stack e2e: smoke**                              | `npm run test:prod-e2e -- --smoke`                 | yes (`e2e`)                                                           | yes                |
+| Prod-stack e2e: data truth                             | `npm run test:prod-e2e -- --data-truth`            | yes (`e2e`)                                                           | not yet (warns)    |
+| First save (app saved on a weak signal)                | `npm run test:first-save`                          | yes (`e2e`)                                                           | not yet (warns)    |
+| Prod-stack e2e: update from live version               | `npm run test:prod-e2e -- --update-from <commit>`  | when the app changed (`e2e-update`)                                   | yes                |
+| Prod-stack e2e: whole suite (7 groups)                 | `npm run test:prod-e2e:parallel`                   | nightly                                                               | no                 |
+| Prod-stack e2e as a cheap phone (touch, 4x slower CPU) | `E2E_PHONE=cheap npm run test:prod-e2e -- --smoke` | nightly (smoke + data truth, milk slice 29)                           | no                 |
+| Real Android device, 10 min by hand                    | [release-checklist.md](release-checklist.md)       | after a deploy that changed offline, sync, milk or the service worker | a person decides   |
+| Weak signal, `tooold` scenario                         | `npm run test:weak-signal -- tooold`               | nightly                                                               | no                 |
+| Weak signal, other scenarios                           | `npm run test:weak-signal`                         | via the suite's slice 26.1                                            | no                 |
+| Post-deploy smoke test                                 | `scripts/deploy/smoke.sh`                          | yes, after the deploy                                                 | n/a (already live) |
 
 ## Backend tests on MariaDB
 
@@ -47,7 +49,7 @@ Day-to-day tests use in-memory SQLite. Production runs MariaDB, which behaves di
 
 - **`e2e` job, every push:** smoke (~1 min, blocking), data truth (~3 min) and first save (~3 min). The last two use real timers and only warn until they have passed 10 times in a row; then their `continue-on-error` is removed (plan S2a).
 - **`e2e-update` job:** a phone on the version farms run now, with unsent work, gets this version, and nothing may be lost. The earlier version is the previous main tip on main (deploys run in push order), `origin/main` on a branch, the PR base for a fork PR, or the `update_from` input. It runs only when the change touches the app (`client/dist`): on main, since the live version; on a branch or PR, the branch's own commits since it split from main (main moving on alone would only test a downgrade). Otherwise it skips with a notice; with identical apps the test would report "the new version is served" as failed. About 8 min, plus up to 15 min when a milk session is about to start (the harness waits it out). Blocking since 2027-01-01 (3 green runs, plan S2b).
-- **Nightly:** every group of `scripts/prod-e2e-parallel.js` (`--list` prints them) on its own machine, plus the weak-signal `tooold` scenario, which only the standalone script has. To repeat a red flapping run locally, use the seed printed in its log: `--seed <n>`.
+- **Nightly:** every group of `scripts/prod-e2e-parallel.js` (`--list` prints them) on its own machine, plus the weak-signal `tooold` scenario, which only the standalone script has. Two of the groups (`cheapCore`: smoke + data truth, `cheapMilk`: slice 29) run with `E2E_PHONE=cheap`: mobile mode, touch (`navigator.maxTouchPoints` is checked), screen density 2.625 and a **4x slower CPU** (Chrome DevTools throttling), as on a cheap Android phone. They are nightly only (`--list`), not in a local `test:prod-e2e:parallel` run, where they would share the PC's CPU with the other groups. A red cheap-phone run is a finding to look at (a timer too tight for real phones), not automatically a bug. `e2e/cheapPhone.js` holds the setting; `e2e/browser.js` and `scripts/weak-signal-check.cjs` both use it. 2027-01-01 locally: smoke 24/24 in 96 s (57 s without), data truth + slice 29 59/59 in 3.6 min. To repeat a red flapping run locally, use the seed printed in its log: `--seed <n>`.
 - On failure, the screenshots (`plans/phase-26-reports/screens/`) are kept as an artifact for 7 days; the server log is in the job log. All data is the harness's throw-away seed.
 
 ## Push delivery e2e in CI

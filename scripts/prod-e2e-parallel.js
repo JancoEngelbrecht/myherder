@@ -44,6 +44,14 @@ const GROUPS = {
   baseline: { args: PROFILES },
 }
 if (updateFrom) GROUPS.update = { args: ['--update-from', updateFrom] }
+// Phase 37 S8: the same checks on a cheap phone (touch, 4x slower CPU). Nightly CI only
+// (--list): there each group has its own machine. Locally they would share the CPU with the
+// other groups, which says nothing about a phone; run one by hand with E2E_PHONE=cheap.
+const CHEAP = { E2E_PHONE: 'cheap' }
+const NIGHTLY_ONLY = {
+  cheapCore: { args: ['--smoke', '--data-truth'], env: CHEAP },
+  cheapMilk: { args: ['--slice', '29'], env: CHEAP },
+}
 
 function run(name, group) {
   return new Promise((resolve) => {
@@ -88,7 +96,11 @@ async function main() {
 }
 
 if (args.includes('--list')) {
-  const list = Object.entries(GROUPS).map(([name, g]) => ({ name, args: g.args, env: g.env || {} }))
+  const list = Object.entries({ ...GROUPS, ...NIGHTLY_ONLY }).map(([name, g]) => ({
+    name,
+    args: g.args,
+    env: g.env || {},
+  }))
   console.log(JSON.stringify(list))
 } else {
   main()
