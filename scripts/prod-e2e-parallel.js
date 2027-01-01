@@ -47,10 +47,11 @@ if (updateFrom) GROUPS.update = { args: ['--update-from', updateFrom] }
 // Phase 37 S8: the same checks on a cheap phone (touch, 4x slower CPU). Nightly CI only
 // (--list): there each group has its own machine. Locally they would share the CPU with the
 // other groups, which says nothing about a phone; run one by hand with E2E_PHONE=cheap.
+// Names in lowercase: they become Docker project names (E2E_PROJECT), which refuse capitals.
 const CHEAP = { E2E_PHONE: 'cheap' }
 const NIGHTLY_ONLY = {
-  cheapCore: { args: ['--smoke', '--data-truth'], env: CHEAP },
-  cheapMilk: { args: ['--slice', '29'], env: CHEAP },
+  cheapcore: { args: ['--smoke', '--data-truth'], env: CHEAP },
+  cheapmilk: { args: ['--slice', '29'], env: CHEAP },
 }
 
 function run(name, group) {
