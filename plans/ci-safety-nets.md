@@ -1,6 +1,6 @@
 # Phase 37: CI Safety Nets: Production Engine Tests, Real Deploy Checks, Rollback
 
-> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c, audit blocking); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6 DEPLOYED 2027-01-01 (main 648f8ebc); S7 DEPLOYED 2027-01-01 (main 9fbd6e0a); S8 next. Parent: `PLAN.md` Phase 37.
+> Status: **S1 DEPLOYED 2026-12-30 (main 09599f4a)**; S2-S4 DEPLOYED 2026-12-31 (main d5c94cf4, 9caca2f3, 87aabf11); safe package updates DEPLOYED 2027-01-01 (main 6499bd5c, audit blocking); S5 DEPLOYED 2027-01-01 (main f7b38fe0); S6 DEPLOYED 2027-01-01 (main 648f8ebc); S7 DEPLOYED 2027-01-01 (main 9fbd6e0a); S8 DEPLOYED 2027-01-01 (main 1eb3004b). **COMPLETE.** Still open: data truth + first save go blocking at 10/10 green runs (4/10 on 2027-01-01). Parent: `PLAN.md` Phase 37.
 >
 > **Start condition:** branch `phase-35-app-versions` changes `deploy.yml` (adds `fetch-depth: 0` to the deploy job's checkout) and `scripts/weak-signal-check.cjs` (+159 lines: `tooold` scenario, `MIN_APP_VERSION`, `COWS_NEEDED = 16`). Build Phase 37 from `main` **after** Phase 35 is merged, and keep both of those changes.
 
@@ -51,16 +51,16 @@ A full staging site (a second cPanel app + DB) is **out of scope**. S7 rehearses
 
 ## Progress Board
 
-| Slice | What                                                 | Depends on      | Can run alongside | Status                              |
-| ----- | ---------------------------------------------------- | --------------- | ----------------- | ----------------------------------- |
-| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a        |
-| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)                |
-| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged)        |
-| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged)        |
-| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | DONE (main f7b38fe0)                |
-| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | DONE (main 648f8ebc)                |
-| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | DONE (main 9fbd6e0a)                |
-| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | IN PROGRESS (built, verify nightly) |
+| Slice | What                                                 | Depends on      | Can run alongside | Status                       |
+| ----- | ---------------------------------------------------- | --------------- | ----------------- | ---------------------------- |
+| S1    | Shared checks workflow + MariaDB tests, branches too | Phase 35 merged | S5, S8            | DONE: deployed main 09599f4a |
+| S2    | Prod-stack e2e: every push, update test, nightly     | S1              | S5                | DONE (main d5c94cf4)         |
+| S3    | Push e2e in CI (when push code changes + nightly)    | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S4    | Blocking audit (prod deps, allowlist) + knip         | S1              | S5, S8            | BUILT, CI green (not merged) |
+| S5    | Public `/api/health` + deeper smoke test             | none            | S1-S4, S8         | DONE (main f7b38fe0)         |
+| S6    | Deploy script file, pre-migration backup, rollback   | S5              | S8                | DONE (main 648f8ebc)         |
+| S7    | Migration rehearsal on a copy of prod DB             | S6              | S8                | DONE (main 9fbd6e0a)         |
+| S8    | Cheap-phone mode nightly + real-device checklist     | S2 (S2c)        | S3-S7             | DONE (main 1eb3004b)         |
 
 S1-S4 all edit `.github/workflows/checks.yml`, so they run **one after another**.
 
@@ -334,3 +334,4 @@ Re-planned 2026-12-31. The harness already has a phone-sized screen (412×915), 
 - 2027-01-01: S7 DEPLOYED (main 9fbd6e0a, user's OK, no milking). Deploy green; log shows the 12 steps, `PENDING_MIGRATIONS=0`, step 6 "nothing to rehearse", saved release 648f8ebc; live `/api/health` commit 9fbd6e0a, db ok. The rehearsal's first real run comes with the next deploy that has a migration.
 - 2027-01-01: S8 built. Helper in its own file `e2e/cheapPhone.js` (not `e2e/browser.js` as planned: browser.js already requires weak-signal-check.cjs, which needs the helper too, so it would be a circular require). It gives the context options and throttles every page of the context (CDP `Emulation.setCPUThrottlingRate` 4, also pages opened later: slice 26.4 and the update test open new pages), and checks `navigator.maxTouchPoints > 0`. Cheap groups `cheapcore` (smoke + data truth) and `cheapmilk` (slice 29) are added to `prod-e2e-parallel.js --list` only (nightly, own machines), not a local parallel run (shared CPU). Local (Docker prod stack): cheap smoke 24/24 in 96 s, maxTouchPoints 1; plain smoke unchanged 24/24 in 57 s, no cheap-phone line; cheap data truth + slice 29 59/59 in 217 s. `docs/reference/release-checklist.md` written (wording checked against the app's texts: profile "App version", the sync dot, "New version ready — it installs when you leave this screen").
 - 2027-01-01: first nightly dispatch on the branch (53126983322): all 9 other jobs green; both cheap groups failed before starting: Docker refuses capitals in project names (`mh-nightly-cheapCore`). Renamed to `cheapcore`/`cheapmilk`.
+- 2027-01-01: S8 DEPLOYED (main 1eb3004b, user's OK, no milking; deploy green, health ok). Nightly dispatch on main (53130316028) all 11 jobs green: cheapcore 47/47 in 4 min, cheapmilk 36/36, both `maxTouchPoints = 1`; core 6, s261 17, s31a 14, s264 7, s31b 4, baseline 3 min. **Phase 37 COMPLETE.**
