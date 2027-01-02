@@ -70,11 +70,15 @@ function countMessages(context) {
 const messages = (page) =>
   page.evaluate(() => JSON.parse(sessionStorage.getItem('__readyMessages') || '[]'))
 
-/** The SyncPanel's "work without signal" line. */
-async function panelLine(page) {
+/** The SyncPanel's "work without signal" line; `shot` = { dir, name }: a screenshot of the open panel. */
+async function panelLine(page, shot) {
   await page.locator('.sync-indicator').first().click()
   const line = page.locator('[data-test="offline-ready"]')
   const text = (await line.innerText({ timeout: 5000 })).replace(/\s+/g, ' ').trim()
+  if (shot) {
+    await page.waitForTimeout(600) // the panel slides up
+    await screenshot(page, shot.dir, shot.name)
+  }
   await page.locator('.sync-panel .btn-close').click()
   await page
     .locator('.sync-panel')
@@ -83,7 +87,15 @@ async function panelLine(page) {
   return text
 }
 const saysReady = (line) => /Ready$/.test(line)
-const saysNotYet = (line) => /Not ready yet/.test(line)
+// Phase 36.1: not ready names each missing part on its own line (en.json sync.offlinePart*)
+const APP_PART =
+  /The app isn't saved on this device yet|Saving the app on this device|Saving the app on this device failed|This browser can't save the app/
+const FARM_PART = /The farm's data hasn't finished downloading/
+const saysNotYet = (line) => !saysReady(line) && (APP_PART.test(line) || FARM_PART.test(line))
+/** Not ready, and only the farm data is missing (the app is saved). */
+const onlyFarmMissing = (line) => saysNotYet(line) && FARM_PART.test(line) && !APP_PART.test(line)
+/** Not ready, and only the app is missing (the farm data is on the device). */
+const onlyAppMissing = (line) => saysNotYet(line) && APP_PART.test(line) && !FARM_PART.test(line)
 
 /** Holds sync pulls (the first `max`, or all) until released. */
 async function holdPulls(context, max = Infinity) {
@@ -149,7 +161,7 @@ async function fresh({ browser, base, db, seed, shotDir }) {
     await page.waitForTimeout(4000)
     check('fresh: app saved, farm data not yet: no message', (await messages(page)).length === 0)
     const before = await panelLine(page)
-    check('fresh: SyncPanel says not ready yet', saysNotYet(before), before)
+    check('fresh: SyncPanel says only the farm data is missing', onlyFarmMissing(before), before)
 
     gate.release()
     check(
@@ -221,7 +233,7 @@ async function fresh({ browser, base, db, seed, shotDir }) {
 }
 
 /** The data first, one app file held back: still not ready. */
-async function appLast({ browser, base, seed }) {
+async function appLast({ browser, base, seed, shotDir }) {
   const watch = collector(base, 'worker')
   const phone = await newPhone(browser, watch)
   const { page, context } = phone
@@ -230,8 +242,11 @@ async function appLast({ browser, base, seed }) {
     // A file only the service worker asks for (the page loads it on the analytics
     // screen): the analytics bundle (vite.config.js screenBundle)
     let held = null
+    // Phase 36.1: then the file fails every try until the panel has said "failed"
+    let failing = false
     await context.route(/\/assets\/analytics-[^/]*\.js/, (route) => {
       if (!held) held = route
+      else if (failing) route.abort('connectionfailed').catch(() => {})
       else route.fallback().catch(() => {})
     })
     await loginWorker(phone, base, seed.worker, { waitForSync: false })
@@ -247,12 +262,35 @@ async function appLast({ browser, base, seed }) {
     check('app last: the app is not saved yet', !app)
     check('app last: no message', (await messages(page)).length === 0)
     const before = await panelLine(page)
-    check('app last: SyncPanel says not ready yet', saysNotYet(before), before)
-    await held?.fallback().catch(() => {})
+    check('app last: SyncPanel says only the app is missing', onlyAppMissing(before), before)
+
+    // Phase 36.1 (Kirslee, 2026-12-30): the save breaks off. The install gives up on the
+    // file after its tries, the panel says it failed and why; keepSavingApp's retries keep
+    // failing until the file gets through again
+    watch.allowFailed.push(/^\/assets\/analytics-[^/]*\.js$/)
+    failing = true
+    await held?.abort('connectionfailed').catch(() => {})
+    let failedLine = ''
+    const failedShown = async () => {
+      failedLine = await panelLine(page)
+      return /Saving the app on this device failed/.test(failedLine)
+    }
+    // Screenshot of the panel as it shows it (a retry may turn it to "Saving" in between)
+    if (await waitUntil(failedShown, 90_000, 2000)) {
+      await panelLine(page, { dir: shotDir, name: 'panel-save-failed' })
+    }
     check(
-      'app last: the message once the app is saved',
-      await waitUntil(async () => (await messages(page)).length === 1, 60_000)
+      'app last: a save that breaks off: SyncPanel says it failed, with the reason',
+      /Saving the app on this device failed.*\(install\)/.test(failedLine),
+      failedLine
     )
+    failing = false
+    check(
+      'app last: the message once a retry saved the app',
+      await waitUntil(async () => (await messages(page)).length === 1, 120_000)
+    )
+    const after = await panelLine(page)
+    check('app last: then SyncPanel says ready', saysReady(after), after)
     const [first] = await messages(page)
     check('app last: with both on the device', first?.app && first?.pulled, JSON.stringify(first))
   } finally {
@@ -301,8 +339,8 @@ async function slow({ browser, base, seed }) {
     if (!finishedOnSlow) {
       const line = await panelLine(page)
       check(
-        'slow: SyncPanel says not ready yet while the download is unfinished',
-        saysNotYet(line),
+        'slow: SyncPanel says the farm data is missing while the download is unfinished',
+        saysNotYet(line) && FARM_PART.test(line),
         line
       )
     }

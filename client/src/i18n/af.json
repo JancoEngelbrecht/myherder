@@ -638,7 +638,14 @@
     "offlineReadyToast": "Hierdie toestel is reg. Jy kan nou sonder sein werk.",
     "offlineReadyLabel": "Werk sonder sein",
     "offlineReadyYes": "Reg",
-    "offlineReadyNo": "Nog nie reg nie. Hou die app oop terwyl jy sein het.",
+    "offlinePartApp": {
+      "missing": "Die app is nog nie op hierdie toestel gestoor nie. Hou dit oop met sein.",
+      "saving": "Stoor die app op hierdie toestel…",
+      "failed": "Die app kon nie op hierdie toestel gestoor word nie. Laai die app weer met sein.",
+      "unsupported": "Hierdie blaaier kan nie die app stoor nie. Maak MyHerder in Chrome of Samsung Internet oop, in 'n gewone oortjie."
+    },
+    "offlinePartFarm": "Die plaas se data is nog nie klaar afgelaai nie. Hou die app oop met sein.",
+    "addressLabel": "Adres",
     "downloadingFarm": "Laai die plaas se data af. Hou die app oop.",
     "pendingCount": "Hangend ({count})",
     "panelTitle": "Sinkronisasie Status",

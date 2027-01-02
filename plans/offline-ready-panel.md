@@ -1,6 +1,6 @@
 # Phase 36: The sync panel says what keeps a device from working without signal
 
-> Master plan: [PLAN.md](../PLAN.md) → Phase 36. Branch `phase-36-www-offline-ready`, worktree `../myherder.worktrees/phase-36`.
+> Master plan: [PLAN.md](../PLAN.md) → Phase 36. 36.1 built on branch `phase-36-1-offline-panel` (from main f0018805) in worktree `../myherder.worktrees/phase-37` (it has its own node_modules); the old branch `phase-36-www-offline-ready` only held these plan commits, now on main.
 
 > **Waits, then builds from main (order agreed with the user, 2026-12-30).** 1) Phase 35 is deployed. 2) The "Tool not ready" session's fix for Kirslee's device (retry saving the app every 30 s while it's open, precache fewer files) is merged to main and deployed. 3) Only then build 36.1, starting from main as it stands: `git fetch && git rebase --onto origin/main 3e01f446 phase-36-www-offline-ready` (this branch holds only plan commits on top of `3e01f446`). **Don't** base it on `phase-35-app-versions`. 36.1 and the fix both touch the offline-save code (`useAppUpdate.ts`, service worker), so they're built one after the other. Before building, re-read `useAppUpdate.ts` and wherever the fix's retry lives: the step 2 hooks go next to it.
 
@@ -35,9 +35,9 @@ The sync panel says _which_ part is missing and, if saving the app failed, _why_
 
 ## Progress board
 
-| Slice | What                                                    | Depends on                                             | Can run alongside | Status  |
-| ----- | ------------------------------------------------------- | ------------------------------------------------------ | ----------------- | ------- |
-| 36.1  | Sync panel says what is missing, why, address + version | Phase 35 deployed + retry fix merged (build from main) | none              | WAITING |
+| Slice | What                                                    | Depends on                                             | Can run alongside | Status                 |
+| ----- | ------------------------------------------------------- | ------------------------------------------------------ | ----------------- | ---------------------- |
+| 36.1  | Sync panel says what is missing, why, address + version | Phase 35 deployed + retry fix merged (build from main) | none              | BUILT (review pending) |
 
 ---
 
@@ -51,7 +51,7 @@ The sync panel says _which_ part is missing and, if saving the app failed, _why_
 
 ### Steps
 
-- [ ] **1. Report the parts, not just a yes/no.** In `useOfflineReady.ts`, next to `offlineReady` (keep it: the toast and the `downloading` hint use it), add `offlineParts = ref<{ app: 'saved' | 'saving' | 'failed' | 'missing' | 'unsupported'; farm: boolean; reason: string | null }>`, filled by `checkOfflineReady()`, in this order:
+- [x] **1. Report the parts, not just a yes/no.** In `useOfflineReady.ts`, next to `offlineReady` (keep it: the toast and the `downloading` hint use it), add `offlineParts = ref<{ app: 'saved' | 'saving' | 'failed' | 'missing' | 'unsupported'; farm: boolean; reason: string | null }>`, filled by `checkOfflineReady()`, in this order:
   - `unsupported`: `navigator.serviceWorker` is undefined, **or** `getRegistration()` throws (blocked storage). Today a throw is swallowed and reads as "missing".
   - `saved`: `registration.active`. An update downloading or waiting next to it still counts as saved (Phase 35 Slice 4 downloads updates while the old app stays saved).
   - `saving`: `registration.installing` or `registration.waiting`, without `active`.
@@ -59,12 +59,12 @@ The sync panel says _which_ part is missing and, if saving the app failed, _why_
   - `missing`: none of the above (no registration yet, or no worker).
   - `farm`: `farmIsOnDevice(farmId)`, unchanged.
   - `offlineReady = app === 'saved' && farm`, the same rule as today.
-- [ ] **2. Catch why saving failed.** Two signals, both written to a small shared ref in `useOfflineReady.ts` (`appSaveError = ref<string | null>(null)`, with a setter), and both followed by `checkOfflineReady()`:
+- [x] **2. Catch why saving failed.** Two signals, both written to a small shared ref in `useOfflineReady.ts` (`appSaveError = ref<string | null>(null)`, with a setter), and both followed by `checkOfflineReady()`:
   - `useAppUpdate.ts`: add `onRegisterError(error)` to the existing `useRegisterSW({...})` options (next to Slice 4's `onRegisteredSW`), which calls the setter with `error?.name || 'register'`.
   - `useOfflineReady.ts`: in `checkOfflineReady()`, when it sees `registration.installing` without `active`, add a single `statechange` listener to that worker. On `redundant`, set `'install'`; on `activated`, clear the error. Only one listener per worker (keep it in a `WeakSet`). It ends with the worker, so there's nothing to clean up.
   - A later successful `active` clears the error (step 1 order: `saved` wins).
   - **Allow for the retry fix's repeated `register()`.** When there's no active worker, the fix calls `navigator.serviceWorker.register()` again (on a device whose first save failed, the registration is gone, so `registration.update()` fails silently). So: each call can bring a new registration and a new installing worker, and each worker gets its own single listener (the `WeakSet` handles that). A failure from the retry's `register()` must reach the same setter as `onRegisterError`, using whatever hook the fix exposes; don't add a second retry. The newest outcome wins: a retry that installs clears the error, and a retry that fails replaces the reason. Between retries the part may go `failed` → `saving` → `saved`, which is expected.
-- [ ] **3. SyncPanel lines.** Ready → one green "Ready" (as now). Not ready → one line per missing part under the "Work without signal" label. With `failed`, the reason shows after the text in small grey type (`.mono`, e.g. "(SecurityError)"):
+- [x] **3. SyncPanel lines.** Ready → one green "Ready" (as now). Not ready → one line per missing part under the "Work without signal" label. With `failed`, the reason shows after the text in small grey type (`.mono`, e.g. "(SecurityError)"):
 
   | Part              | en                                                                                             | af                                                                                                                 |
   | ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -76,14 +76,14 @@ The sync panel says _which_ part is missing and, if saving the app failed, _why_
 
   Remove `sync.offlineReadyNo` from both files (only SyncPanel and its tests use it). The `downloading` hint may switch from `!offlineReady` to `!offlineParts.farm`; behaviour must stay the same.
 
-- [ ] **4. Address and version rows.** Two info rows at the bottom of the info block:
+- [x] **4. Address and version rows.** Two info rows at the bottom of the info block:
   - "Address" / "Adres": `location.host`, so a screenshot shows which address is in use (Chrome hides `www.`; see Parked).
   - "App version" / reuse `profile.appVersion` (Phase 35) with `__APP_VERSION__`. Don't add a new version key.
-- [ ] **5. Tests.**
+- [x] **5. Tests.**
   - `useOfflineReady.test.ts` (extend; it already fakes `registration` and `controllerchange`): each `app` state × farm yes/no → `offlineParts` + `offlineReady`. `getRegistration` throwing → `unsupported`. Installing worker → `redundant` → `failed` with reason `install`; → `activated` → `saved`, error cleared. Only one listener per worker after several checks. Waiting update next to `active` → `saved`. Repeated register: first fails (reason set) → retry installs → `saved`, error cleared; first fails → retry fails with another error → `failed` with the newer reason.
   - `useAppUpdate.test.ts`: `onRegisterError` sets the reason (mock `useRegisterSW` already exists there).
   - `SyncPanel.test.ts`: rewrite the two tests that expect `sync.offlineReadyNo` (around lines 294 and 319). Each part shows its line (`data-test` `offline-part-app` / `offline-part-farm`), the failed reason shows, both lines when both are missing, a single "Ready" when ready, the address and version rows.
-- [ ] **6. Docs.** `offline-sync.md` line ~22: name the app states (incl. `failed` + reason and `unsupported` on a throw), the address and version rows, and that `onRegisterError` / `redundant` feed the reason.
+- [x] **6. Docs.** `offline-sync.md` line ~22: name the app states (incl. `failed` + reason and `unsupported` on a throw), the address and version rows, and that `onRegisterError` / `redundant` feed the reason.
 
 ### Verify
 
@@ -125,3 +125,4 @@ If it's ever picked up, the lessons:
 - 2026-12-30: audited, PASS WITH CHANGES; fixes written in (test file exists, no duplicate re-check listeners, save-failure reason via `onRegisterError` + `redundant`, throw = unsupported, browser wording, old-key tests named, manual DevTools check). Phase 35 Slice 4 also edits `useAppUpdate.ts`, so 36.1 waits for Phase 35 and starts from its branch (user decision); adds a version row (`__APP_VERSION__`).
 - 2026-12-30: order changed (user, via the coordinating session): Phase 35 deploys, then the "Tool not ready" retry fix lands on main, then 36.1 is built from main (not the Phase 35 branch). Step 2 now allows for the fix's repeated `register()`.
 - 2026-12-30: prod access-log evidence (precache fetches = no-referrer /assets requests): Kirslee's phone (Android, 165.165.146.130) started the app save at 05:43 UTC, stopped after 78 files, started over at 05:49 and stopped at ~120. His PC (102.66.151.20) stopped at ~90 files at 09:08 while syncing until 09:51. Every request got 200/304, so the break is client-side or in transit and is never retried. December: 35 partial saves vs 23 complete. So 36.1's `failed` state and reason are exactly what's needed. Sent to the "Tool not ready" session (retry fix).
+- 2027-01-02: 36.1 built from main f0018805. Changes from the plan: the retry fix already added `onRegisterError` and `onAppSaveError(listener)` to `useAppUpdate.ts` (with tests), so `useAppUpdate.ts` and its test are unchanged; `useOfflineReady.ts` subscribes to `onAppSaveError` at module level. Afrikaans says "app", not "toep" (the app's af texts were changed to "app"). The version is one small grey line (`profile.appVersion`) under the Address row, not a label/value row. The `downloading` hint is unchanged (still `!offlineReady`). **Outside the owned files (needed):** `e2e/slice264.js` read the old "Not ready yet" text: it now checks which part is missing (fresh = only the farm data, app last = only the app, slow = the farm data), and "app last" gained the Kirslee case: the app file fails every try (install gives up after its 3 tries) until the panel says "failed … (install)", then the file gets through and `keepSavingApp`'s retry saves the app: message once, panel "Ready"; `e2e/browser.js` collector gained `allowFailed` (requests a scenario makes fail on purpose). Checked: client 139 files / 2114 tests, typecheck, lint (the one old sync.ts warning), knip; format:check only the 8 old plan files main has too. Two deliberate breaks in `useOfflineReady.ts` (no one-listener guard; saved not clearing the failure) each fail a test. Prod-stack `--slice 26.4` 53/53 on the built app; screenshot `screens/s361/panel-save-failed.png` shows the orange failed line, "(install)", Address and App version. Next: /code-review in a separate session, then ship (ask first: milking).

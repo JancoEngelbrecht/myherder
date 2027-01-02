@@ -28,16 +28,40 @@
               <span class="info-value">{{ t('sync.neverSynced') }}</span>
             </div>
 
-            <!-- App and farm data both saved here? Not for a super admin without a farm -->
+            <!-- App and farm data both saved here? Not for a super admin without a farm.
+                 Not ready: one line per missing part, so a screenshot says what and why -->
             <div v-if="authStore.user?.farm_id" class="info-row" data-test="offline-ready">
               <span class="info-label">{{ t('sync.offlineReadyLabel') }}</span>
-              <span class="info-value ready-value" :class="{ 'is-ready': offlineReady }">{{
-                offlineReady ? t('sync.offlineReadyYes') : t('sync.offlineReadyNo')
+              <span v-if="offlineReady" class="info-value ready-value is-ready">{{
+                t('sync.offlineReadyYes')
               }}</span>
+              <span v-else class="info-value ready-value">
+                <span
+                  v-if="offlineParts.app !== 'saved'"
+                  class="part-line"
+                  data-test="offline-part-app"
+                  >{{ t(`sync.offlinePartApp.${offlineParts.app}`) }}
+                  <span v-if="offlineParts.reason" class="part-reason mono"
+                    >({{ offlineParts.reason }})</span
+                  ></span
+                >
+                <span v-if="!offlineParts.farm" class="part-line" data-test="offline-part-farm">{{
+                  t('sync.offlinePartFarm')
+                }}</span>
+              </span>
             </div>
             <!-- The first download can take minutes on a weak signal: say it is still going -->
             <p v-if="downloading" class="download-hint" role="status" data-test="downloading">
               {{ t('sync.downloadingFarm') }}
+            </p>
+
+            <!-- Which address and version: Chrome hides www. in its address bar -->
+            <div class="info-row" data-test="address">
+              <span class="info-label">{{ t('sync.addressLabel') }}</span>
+              <span class="info-value mono">{{ host }}</span>
+            </div>
+            <p class="version-line mono" data-test="app-version">
+              {{ t('profile.appVersion', { v: appVersion }) }}
             </p>
 
             <!-- Pending items -->
@@ -166,7 +190,7 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useSyncStore } from '../../stores/sync'
-import { checkOfflineReady, offlineReady } from '../../composables/useOfflineReady'
+import { checkOfflineReady, offlineParts, offlineReady } from '../../composables/useOfflineReady'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps({ show: { type: Boolean, default: false } })
@@ -175,6 +199,9 @@ defineEmits(['close'])
 const { t } = useI18n()
 const syncStore = useSyncStore()
 const authStore = useAuthStore()
+
+const host = window.location.host
+const appVersion = __APP_VERSION__
 
 const pendingByType = ref<Record<string, number>>({})
 const showClearConfirm = ref(false)
@@ -416,6 +443,26 @@ async function handleClearFailed() {
 
 .ready-value.is-ready {
   color: var(--success);
+}
+
+.part-line {
+  display: block;
+}
+
+.part-line + .part-line {
+  margin-top: 4px;
+}
+
+.part-reason {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.version-line {
+  margin: -4px 0 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 
 .section {

@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth'
 import { isLeavingFarm } from '../services/beforeLeaveFarm'
 import { lastSyncTime } from '../services/syncManager'
 import { farmIsOnDevice } from '../utils/phoneRead'
+import { onAppSaveError } from './useAppUpdate'
 import { useToast } from './useToast'
 
 const SHOWN_KEY = 'offline_ready_shown'
@@ -17,6 +18,50 @@ const MESSAGE_MS = 8000
  * `offlineReady` event: that one fires once, before there is any data.
  */
 export const offlineReady = ref(false)
+
+/**
+ * The app part: `saved` (a service worker is active; an update downloading or waiting next
+ * to it still counts), `saving` (installing or waiting, none active yet), `failed` (none
+ * active and the last attempt failed: `reason` says why), `missing` (no attempt seen yet),
+ * `unsupported` (no service worker here, or the browser throws on asking: blocked storage).
+ */
+export type AppPart = 'saved' | 'saving' | 'failed' | 'missing' | 'unsupported'
+export interface OfflineParts {
+  app: AppPart
+  /** The open farm's first download finished on this device. */
+  farm: boolean
+  /** With `failed`: the error's name (e.g. 'SecurityError'), or 'install' when the install broke off. */
+  reason: string | null
+}
+/** What is missing for work without signal, for the sync panel (Phase 36.1). */
+export const offlineParts = ref<OfflineParts>({ app: 'missing', farm: false, reason: null })
+
+/** Why saving the app failed last; cleared once a worker is active. Newest outcome wins. */
+const appSaveError = ref<string | null>(null)
+
+function setAppSaveError(reason: string | null) {
+  appSaveError.value = reason
+  void checkOfflineReady()
+}
+
+// Registering failed, at start or on one of keepSavingApp's retries
+onAppSaveError(setAppSaveError)
+
+/**
+ * The install of a first app save either ends `activated` or `redundant` (a file did not
+ * get through). One listener per worker; every retry brings its own worker. It ends with
+ * the worker, so nothing to clean up.
+ */
+const watchedWorkers = new WeakSet<ServiceWorker>()
+function watchInstall(worker: ServiceWorker) {
+  if (watchedWorkers.has(worker)) return
+  watchedWorkers.add(worker)
+  worker.addEventListener('statechange', () => {
+    if (worker.state === 'redundant') setAppSaveError('install')
+    else if (worker.state === 'activated') setAppSaveError(null)
+  })
+}
+
 /** A new version waits: it reloads the page, and the Update banner shows or is about to. */
 const updateWaiting = ref(false)
 
@@ -29,19 +74,40 @@ export async function checkOfflineReady(): Promise<void> {
   const farmId = user?.farm_id
   // Another worker or farm: what was true for the one before says nothing
   const who = `${farmId}:${user?.id}`
-  if (who !== checkedFor) offlineReady.value = false
+  if (who !== checkedFor) {
+    offlineReady.value = false
+    offlineParts.value = { ...offlineParts.value, farm: false }
+  }
   checkedFor = who
   if (!farmId) {
     offlineReady.value = false
     return
   }
+  const worker = navigator.serviceWorker
+  let unsupported = !worker
   const [registration, farmSaved] = await Promise.all([
-    navigator.serviceWorker?.getRegistration().catch(() => undefined),
+    worker?.getRegistration().catch(() => {
+      unsupported = true
+      return undefined
+    }),
     farmIsOnDevice(farmId),
   ])
   if (check !== checks) return // a newer check knows better
   updateWaiting.value = !!registration?.waiting
-  offlineReady.value = !!registration?.active && farmSaved
+  if (registration?.installing && !registration.active) watchInstall(registration.installing)
+  let app: AppPart
+  if (unsupported) app = 'unsupported'
+  else if (registration?.active) app = 'saved'
+  else if (registration?.installing || registration?.waiting) app = 'saving'
+  else if (appSaveError.value) app = 'failed'
+  else app = 'missing'
+  if (app === 'saved') appSaveError.value = null
+  offlineParts.value = {
+    app,
+    farm: farmSaved,
+    reason: app === 'failed' ? appSaveError.value : null,
+  }
+  offlineReady.value = app === 'saved' && farmSaved
 }
 
 /** Also kept here: with blocked storage the message must still not come back every screen. */

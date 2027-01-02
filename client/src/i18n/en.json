@@ -638,7 +638,14 @@
     "offlineReadyToast": "This device is ready. You can now work without signal.",
     "offlineReadyLabel": "Work without signal",
     "offlineReadyYes": "Ready",
-    "offlineReadyNo": "Not ready yet. Keep the app open while you have signal.",
+    "offlinePartApp": {
+      "missing": "The app isn't saved on this device yet. Keep it open with signal.",
+      "saving": "Saving the app on this device…",
+      "failed": "Saving the app on this device failed. Reload the app with signal.",
+      "unsupported": "This browser can't save the app. Open MyHerder in Chrome or Samsung Internet, in a normal tab."
+    },
+    "offlinePartFarm": "The farm's data hasn't finished downloading. Keep the app open with signal.",
+    "addressLabel": "Address",
     "downloadingFarm": "Downloading the farm's data. Keep the app open.",
     "pendingCount": "Pending ({count})",
     "panelTitle": "Sync Status",

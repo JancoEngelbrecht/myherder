@@ -280,56 +280,103 @@ describe('SyncPanel', () => {
 })
 
 describe('SyncPanel — ready to work without signal', () => {
-  it('says not ready until the app and the farm data are both on the device, then ready', async () => {
-    const { offlineReady } = await import('../composables/useOfflineReady')
+  /** Opens the panel for a farm worker; the open runs one check (jsdom: no service worker). */
+  async function open() {
     const { useAuthStore } = await import('../stores/auth')
     useAuthStore().user = { id: 'u1', farm_id: 'f1', role: 'worker', permissions: [] }
-    offlineReady.value = false
     const wrapper = mount(SyncPanel, {
       props: { show: true },
       global: { stubs: { teleport: true } },
     })
     await flushPromises()
-    // The check found no service worker here (jsdom): not ready
-    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyNo')
-    offlineReady.value = true
+    return wrapper
+  }
+  async function setParts(parts: Record<string, unknown>) {
+    const { offlineParts, offlineReady } = await import('../composables/useOfflineReady')
+    offlineParts.value = { app: 'saved', farm: true, reason: null, ...parts } as never
+    offlineReady.value = offlineParts.value.app === 'saved' && offlineParts.value.farm
     await flushPromises()
-    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyYes')
+  }
+  const part = (wrapper, name: 'app' | 'farm') => wrapper.find(`[data-test="offline-part-${name}"]`)
+
+  it('a browser without a service worker (jsdom) says it cannot save the app', async () => {
+    const wrapper = await open()
+    expect(part(wrapper, 'app').text()).toContain('sync.offlinePartApp.unsupported')
+  })
+
+  it('names each missing app part on its own line, and the farm line only when the data is missing', async () => {
+    const wrapper = await open()
+    for (const app of ['missing', 'saving', 'failed', 'unsupported']) {
+      await setParts({ app, farm: true })
+      expect(part(wrapper, 'app').text()).toContain(`sync.offlinePartApp.${app}`)
+      expect(part(wrapper, 'farm').exists()).toBe(false)
+      expect(wrapper.find('[data-test="offline-ready"]').text()).not.toContain(
+        'sync.offlineReadyYes'
+      )
+    }
+    await setParts({ app: 'saved', farm: false })
+    expect(part(wrapper, 'app').exists()).toBe(false)
+    expect(part(wrapper, 'farm').text()).toContain('sync.offlinePartFarm')
+  })
+
+  it('both parts missing: both lines', async () => {
+    const wrapper = await open()
+    await setParts({ app: 'missing', farm: false })
+    expect(part(wrapper, 'app').exists()).toBe(true)
+    expect(part(wrapper, 'farm').exists()).toBe(true)
+  })
+
+  it('a failed save shows why, in small type after the line', async () => {
+    const wrapper = await open()
+    await setParts({ app: 'failed', reason: 'SecurityError' })
+    expect(part(wrapper, 'app').find('.part-reason').text()).toBe('(SecurityError)')
+    await setParts({ app: 'missing', reason: null })
+    expect(part(wrapper, 'app').find('.part-reason').exists()).toBe(false)
+  })
+
+  it('ready: one Ready, no part lines', async () => {
+    const wrapper = await open()
+    await setParts({ app: 'saved', farm: true })
+    const row = wrapper.find('[data-test="offline-ready"]')
+    expect(row.text()).toContain('sync.offlineReadyYes')
+    expect(row.find('.is-ready').exists()).toBe(true)
+    expect(part(wrapper, 'app').exists()).toBe(false)
+    expect(part(wrapper, 'farm').exists()).toBe(false)
+  })
+
+  it('shows the address in use and the app version', async () => {
+    const wrapper = await open()
+    expect(wrapper.find('[data-test="address"]').text()).toContain('sync.addressLabel')
+    expect(wrapper.find('[data-test="address"]').text()).toContain(window.location.host)
+    expect(wrapper.find('[data-test="app-version"]').text()).toContain('profile.appVersion')
   })
 
   it('says the farm’s data is still downloading while a sync runs on a device that is not ready', async () => {
-    const { offlineReady } = await import('../composables/useOfflineReady')
-    const { useAuthStore } = await import('../stores/auth')
     const { isSyncing, lastSyncTime } = await import('../services/syncManager')
-    useAuthStore().user = { id: 'u1', farm_id: 'f1', role: 'worker', permissions: [] }
-    offlineReady.value = false
     isSyncing.value = false
     lastSyncTime.value = null
-    const wrapper = mount(SyncPanel, {
-      props: { show: true },
-      global: { stubs: { teleport: true } },
-    })
-    await flushPromises()
+    const wrapper = await open()
+    await setParts({ app: 'saving', farm: false })
     expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
 
     isSyncing.value = true
     await flushPromises()
     expect(wrapper.find('[data-test="downloading"]').text()).toContain('sync.downloadingFarm')
-    // still the “not ready yet” line above it
-    expect(wrapper.find('[data-test="offline-ready"]').text()).toContain('sync.offlineReadyNo')
+    // still the not-ready lines above it
+    expect(part(wrapper, 'farm').exists()).toBe(true)
 
     isSyncing.value = false
     await flushPromises()
     expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
 
     // a ready device syncing is not downloading the farm
-    offlineReady.value = true
+    await setParts({ app: 'saved', farm: true })
     isSyncing.value = true
     await flushPromises()
     expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)
 
     // data already downloaded but the app not saved yet: a normal sync, not a download
-    offlineReady.value = false
+    await setParts({ app: 'missing', farm: true })
     lastSyncTime.value = '2026-12-20T06:00:00.000Z'
     await flushPromises()
     expect(wrapper.find('[data-test="downloading"]').exists()).toBe(false)

@@ -22,12 +22,14 @@ const knownHits = {}
  * another host, console errors, and any HTTP 4xx/5xx answer from the app on every profile
  * (the response listener also sees what the service worker asks). On a bad network profile
  * only requests that got no answer (net::ERR_*) on /api, and the console lines they cause,
- * are allowed. A scenario that makes an error answer on purpose lists it in `allowStatus`.
+ * are allowed. A scenario that makes an error answer on purpose lists it in `allowStatus`,
+ * a request it makes fail on purpose in `allowFailed`.
  * `role` is who is logged in (a known bug names the role it is let through for).
  */
 function collector(base, role = 'admin') {
   const host = new URL(base).host
-  const state = { bad: false, role, leaving: false, allowStatus: [], problems: [] }
+  // allowFailed: path patterns of requests a scenario makes fail on purpose (route.abort)
+  const state = { bad: false, role, leaving: false, allowStatus: [], allowFailed: [], problems: [] }
   // When each request started and when the test last left a page: a request cut off by
   // leaving may report its failure well after the 500 ms below on a busy machine
   const startedAt = new WeakMap()
@@ -75,6 +77,7 @@ function collector(base, role = 'admin') {
       // Includes ERR_ABORTED: the app's own timeouts (8 s writes, 15 s reads) cancel a request
       // that gets no answer, which is right on a bad network. On a good one it fails the run.
       if (state.bad && pathname.startsWith('/api/') && reason.startsWith('net::ERR_')) return
+      if (state.allowFailed.some((re) => re.test(pathname))) return
       add('request failed', `${r.method()} ${r.url()} ${reason}`)
     })
     context.on('response', (r) => {

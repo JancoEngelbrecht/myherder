@@ -25,16 +25,43 @@ vi.mock('../services/syncManager', async () => {
 })
 const auth = reactive<{ user: any; isSuperAdmin: boolean }>({ user: null, isSuperAdmin: false })
 vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
+// Why saving the app failed: useAppUpdate tells listeners (registering threw, start or retry)
+const { saveError } = vi.hoisted(() => ({ saveError: { tell: (_reason: string) => {} } }))
+vi.mock('../composables/useAppUpdate', () => ({
+  onAppSaveError: (listener: (reason: string) => void) => {
+    saveError.tell = listener
+    return () => {}
+  },
+}))
 
 import { lastSyncTime } from '../services/syncManager'
 import { useToast } from '../composables/useToast'
-import { offlineReady, useOfflineReadyMessage } from '../composables/useOfflineReady'
+import {
+  checkOfflineReady,
+  offlineParts,
+  offlineReady,
+  useOfflineReadyMessage,
+} from '../composables/useOfflineReady'
 
 const { toasts } = useToast()
 const needRefresh = ref(false)
-let registration: { active: object | null; waiting: object | null }
+let registration: { active: object | null; waiting: object | null; installing?: FakeWorker | null }
 let wrapper: ReturnType<typeof mount> | null = null
 let who = 0
+
+/** A service worker being installed: its state changes to 'activated' or 'redundant'. */
+class FakeWorker extends EventTarget {
+  state = 'installing'
+  listeners = 0
+  addEventListener(...args: Parameters<EventTarget['addEventListener']>) {
+    this.listeners++
+    super.addEventListener(...args)
+  }
+  become(state: string) {
+    this.state = state
+    this.dispatchEvent(new Event('statechange'))
+  }
+}
 
 const Blank = defineComponent({ render: () => h('div') })
 const Harness = defineComponent({
@@ -253,5 +280,126 @@ describe('review 26.4', () => {
     auth.user = { id: 'someone-else', farm_id: 'f1' }
     await nextTick()
     expect(offlineReady.value).toBe(false)
+  })
+})
+
+describe('what is missing (Phase 36.1)', () => {
+  const parts = () => ({ ...offlineParts.value })
+  async function check() {
+    await checkOfflineReady()
+    await flushPromises()
+  }
+
+  beforeEach(async () => {
+    // A saved app clears a failure a test before left behind
+    await check()
+  })
+
+  it('each app state, with and without the farm data', async () => {
+    const cases: [typeof registration, string][] = [
+      [{ active: {}, waiting: null }, 'saved'],
+      [{ active: null, waiting: null, installing: new FakeWorker() }, 'saving'],
+      [{ active: null, waiting: {} }, 'saving'],
+      [{ active: null, waiting: null }, 'missing'],
+    ]
+    for (const farm of [true, false]) {
+      meta.value = farm ? '2026-12-20T06:00:00.000Z' : undefined
+      for (const [reg, app] of cases) {
+        registration = reg
+        await check()
+        expect(parts()).toEqual({ app, farm, reason: null })
+        expect(offlineReady.value).toBe(app === 'saved' && farm)
+      }
+    }
+  })
+
+  it('no service worker here: unsupported', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: undefined })
+    await check()
+    expect(parts().app).toBe('unsupported')
+    expect(offlineReady.value).toBe(false)
+  })
+
+  it('the browser throws on asking (blocked storage): unsupported, not missing', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: Object.assign(new EventTarget(), {
+        getRegistration: async () => {
+          throw new DOMException('blocked', 'SecurityError')
+        },
+        ready: new Promise(() => {}),
+      }),
+    })
+    await check()
+    expect(parts().app).toBe('unsupported')
+  })
+
+  it('an update downloading or waiting next to the saved app: still saved', async () => {
+    registration = { active: {}, waiting: {}, installing: new FakeWorker() }
+    await check()
+    expect(parts()).toEqual({ app: 'saved', farm: true, reason: null })
+    expect(offlineReady.value).toBe(true)
+  })
+
+  it('an install that breaks off: failed with reason install; the next one that works: saved', async () => {
+    const worker = new FakeWorker()
+    registration = { active: null, waiting: null, installing: worker }
+    await check()
+    expect(parts().app).toBe('saving')
+
+    // The browser drops the registration of a failed install
+    registration = { active: null, waiting: null }
+    worker.become('redundant')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'install' })
+
+    const retry = new FakeWorker()
+    registration = { active: null, waiting: null, installing: retry }
+    await check()
+    expect(parts()).toEqual({ app: 'saving', farm: true, reason: null })
+    registration = { active: {}, waiting: null }
+    retry.become('activated')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'saved', farm: true, reason: null })
+
+    // The failure is gone for good, not only hidden by "saved"
+    registration = { active: null, waiting: null }
+    await check()
+    expect(parts().app).toBe('missing')
+  })
+
+  it('one listener per installing worker, however often it is checked', async () => {
+    const worker = new FakeWorker()
+    registration = { active: null, waiting: null, installing: worker }
+    await check()
+    await check()
+    await check()
+    expect(worker.listeners).toBe(1)
+  })
+
+  it('registering fails: failed with the error name; a retry that installs clears it', async () => {
+    registration = { active: null, waiting: null }
+    await check()
+    saveError.tell('SecurityError')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'SecurityError' })
+
+    registration = { active: {}, waiting: null }
+    await check()
+    expect(parts()).toEqual({ app: 'saved', farm: true, reason: null })
+    // Saved cleared the failure: without a worker later, it is missing, not failed
+    registration = { active: null, waiting: null }
+    await check()
+    expect(parts().app).toBe('missing')
+  })
+
+  it('a retry that fails again: the newest reason', async () => {
+    registration = { active: null, waiting: null }
+    saveError.tell('TypeError')
+    await flushPromises()
+    expect(parts().reason).toBe('TypeError')
+    saveError.tell('QuotaExceededError')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'QuotaExceededError' })
   })
 })
