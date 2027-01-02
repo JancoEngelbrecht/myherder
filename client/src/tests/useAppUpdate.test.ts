@@ -20,6 +20,7 @@ import {
   useAppUpdate,
   pollForUpdates,
   keepSavingApp,
+  onAppSaveStarted,
   onAppSaveError,
   UPDATE_CHECK_INTERVAL_MS,
   APPLY_RETRY_MS,
@@ -341,6 +342,24 @@ describe('keepSavingApp', () => {
     await tick()
     await tick() // succeeds: no call
     expect(reasons).toEqual(['SecurityError', 'register'])
+    unlisten()
+    stop()
+  })
+
+  it('hands each registration to onAppSaveStarted listeners: the first and every retry', async () => {
+    const seen: unknown[] = []
+    const unlisten = onAppSaveStarted((reg) => seen.push(reg))
+    const retryReg = { installing: {} }
+    register.mockResolvedValueOnce(retryReg)
+    const stop = keepSavingApp()
+    await tick()
+    await vi.advanceTimersByTimeAsync(0) // register() resolved
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([retryReg])
+    await mountWith(Harness, '/')
+    const firstReg = { installing: {}, update: vi.fn(async () => {}) }
+    registerOptions?.onRegisteredSW?.('/sw.js', firstReg as never)
+    expect(seen).toEqual([retryReg, firstReg])
     unlisten()
     stop()
   })

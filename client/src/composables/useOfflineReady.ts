@@ -5,7 +5,7 @@ import { useAuthStore } from '../stores/auth'
 import { isLeavingFarm } from '../services/beforeLeaveFarm'
 import { lastSyncTime } from '../services/syncManager'
 import { farmIsOnDevice } from '../utils/phoneRead'
-import { onAppSaveError } from './useAppUpdate'
+import { onAppSaveError, onAppSaveStarted } from './useAppUpdate'
 import { useToast } from './useToast'
 
 const SHOWN_KEY = 'offline_ready_shown'
@@ -49,18 +49,38 @@ onAppSaveError(setAppSaveError)
 
 /**
  * The install of a first app save either ends `activated` or `redundant` (a file did not
- * get through). One listener per worker; every retry brings its own worker. It ends with
- * the worker, so nothing to clean up.
+ * get through, or a newer attempt replaced it). One listener per worker; every retry brings
+ * its own worker. It ends with the worker, so nothing to clean up.
  */
 const watchedWorkers = new WeakSet<ServiceWorker>()
 function watchInstall(worker: ServiceWorker) {
   if (watchedWorkers.has(worker)) return
   watchedWorkers.add(worker)
-  worker.addEventListener('statechange', () => {
+  const judge = () => {
     if (worker.state === 'redundant') setAppSaveError('install')
     else if (worker.state === 'activated') setAppSaveError(null)
-  })
+  }
+  worker.addEventListener('statechange', judge)
+  if (worker.state === 'redundant') judge() // already over before it was seen
 }
+
+/** The installing or installed (waiting) worker of a save with no active worker yet. */
+function watchSave(registration: ServiceWorkerRegistration) {
+  if (registration.active) return
+  const worker = registration.installing ?? registration.waiting
+  if (worker) watchInstall(worker)
+}
+
+// Watched from the moment saving starts, not only when a check happens to run during it
+const watchedRegistrations = new WeakSet<ServiceWorkerRegistration>()
+onAppSaveStarted((registration) => {
+  watchSave(registration)
+  if (!watchedRegistrations.has(registration)) {
+    watchedRegistrations.add(registration)
+    registration.addEventListener?.('updatefound', () => watchSave(registration))
+  }
+  void checkOfflineReady()
+})
 
 /** A new version waits: it reloads the page, and the Update banner shows or is about to. */
 const updateWaiting = ref(false)
@@ -83,18 +103,25 @@ export async function checkOfflineReady(): Promise<void> {
     offlineReady.value = false
     return
   }
-  const worker = navigator.serviceWorker
+  let worker: ServiceWorkerContainer | undefined
+  try {
+    worker = navigator.serviceWorker // blocked storage can throw on just reading it
+  } catch {
+    worker = undefined
+  }
   let unsupported = !worker
   const [registration, farmSaved] = await Promise.all([
-    worker?.getRegistration().catch(() => {
-      unsupported = true
-      return undefined
-    }),
+    Promise.resolve()
+      .then(() => worker?.getRegistration())
+      .catch(() => {
+        unsupported = true
+        return undefined
+      }),
     farmIsOnDevice(farmId),
   ])
   if (check !== checks) return // a newer check knows better
   updateWaiting.value = !!registration?.waiting
-  if (registration?.installing && !registration.active) watchInstall(registration.installing)
+  if (registration) watchSave(registration)
   let app: AppPart
   if (unsupported) app = 'unsupported'
   else if (registration?.active) app = 'saved'
@@ -188,7 +215,12 @@ export function useOfflineReadyMessage(needRefresh: Ref<boolean>) {
     { immediate: true }
   )
 
-  const worker = navigator.serviceWorker
+  let worker: ServiceWorkerContainer | undefined
+  try {
+    worker = navigator.serviceWorker
+  } catch {
+    worker = undefined // blocked storage: checks still run on screen changes and syncs
+  }
   // `ready` waits for the first install; controllerchange: that worker (or a newer one) took over
   worker?.ready?.then(update).catch(() => {})
   worker?.addEventListener('controllerchange', update)

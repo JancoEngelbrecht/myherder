@@ -270,17 +270,18 @@ async function appLast({ browser, base, seed, shotDir }) {
     watch.allowFailed.push(/^\/assets\/analytics-[^/]*\.js$/)
     failing = true
     await held?.abort('connectionfailed').catch(() => {})
-    let failedLine = ''
-    const failedShown = async () => {
-      failedLine = await panelLine(page)
-      return /Saving the app on this device failed/.test(failedLine)
-    }
-    // Screenshot of the panel as it shows it (a retry may turn it to "Saving" in between)
-    if (await waitUntil(failedShown, 90_000, 2000)) {
-      await panelLine(page, { dir: shotDir, name: 'panel-save-failed' })
-    }
+    // Review 36.1: the panel stays closed while the install runs (a quiet device: no
+    // screen change, no panel). Wait until the browser dropped the failed registration,
+    // asking the browser only (that runs none of the app's checks), then open it once.
+    const dropped = await waitUntil(
+      () => page.evaluate(async () => !(await navigator.serviceWorker.getRegistration())),
+      60_000,
+      250
+    )
+    check('app last: the browser dropped the failed save', dropped)
+    const failedLine = await panelLine(page, { dir: shotDir, name: 'panel-save-failed' })
     check(
-      'app last: a save that breaks off: SyncPanel says it failed, with the reason',
+      'app last: a save that broke off while nobody looked: SyncPanel says it failed, with the reason',
       /Saving the app on this device failed.*\(install\)/.test(failedLine),
       failedLine
     )

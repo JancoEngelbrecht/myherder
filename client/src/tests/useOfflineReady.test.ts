@@ -26,10 +26,17 @@ vi.mock('../services/syncManager', async () => {
 const auth = reactive<{ user: any; isSuperAdmin: boolean }>({ user: null, isSuperAdmin: false })
 vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
 // Why saving the app failed: useAppUpdate tells listeners (registering threw, start or retry)
-const { saveError } = vi.hoisted(() => ({ saveError: { tell: (_reason: string) => {} } }))
+const { saveError } = vi.hoisted(() => ({
+  saveError: { tell: (_reason: string) => {}, started: (_registration: unknown) => {} },
+}))
 vi.mock('../composables/useAppUpdate', () => ({
   onAppSaveError: (listener: (reason: string) => void) => {
     saveError.tell = listener
+    return () => {}
+  },
+  // Saving started (first registration or a retry): the registration is handed over
+  onAppSaveStarted: (listener: (registration: unknown) => void) => {
+    saveError.started = listener
     return () => {}
   },
 }))
@@ -299,7 +306,7 @@ describe('what is missing (Phase 36.1)', () => {
     const cases: [typeof registration, string][] = [
       [{ active: {}, waiting: null }, 'saved'],
       [{ active: null, waiting: null, installing: new FakeWorker() }, 'saving'],
-      [{ active: null, waiting: {} }, 'saving'],
+      [{ active: null, waiting: new FakeWorker() as never }, 'saving'],
       [{ active: null, waiting: null }, 'missing'],
     ]
     for (const farm of [true, false]) {
@@ -401,5 +408,77 @@ describe('what is missing (Phase 36.1)', () => {
     saveError.tell('QuotaExceededError')
     await flushPromises()
     expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'QuotaExceededError' })
+  })
+
+  // ── review 36.1 ──
+  it('an install that breaks off with no check while it ran: still failed (install)', async () => {
+    registration = { active: null, waiting: null }
+    await check()
+    expect(parts().app).toBe('missing')
+    // A retry registers; no check runs before the install ends
+    const worker = new FakeWorker()
+    const reg = Object.assign(new EventTarget(), {
+      active: null,
+      waiting: null,
+      installing: worker,
+    })
+    saveError.started(reg)
+    registration = { active: null, waiting: null } // the browser drops the failed one
+    worker.become('redundant')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'install' })
+  })
+
+  it('a worker that was already redundant when handed over: failed (install)', async () => {
+    registration = { active: null, waiting: null }
+    const worker = new FakeWorker()
+    worker.state = 'redundant'
+    saveError.started(
+      Object.assign(new EventTarget(), { active: null, waiting: null, installing: worker })
+    )
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'install' })
+  })
+
+  it('a later install on the same registration (updatefound) is watched too', async () => {
+    const reg = Object.assign(new EventTarget(), {
+      active: null,
+      waiting: null,
+      installing: null as FakeWorker | null,
+    })
+    saveError.started(reg)
+    const worker = new FakeWorker()
+    reg.installing = worker
+    reg.dispatchEvent(new Event('updatefound'))
+    registration = { active: null, waiting: null }
+    worker.become('redundant')
+    await flushPromises()
+    expect(parts().reason).toBe('install')
+  })
+
+  it('an installed (waiting) worker with none active that goes redundant: failed', async () => {
+    const worker = new FakeWorker()
+    worker.state = 'installed'
+    registration = { active: null, waiting: worker as never }
+    await check()
+    expect(parts().app).toBe('saving')
+    registration = { active: null, waiting: null }
+    worker.become('redundant')
+    await flushPromises()
+    expect(parts()).toEqual({ app: 'failed', farm: true, reason: 'install' })
+  })
+
+  it('reading navigator.serviceWorker itself throws: unsupported, no rejection', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError')
+      },
+    })
+    await expect(checkOfflineReady()).resolves.toBeUndefined()
+    expect(parts().app).toBe('unsupported')
+    // and the message composable still mounts
+    await start()
+    expect(offlineReady.value).toBe(false)
   })
 })

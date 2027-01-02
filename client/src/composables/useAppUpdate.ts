@@ -67,6 +67,32 @@ function reportSaveError(error: unknown) {
   for (const listener of saveErrorListeners) listener(name || 'register')
 }
 
+type SaveStartListener = (registration: ServiceWorkerRegistration) => void
+const saveStartListeners = new Set<SaveStartListener>()
+
+/**
+ * Hears each registration the moment saving the app starts: the first one (vite-plugin-pwa's
+ * `onRegisteredSW`) and every one of keepSavingApp's retries. The sync panel watches its
+ * installing worker from then on, so an install that breaks off between its own checks still
+ * shows as failed (Phase 36.1 review). Returns a function that stops listening.
+ */
+export function onAppSaveStarted(listener: SaveStartListener): () => void {
+  saveStartListeners.add(listener)
+  return () => saveStartListeners.delete(listener)
+}
+
+function reportSaveStarted(registration: ServiceWorkerRegistration | undefined) {
+  if (!registration) return
+  for (const listener of saveStartListeners) {
+    // A listener is only for showing: it must never stop another, nor count as a failed save
+    try {
+      listener(registration)
+    } catch {
+      // ignored
+    }
+  }
+}
+
 /**
  * Keeps trying to save the app on this device until it is saved (Kirslee,
  * 2026-12-30). When an install fails (one file not getting through on a weak
@@ -103,7 +129,7 @@ export function keepSavingApp(onSaved?: () => void): () => void {
         return
       }
       if (registration?.installing || registration?.waiting) return
-      await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE })
+      reportSaveStarted(await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE }))
       registeredHere = true
     } catch (error) {
       reportSaveError(error)
@@ -138,6 +164,7 @@ export function useAppUpdate() {
 
   const { needRefresh, updateServiceWorker } = useRegisterSW({
     onRegisteredSW(_swUrl, reg) {
+      reportSaveStarted(reg)
       if (!reg || disposed) return
       registration = reg
       stopPolling = pollForUpdates(reg)
