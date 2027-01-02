@@ -1287,7 +1287,7 @@ When all 7 phases are complete:
 
 > Sub-plan: [plans/app-version-tracking.md](plans/app-version-tracking.md) (COMPLETE)
 
-### Phase 36: Sync Panel Says What Keeps a Device From Working Offline — PLANNED + AUDITED 2026-12-30; phone save fix DEPLOYED 2026-12-31 (main c9d279e0); 36.1 (panel names the missing part) builds from main next; www move parked
+### Phase 36: Sync Panel Says What Keeps a Device From Working Offline — PLANNED + AUDITED 2026-12-30; phone save fix DEPLOYED 2026-12-31 (main c9d279e0); 36.1 (panel names the missing part) BUILT 2027-01-02 on branch phase-36-1-offline-panel (445167b8), review pending; www move parked
 
 **Goal:** Kirslee's device couldn't work offline (2026-12-30) and the panel only said "Not ready yet". The panel now names the missing part (app not saved / saving / browser can't save it / farm not downloaded) and why saving the app failed, and shows the address and app version. No migration, no Dexie change. The www vs myherder.co.za question (two separate offline copies) is parked in the sub-plan; the farm works on www.
 
